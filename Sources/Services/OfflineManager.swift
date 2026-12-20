@@ -1,0 +1,1382 @@
+import AppIntents
+import CryptoKit
+import Foundation
+import Observation
+import UIKit
+
+@MainActor
+@Observable
+final class OfflineManager {
+    private(set) var downloadedTracks: [DriveItem] = [] {
+        didSet { rebuildDerivedData() }
+    }
+    /// Álbuns, artistas e espaço usado ficam em cache e só são recalculados quando a
+    /// biblioteca muda. Antes eram propriedades calculadas: cada redesenho de tela
+    /// (inclusive a cada atualização de progresso de download) reagrupava a biblioteca
+    /// inteira e lia o tamanho de cada arquivo no disco, na thread principal.
+    private(set) var albums: [AlbumGroup] = []
+    /// Últimos álbuns (id → título) enviados para os atalhos da Siri; evita chamar
+    /// `updateAppShortcutParameters()` quando nada na lista de álbuns mudou.
+    private var lastShortcutAlbumSignature: [String: String] = [:]
+    /// Faixas da biblioteca principal: sem as metades dos pares 7.1.4 do Cavernize, que só
+    /// tocam juntas na aba 7.1.4 (aqui apareceriam em dobro, uma delas só com as alturas).
+    private(set) var libraryTracks: [DriveItem] = []
+    private(set) var artists: [ArtistGroup] = []
+    /// Muda sempre que as listas derivadas (álbuns, artistas, versões…) são refeitas.
+    /// As telas guardam suas listas filtradas/ordenadas e só refazem quando ele muda.
+    private(set) var libraryRevision = 0
+    /// Pares 7.1.4 do Cavernize, seus álbuns e as metades sem par. Em cache como os álbuns:
+    /// a aba 7.1.4 recalculava os pares a cada redesenho (a cada play/pause/mute).
+    private(set) var surroundPairs: [Surround714Pair] = []
+    private(set) var surroundAlbums: [Surround714Album] = []
+    private(set) var surroundOrphans: [DriveItem] = []
+    /// Músicas em stems ("[stems]" no nome) e seus álbuns: só no Estúdio, fora da Biblioteca.
+    private(set) var stemsTracks: [StemsTrack] = []
+    private(set) var stemsAlbums: [StemsAlbum] = []
+    private(set) var totalStorageBytes: Int64 = 0
+    /// id da faixa → o que a diferencia de outra com as mesmas tags (só para faixas "gêmeas").
+    private(set) var twinLabels: [String: String] = [:]
+    /// Faixas sem artista ou sem álbum (decide se o filtro "Sem informações" aparece).
+    private(set) var untaggedCount = 0
+    /// Faixas sem álbum juntas pelo nome da música ("Minhas versões").
+    private(set) var versionGroups: [SongVersionGroup] = []
+
+    /// Faixas ocultas: continuam no iPhone, mas saem da Biblioteca, da busca e das
+    /// versões. Voltam por Ajustes › Músicas ocultas (ou pela Biblioteca).
+    private static let hiddenTracksKey = "library.hiddenTracks"
+    private(set) var hiddenTrackIDs: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: OfflineManager.hiddenTracksKey) ?? [])
+
+    /// Faixas ocultas que ainda existem na biblioteca, por título.
+    var hiddenTracks: [DriveItem] {
+        downloadedTracks.filter { hiddenTrackIDs.contains($0.id) }
+    }
+
+    func hide(_ tracks: [DriveItem]) {
+        setHidden(hiddenTrackIDs.union(tracks.map(\.id)))
+    }
+
+    func unhide(_ tracks: [DriveItem]) {
+        setHidden(hiddenTrackIDs.subtracting(tracks.map(\.id)))
+    }
+
+    private func setHidden(_ ids: Set<String>) {
+        // Ids de faixas que não existem mais não precisam ficar guardados.
+        let known = Set(downloadedTracks.map(\.id))
+        let clean = ids.intersection(known)
+        guard clean != hiddenTrackIDs else { return }
+        hiddenTrackIDs = clean
+        UserDefaults.standard.set(Array(clean), forKey: Self.hiddenTracksKey)
+        rebuildDerivedData()
+    }
+    /// Agrupamento manual de "Minhas versões": id da faixa → id do grupo (ou `SongVersions.soloKey`).
+    private static let manualVersionsKey = "versions.manualGroups"
+    private var manualVersionGroups: [String: String] =
+        UserDefaults.standard.dictionary(forKey: OfflineManager.manualVersionsKey) as? [String: String] ?? [:]
+    /// Nomes dados à mão aos grupos de "Minhas versões" (id do grupo → nome).
+    private static let manualVersionNamesKey = "versions.manualNames"
+    private var manualVersionNames: [String: String] =
+        UserDefaults.standard.dictionary(forKey: OfflineManager.manualVersionNamesKey) as? [String: String] ?? [:]
+
+    /// Cria uma música nova em "Minhas versões" com as faixas escolhidas (soltas ou de álbum;
+    /// as de álbum continuam no álbum). Devolve o id do grupo.
+    @discardableResult
+    func createVersionGroup(named name: String, tracks: [DriveItem]) -> String {
+        let id = SongVersions.newManualKey()
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateManualVersions(names: { if !clean.isEmpty { $0[id] = clean } }) { map in
+            for t in tracks { map[t.id] = id }
+        }
+        return id
+    }
+
+    /// Dá outro nome a um grupo de versões.
+    func renameVersionGroup(_ groupID: String, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateManualVersions(names: { $0[groupID] = clean.isEmpty ? nil : clean }) { _ in }
+    }
+
+    /// Grupo em que a faixa está agora (automático ou manual).
+    func versionGroup(containing track: DriveItem) -> SongVersionGroup? {
+        versionGroups.first { g in g.all.contains { $0.id == track.id } }
+    }
+
+    /// A faixa foi agrupada ou separada à mão.
+    func hasManualVersionGroup(_ track: DriveItem) -> Bool {
+        manualVersionGroups[track.id] != nil
+    }
+
+    /// Junta as faixas ao grupo escolhido.
+    func moveVersions(_ tracks: [DriveItem], toGroup groupID: String) {
+        updateManualVersions { map in for t in tracks { map[t.id] = groupID } }
+    }
+
+    /// Tira a faixa do grupo: ela vira um grupo sozinha.
+    func separateVersion(_ track: DriveItem) {
+        updateManualVersions { $0[track.id] = SongVersions.soloKey(for: track.id) }
+    }
+
+    /// Esquece a escolha manual: a faixa volta para o grupo do nome.
+    func resetVersionGroup(_ track: DriveItem) {
+        updateManualVersions { $0[track.id] = nil }
+    }
+
+    private func updateManualVersions(
+        names changeNames: (inout [String: String]) -> Void = { _ in },
+        _ change: (inout [String: String]) -> Void
+    ) {
+        change(&manualVersionGroups)
+        changeNames(&manualVersionNames)
+        // Faixas apagadas da biblioteca não precisam ficar guardadas.
+        let known = Set(downloadedTracks.map(\.id))
+        manualVersionGroups = manualVersionGroups.filter { known.contains($0.key) }
+        UserDefaults.standard.set(manualVersionGroups, forKey: Self.manualVersionsKey)
+        versionGroups = SongVersions.build(from: libraryTracks, overrides: manualVersionGroups, names: manualVersionNames)
+        untaggedCount = libraryTracks.filter(needsInfo).count
+        // Nome de grupo que ficou sem faixas é esquecido.
+        let live = Set(versionGroups.map(\.id))
+        manualVersionNames = manualVersionNames.filter { live.contains($0.key) }
+        UserDefaults.standard.set(manualVersionNames, forKey: Self.manualVersionNamesKey)
+        libraryRevision &+= 1
+    }
+
+    /// Faixa que precisa de informação (filtro "Sem informações"): sem artista, ou sem álbum
+    /// sem que a pessoa tenha escolhido isso. Tirada do álbum à mão ou posta numa música de
+    /// "Minhas versões" já foi organizada: antes ficava pedindo para arrumar para sempre.
+    func needsInfo(_ t: DriveItem) -> Bool {
+        let blank = { (s: String?) in (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if blank(t.metaArtist) { return true }
+        guard blank(t.metaAlbum) else { return false }
+        if t.userEdits?.album == TrackEdits.noAlbum { return false }
+        if let group = manualVersionGroups[t.id], !group.hasPrefix("solo:") { return false }
+        return true
+    }
+
+    func twinLabel(for track: DriveItem) -> String? {
+        twinLabels[track.id]
+    }
+    @ObservationIgnored private var duplicateCache: [DuplicateGroup]?
+    /// Músicas repetidas (calculado só quando alguém pede, e guardado até a biblioteca mudar).
+    var duplicateGroups: [DuplicateGroup] {
+        _ = libraryRevision
+        if let duplicateCache { return duplicateCache }
+        let groups = DuplicateFinder.find(tracks: libraryTracks, pairs: surroundPairs)
+        duplicateCache = groups
+        return groups
+    }
+    /// id da faixa → artista do álbum usado no agrupamento.
+    @ObservationIgnored private var albumArtistByTrackID: [String: String] = [:]
+    /// Player principal, avisado quando arquivos são apagados (para tirá-los da fila).
+    @ObservationIgnored weak var player: AudioPlayerManager?
+
+    /// Artista do álbum da faixa (para agrupar fora daqui, ex.: aba Espaciais).
+    func albumArtist(for track: DriveItem) -> String {
+        albumArtistByTrackID[track.id] ?? LibraryGrouping.primaryArtist(track.displayArtist)
+    }
+
+    /// Sobe quando o extrator passa a ler campos novos: a biblioteca é relida uma vez.
+    /// v2: artista do álbum, disco e tags de FLAC. v3: Atmos lido da dec3 do arquivo.
+    /// v4: relê faixas que o envio Wi-Fi indexou pela metade (sem tags nem capa).
+    /// v5: número da faixa/disco do M4A (trkn/disk só vêm como bytes).
+    /// v6: capas individuais para faixas sem álbum (antes colidiam por artista).
+    static let currentMetadataVersion = 6
+    /// id do Drive → caminho relativo do arquivo baixado. A lista do Drive traz itens "crus"
+    /// (sem localRelativePath), então a checagem de "já baixei" precisa consultar o índice.
+    @ObservationIgnored private var relativePathByDriveID: [String: String] = [:]
+    /// Progresso dos downloads publicado separado para não redesenhar todas as telas da
+    /// biblioteca a cada 1% baixado (só as subviews de progresso no Drive observam isto).
+    let downloadProgressStore = DownloadProgressStore()
+    var isScanningLocal: Bool = false
+    var errorMessage: String?
+    /// Aviso da última importação (Compartilhar → Octo, AirDrop, "+"): mostrado no topo da tela.
+    var importNotice: ImportNotice?
+
+    private let fileManager = FileManager.default
+    @ObservationIgnored private var activeTasks: [String: URLSessionDownloadTask] = [:]
+    /// Ficha de cada download em andamento. Cancelar e baixar de novo rápido fazia a
+    /// limpeza do download antigo apagar o progresso do novo, e um aviso de progresso
+    /// atrasado recriava a barra depois do cancelamento (faixa presa "baixando").
+    @ObservationIgnored private var downloadTokens: [String: UUID] = [:]
+    private let indexWriter = LibraryIndexWriter()
+    /// Caminhos já escolhidos por downloads em andamento (dois "Intro.flac" baixados ao
+    /// mesmo tempo para a mesma pasta caíam no mesmo arquivo).
+    @ObservationIgnored private var reservedPaths: Set<String> = []
+    private let delegateProxy = DownloadDelegateProxy()
+    @ObservationIgnored private var rewrittenArtwork: Set<String> = []
+    /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
+    /// e limpeza automática em avisos de memória.
+    @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDir)
+    /// Varreduras em fila: duas varreduras ao mesmo tempo (ex.: vários envios Wi-Fi
+    /// terminando juntos) liam a mesma lista antiga e a última apagava o que a outra achou.
+    @ObservationIgnored private var scanChain: Task<Void, Never>?
+    @ObservationIgnored private var pendingScan: Task<Void, Never>?
+
+    /// Limite de transferências simultâneas ao baixar uma pasta inteira: acelera o sync sem
+    /// saturar a rede ou a memória do aparelho.
+    static let maxConcurrentFolderDownloads = 3
+
+    private let sessionConfiguration: URLSessionConfiguration?
+    private let customDocumentsDir: URL?
+    private let customAppSupportDir: URL?
+    private let accessTokenProvider: (@MainActor () async throws -> String)?
+
+    @ObservationIgnored private lazy var downloadSession: URLSession = {
+        let config = sessionConfiguration ?? {
+            let c = URLSessionConfiguration.default
+            c.waitsForConnectivity = true
+            return c
+        }()
+        return URLSession(configuration: config, delegate: delegateProxy, delegateQueue: nil)
+    }()
+
+    /// Pastas do iCloud Drive / Arquivos vinculadas pelo usuário.
+    @ObservationIgnored private(set) lazy var linkedFolders = LinkedFoldersManager(
+        storeURL: appSupportDir.appendingPathComponent("linked-folders.json"),
+        documentsDir: documentsDir
+    )
+
+    /// Documents/ is exposed to Finder (USB File Sharing) and iOS Files app ("No Meu iPhone > Drive 7.1").
+    var documentsDir: URL {
+        customDocumentsDir ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    private var driveDownloadsDir: URL {
+        let dir = documentsDir.appendingPathComponent("Drive", isDirectory: true)
+        if !fileManager.fileExists(atPath: dir.path) {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            Self.excludeFromBackup(dir)
+        }
+        return dir
+    }
+
+    /// Fora do backup do iCloud: o que veio do Drive dá para baixar de novo, e faixas
+    /// multicanal ocupam GBs (a Apple pede para não copiar conteúdo que pode ser baixado).
+    /// Vale para a pasta e tudo dentro dela; continua visível no app Arquivos.
+    /// As importadas (Documents/Importadas) seguem no backup: podem não existir em outro lugar.
+    private static func excludeFromBackup(_ dir: URL) {
+        var url = dir
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    private var appSupportDir: URL {
+        let dir: URL
+        if let customAppSupportDir {
+            dir = customAppSupportDir
+        } else {
+            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            dir = base.appendingPathComponent("Drive71Library", isDirectory: true)
+        }
+        if !fileManager.fileExists(atPath: dir.path) {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private var artworkDir: URL {
+        let dir = appSupportDir.appendingPathComponent("Artwork", isDirectory: true)
+        if !fileManager.fileExists(atPath: dir.path) {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private var metadataURL: URL {
+        appSupportDir.appendingPathComponent("library_index.json")
+    }
+
+    init(
+        sessionConfiguration: URLSessionConfiguration? = nil,
+        documentsDir: URL? = nil,
+        appSupportDir: URL? = nil,
+        scanOnInit: Bool = true,
+        accessTokenProvider: (@MainActor () async throws -> String)? = nil
+    ) {
+        self.sessionConfiguration = sessionConfiguration
+        self.customDocumentsDir = documentsDir
+        self.customAppSupportDir = appSupportDir
+        self.accessTokenProvider = accessTokenProvider
+        // Instalações antigas já têm a pasta: marca aqui também.
+        Self.excludeFromBackup(driveDownloadsDir)
+        loadIndex()
+        rebuildDerivedData()
+        if scanOnInit {
+            Task {
+                await scanDocumentsFolder()
+            }
+        }
+    }
+
+    // MARK: - Grouped Views (Albums & Artists)
+
+    private func rebuildDerivedData() {
+        relativePathByDriveID = Dictionary(
+            downloadedTracks.compactMap { t in t.localRelativePath.map { (t.id, $0) } },
+            uniquingKeysWith: { a, _ in a }
+        )
+        libraryTracks = downloadedTracks.filter {
+            !Surround714Library.isPairFile($0) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
+        }
+        stemsTracks = StemsLibrary.tracks(from: downloadedTracks)
+        stemsAlbums = StemsLibrary.albums(from: stemsTracks)
+        let surround = Surround714Library.pairs(from: downloadedTracks)
+        surroundPairs = surround.pairs
+        surroundOrphans = surround.orphans
+        surroundAlbums = Surround714Library.albums(from: surround.pairs)
+        duplicateCache = nil
+        albumArtistByTrackID = LibraryGrouping.albumArtists(for: libraryTracks)
+        albums = LibraryGrouping.buildAlbums(from: libraryTracks, albumArtists: albumArtistByTrackID)
+        artists = LibraryGrouping.buildArtists(from: libraryTracks, albums: albums, albumArtists: albumArtistByTrackID)
+        twinLabels = TwinLabels.build(for: libraryTracks)
+        untaggedCount = libraryTracks.filter(needsInfo).count
+        versionGroups = SongVersions.build(from: libraryTracks, overrides: manualVersionGroups, names: manualVersionNames)
+        libraryRevision &+= 1
+        // Uma gêmea pode ter chegado (ou saído) com a faixa atual tocando.
+        player?.refreshTwinLabel()
+        // Usa o tamanho já conhecido (Drive/varredura); só consulta o disco se faltar.
+        totalStorageBytes = downloadedTracks.reduce(0) { sum, item in
+            if let size = item.size, size > 0 { return sum + size }
+            guard let url = localURL(for: item),
+                  let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+                  let size = (attrs[.size] as? NSNumber)?.int64Value else { return sum }
+            return sum + size
+        }
+        // Atualiza os parâmetros da Siri quando álbuns entram, saem ou mudam de nome.
+        let shortcutAlbums = Dictionary(albums.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        if shortcutAlbums != lastShortcutAlbumSignature {
+            lastShortcutAlbumSignature = shortcutAlbums
+            OctoShortcuts.updateAppShortcutParameters()
+        }
+    }
+
+    // MARK: - Artwork Lookup
+
+    /// Consulta síncrona apenas no cache em memória (sem I/O de disco nem decodificação).
+    func cachedArtworkImage(for filename: String?, size: ArtworkSize = .full) -> UIImage? {
+        artworkStore.cachedImage(for: filename, size: size)
+    }
+
+    /// Decodifica a capa em segundo plano com downsampling para a faixa de tamanho pedida.
+    func loadArtworkImage(for filename: String?, size: ArtworkSize = .full) async -> UIImage? {
+        await artworkStore.loadImage(for: filename, size: size)
+    }
+
+    /// Leitura síncrona para fluxos imperativos fora de `body` (ex.: `AudioPlayerManager`
+    /// para `NowPlayingView` e `MPNowPlayingInfoCenter`).
+    func artworkImage(for filename: String?, size: ArtworkSize = .full) -> UIImage? {
+        artworkStore.imageSync(for: filename, size: size)
+    }
+
+    /// Cor de fundo já calculada em memória (sem disparar leitura de disco na thread principal).
+    func cachedArtworkTint(for filename: String?) -> UIColor? {
+        guard let filename, !filename.isEmpty else { return nil }
+        return artworkTintCache[filename]?.color
+    }
+
+    /// Calcula a cor de fundo da capa de forma assíncrona, decodificando a miniatura fora da main thread.
+    func loadArtworkTint(for filename: String?) async -> UIColor? {
+        guard let filename, !filename.isEmpty else { return nil }
+        if let cached = artworkTintCache[filename] { return cached.color }
+        let thumb = await loadArtworkImage(for: filename, size: .thumb)
+        let color = ArtworkTint.color(from: thumb)
+        artworkTintCache[filename] = TintEntry(color: color)
+        return color
+    }
+
+    /// Cor de fundo da capa (média da imagem), calculada uma vez por arquivo de capa.
+    /// Antes a tela do álbum refazia a conta a cada redesenho (a cada play/pause).
+    func artworkTint(for filename: String?) -> UIColor? {
+        guard let filename, !filename.isEmpty else { return nil }
+        if let cached = artworkTintCache[filename] { return cached.color }
+        let color = ArtworkTint.color(from: artworkImage(for: filename, size: .thumb))
+        artworkTintCache[filename] = TintEntry(color: color)
+        return color
+    }
+
+    /// Tira do cache todas as versões (tamanhos e cor) de uma capa apagada ou regravada.
+    private func forgetArtwork(_ filename: String) {
+        artworkStore.remove(filename: filename)
+        artworkTintCache[filename] = nil
+    }
+
+    private struct TintEntry { let color: UIColor? }
+    private var artworkTintCache: [String: TintEntry] = [:]
+
+    // MARK: - File Path Resolution
+
+    func localURL(for item: DriveItem) -> URL? {
+        if let rel = item.localRelativePath ?? relativePathByDriveID[item.id] {
+            let url = documentsDir.appendingPathComponent(rel)
+            if fileManager.fileExists(atPath: url.path) {
+                return url
+            }
+        }
+        // Fallback: legacy Application Support path (from v1.0)
+        guard hasLegacyFolder else { return nil }
+        let ext = item.fileExtension.isEmpty ? "flac" : item.fileExtension
+        let legacy = legacyFolder.appendingPathComponent("\(item.id).\(ext)")
+        if fileManager.fileExists(atPath: legacy.path) {
+            return legacy
+        }
+        return nil
+    }
+
+    private var legacyFolder: URL {
+        fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("OfflineMusic", isDirectory: true)
+    }
+
+    /// Pasta da v1.0: verificada uma vez (antes, cada linha da lista do Drive consultava o disco).
+    @ObservationIgnored private lazy var hasLegacyFolder: Bool = fileManager.fileExists(atPath: legacyFolder.path)
+
+    /// Consulta o índice em memória (sem disco). Chamado para cada linha da lista do Drive
+    /// a cada redesenho; o índice é conferido com o disco ao abrir o app e em cada varredura.
+    func isDownloaded(_ item: DriveItem) -> Bool {
+        _ = libraryRevision
+        if item.localRelativePath != nil || relativePathByDriveID[item.id] != nil { return true }
+        return hasLegacyFolder && localURL(for: item) != nil
+    }
+
+    func isDownloading(_ item: DriveItem) -> Bool {
+        downloadProgressStore.isDownloading(item.id)
+    }
+
+    var formattedTotalStorage: String {
+        ByteCountFormatter.string(fromByteCount: totalStorageBytes, countStyle: .file)
+    }
+
+    // MARK: - Scan Documents/ (Finder USB, Files App, Wi-Fi Uploads)
+
+    func scanDocumentsFolder() async {
+        // Já há uma varredura na fila que ainda não começou: ela vai ver tudo o que
+        // existe agora, então espera por ela em vez de enfileirar outra (vários
+        // envios Wi-Fi seguidos disparavam uma varredura completa por arquivo).
+        if let pending = pendingScan {
+            await pending.value
+            return
+        }
+        let previous = scanChain
+        let task = Task { @MainActor in
+            await previous?.value
+            self.pendingScan = nil
+            await self.performScan()
+        }
+        pendingScan = task
+        scanChain = task
+        await task.value
+    }
+
+    private struct ScanEntry: Sendable {
+        let url: URL
+        let relativePath: String
+        let parentFolder: String
+        let size: Int64
+        let created: Date?
+    }
+
+    /// Percorre Documents/ fora da thread principal (pastas grandes travavam a interface).
+    private nonisolated static func enumerateAudioFiles(in docsDir: URL) -> [ScanEntry] {
+        let fm = FileManager.default
+        let docsPath = docsDir.standardizedFileURL.path
+        guard let enumerator = fm.enumerator(
+            at: docsDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .creationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        removeStalePartFiles(in: docsDir)
+
+        var entries: [ScanEntry] = []
+        while let fileURL = enumerator.nextObject() as? URL {
+            // Documents/Inbox é a área de chegada do iOS (AirDrop, "Copiar para"); o app move daí.
+            if fileURL.lastPathComponent == "Inbox", fileURL.deletingLastPathComponent().standardizedFileURL.path == docsDir.standardizedFileURL.path {
+                enumerator.skipDescendants()
+                continue
+            }
+            let ext = fileURL.pathExtension.lowercased()
+            guard DriveItem.supportedAudioExtensions.contains(ext) else { continue }
+            let stdPath = fileURL.standardizedFileURL.path
+            guard stdPath.hasPrefix(docsPath) else { continue }
+            var rel = String(stdPath.dropFirst(docsPath.count))
+            if rel.hasPrefix("/") { rel.removeFirst() }
+
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
+            let size = values?.fileSize.map { Int64($0) } ?? 0
+            let parentName = fileURL.deletingLastPathComponent().lastPathComponent
+            let cleanFolder = (parentName == "Documents" || parentName == "Drive" || parentName == "Importadas") ? "" : parentName
+            entries.append(ScanEntry(url: fileURL, relativePath: rel, parentFolder: cleanFolder, size: size, created: values?.creationDate))
+        }
+        return entries
+    }
+
+    /// Envios Wi-Fi interrompidos (app fechado no meio) deixavam ".xxxx.part" ocultos para
+    /// sempre, ocupando espaço sem aparecer em lugar nenhum. Só apaga os parados há 1 hora.
+    private nonisolated static func removeStalePartFiles(in docsDir: URL) {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: docsDir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let limit = Date().addingTimeInterval(-3600)
+        while let url = enumerator.nextObject() as? URL {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("."), name.hasSuffix(".part") else { continue }
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if modified < limit { try? fm.removeItem(at: url) }
+        }
+    }
+
+    private func performScan() async {
+        isScanningLocal = true
+        defer { isScanningLocal = false }
+
+        let docsDir = documentsDir
+        let filesToIndex = await Task.detached(priority: .userInitiated) {
+            Self.enumerateAudioFiles(in: docsDir)
+        }.value
+        let foundRelativePaths = Set(filesToIndex.map(\.relativePath))
+
+        // Keep existing tracks that still exist on disk
+        let snapshot = downloadedTracks
+        var updated = snapshot.filter { track in
+            if let rel = track.localRelativePath {
+                return foundRelativePaths.contains(rel)
+            }
+            return localURL(for: track) != nil
+        }
+
+        let existingRelPaths = Set(updated.compactMap(\.localRelativePath))
+
+        for entry in filesToIndex where !existingRelPaths.contains(entry.relativePath) {
+            // hashValue muda a cada abertura do app: usa um hash estável.
+            let itemId = "local-\(Self.stableHash(entry.relativePath))"
+            var item = DriveItem(
+                id: itemId,
+                name: entry.url.lastPathComponent,
+                mimeType: "audio/\(entry.url.pathExtension.lowercased())",
+                size: entry.size,
+                folderName: entry.parentFolder.isEmpty ? nil : entry.parentFolder,
+                localRelativePath: entry.relativePath,
+                isLocalImport: true
+            )
+            item.addedAt = entry.created ?? Date()
+            item = await enrichWithMetadata(item: item, fileURL: entry.url)
+            updated.append(item)
+        }
+
+        // Relê as faixas lidas por um extrator mais antigo (uma vez só: grava a versão) e as
+        // que mudaram de tamanho: o mesmo nome enviado de novo pelo Wi-Fi (ou pelo Finder)
+        // substitui o arquivo, e a biblioteca mostrava as tags e a duração do antigo.
+        let sizeByPath = Dictionary(filesToIndex.map { ($0.relativePath, $0.size) }, uniquingKeysWith: { a, _ in a })
+        // Biblioteca de antes da data de entrada: usa a data de criação do arquivo.
+        let createdByPath = Dictionary(filesToIndex.compactMap { e in e.created.map { (e.relativePath, $0) } }, uniquingKeysWith: { a, _ in a })
+        for idx in updated.indices where updated[idx].addedAt == nil {
+            updated[idx].addedAt = updated[idx].localRelativePath.flatMap { createdByPath[$0] } ?? Date.distantPast
+        }
+        for idx in updated.indices {
+            let stored = updated[idx].size ?? 0
+            let onDisk = updated[idx].localRelativePath.flatMap { sizeByPath[$0] } ?? 0
+            let replaced = stored > 0 && onDisk > 0 && stored != onDisk
+            if (updated[idx].metadataVersion ?? 0) < Self.currentMetadataVersion || replaced,
+               let url = localURL(for: updated[idx]) {
+                updated[idx] = await enrichWithMetadata(item: updated[idx], fileURL: url)
+                // O tamanho guardado também pode ser o do arquivo ainda pela metade.
+                if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                    updated[idx].size = Int64(size)
+                }
+            }
+        }
+
+        // Biblioteca antiga: preenche canais e Atmos das faixas que ainda não têm
+        for idx in updated.indices where updated[idx].channelCount == nil || updated[idx].isAtmos == nil {
+            if let url = localURL(for: updated[idx]) {
+                let format = await MetadataExtractor.formatSummary(for: url)
+                if updated[idx].channelCount == nil { updated[idx].channelCount = format.channels }
+                // false quando não deu para ler, para não reler a cada varredura.
+                updated[idx].isAtmos = format.isAtmos ?? false
+            }
+        }
+
+        // Durante os `await` acima a lista pode ter mudado: mantém downloads que
+        // terminaram no meio da varredura e não ressuscita faixas apagadas nesse tempo.
+        let currentIDs = Set(downloadedTracks.map(\.id))
+        let snapshotIDs = Set(snapshot.map(\.id))
+        updated.removeAll { snapshotIDs.contains($0.id) && !currentIDs.contains($0.id) }
+        // Edições feitas no app (ou "Restaurar") durante a varredura: valem as atuais.
+        let currentByID = Dictionary(downloadedTracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let snapshotByID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for idx in updated.indices {
+            let id = updated[idx].id
+            guard let now = currentByID[id], let before = snapshotByID[id], now.userEdits != before.userEdits else { continue }
+            if now.userEdits == nil {
+                updated[idx] = now
+            } else {
+                updated[idx].userEdits = now.userEdits
+                updated[idx].applyUserEdits()
+            }
+        }
+        let updatedIDs = Set(updated.map(\.id))
+        let updatedPaths = Set(updated.compactMap(\.localRelativePath))
+        for track in downloadedTracks where !snapshotIDs.contains(track.id) && !updatedIDs.contains(track.id) {
+            if let rel = track.localRelativePath, updatedPaths.contains(rel) {
+                // A varredura indexou o mesmo arquivo como "local"; fica a versão do Drive.
+                updated.removeAll { $0.localRelativePath == rel }
+            }
+            updated.append(track)
+        }
+
+        // Faixas que sumiram do disco por fora do app (Arquivos, Finder): a fila do player
+        // também precisa saber, senão ao chegar nelas a reprodução parava com erro.
+        let finalIDs = Set(updated.map(\.id))
+        let vanished = downloadedTracks.filter { !finalIDs.contains($0.id) }
+
+        downloadedTracks = updated.sorted {
+            $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
+        }
+        saveIndex()
+        if !vanished.isEmpty { player?.tracksDeleted(vanished) }
+    }
+
+    // MARK: - Import from iOS Files Picker
+
+    func importExternalFiles(_ urls: [URL]) async {
+        errorMessage = nil
+        let importDir = documentsDir.appendingPathComponent("Importadas", isDirectory: true)
+        if !fileManager.fileExists(atPath: importDir.path) {
+            try? fileManager.createDirectory(at: importDir, withIntermediateDirectories: true)
+        }
+        // Para o aviso: o que entrou, o que já existia e o que falhou (caminhos em Documents).
+        var added: [URL] = []
+        var existing: [URL] = []
+        var failed = 0
+        let firstName = urls.first.map { ($0.lastPathComponent as NSString).deletingPathExtension } ?? ""
+        importNotice = ImportNotice(kind: .importing, title: "Importando…", detail: urls.count == 1 ? firstName : "\(urls.count) itens")
+
+        let docsPath = documentsDir.standardizedFileURL.path
+        for url in urls {
+            // Já está dentro do app: AirDrop/Mail/"Copiar para" deixam em Documents/Inbox.
+            // Move para Importadas (senão a faixa aparecia duas vezes e o Inbox nunca era limpo);
+            // fora do Inbox, basta a varredura.
+            let path = url.standardizedFileURL.path
+            if path.hasPrefix(docsPath + "/") {
+                if path.hasPrefix(docsPath + "/Inbox/") {
+                    let isAudio = DriveItem.supportedAudioExtensions.contains(url.pathExtension.lowercased())
+                    if isAudio, let dest = importDestination(for: url, in: importDir) {
+                        if (try? fileManager.moveItem(at: url, to: dest)) != nil { added.append(dest) } else { failed += 1 }
+                    } else {
+                        // Não é áudio, ou é o mesmo arquivo que já foi importado.
+                        if isAudio { existing.append(importDir.appendingPathComponent(sanitizeFilename(url.lastPathComponent))) }
+                        try? fileManager.removeItem(at: url)
+                    }
+                } else {
+                    existing.append(url)
+                }
+                continue
+            }
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+
+            var isDir: ObjCBool = false
+            if fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                // Pasta: entra com as subpastas (ex.: "Álbum/CD 1", "Álbum/CD 2"), até 6 níveis.
+                // Antes só o primeiro nível era copiado e um álbum duplo chegava vazio.
+                let folderName = sanitizeFilename(url.lastPathComponent)
+                let destRoot = importDir.appendingPathComponent(folderName, isDirectory: true)
+                for (child, relativeDir) in audioFiles(in: url, depth: 0, relativeDir: "") {
+                    var destFolder = destRoot
+                    for part in relativeDir.split(separator: "/") {
+                        destFolder.appendPathComponent(sanitizeFilename(String(part)), isDirectory: true)
+                    }
+                    if let dest = importDestination(for: child, in: destFolder) {
+                        if await copyInBackground(from: child, to: dest) { added.append(dest) } else { failed += 1 }
+                    } else {
+                        existing.append(destFolder.appendingPathComponent(sanitizeFilename(child.lastPathComponent)))
+                    }
+                }
+            } else if DriveItem.supportedAudioExtensions.contains(url.pathExtension.lowercased()) {
+                if let dest = importDestination(for: url, in: importDir) {
+                    if await copyInBackground(from: url, to: dest) { added.append(dest) } else { failed += 1 }
+                } else {
+                    existing.append(importDir.appendingPathComponent(sanitizeFilename(url.lastPathComponent)))
+                }
+            }
+        }
+
+        await scanDocumentsFolder()
+        importNotice = makeImportNotice(added: added, existing: existing, failed: failed)
+    }
+
+    /// Monta o aviso a partir dos arquivos e das faixas que a varredura criou para eles.
+    private func makeImportNotice(added: [URL], existing: [URL], failed: Int) -> ImportNotice {
+        let docsPath = documentsDir.standardizedFileURL.path + "/"
+        func tracks(for urls: [URL]) -> [DriveItem] {
+            let rels = Set(urls.map { $0.standardizedFileURL.path.replacingOccurrences(of: docsPath, with: "") })
+            return downloadedTracks.filter { rels.contains($0.localRelativePath ?? "") }
+        }
+        let new = tracks(for: added)
+        let old = tracks(for: existing)
+        let describe: (DriveItem) -> String = { t in
+            t.metaArtist != nil ? "\(t.displayTitle) · \(t.displayArtist)" : t.displayTitle
+        }
+
+        if !new.isEmpty || !added.isEmpty {
+            let count = max(new.count, added.count)
+            var detail = count == 1 ? new.first.map(describe) : "Estão na Biblioteca"
+            if failed > 0 { detail = "\(failed) não puderam ser importadas" }
+            return ImportNotice(
+                kind: .done,
+                title: count == 1 ? "Música importada" : "\(count) músicas importadas",
+                detail: detail,
+                tracks: new,
+                artworkFilename: new.first?.artworkFilename
+            )
+        }
+        if !existing.isEmpty {
+            return ImportNotice(
+                kind: .already,
+                title: existing.count == 1 ? "Já estava na Biblioteca" : "Já estavam na Biblioteca",
+                detail: old.count == 1 ? old.first.map(describe) : nil,
+                tracks: old,
+                artworkFilename: old.first?.artworkFilename
+            )
+        }
+        if failed > 0 {
+            return ImportNotice(kind: .failed, title: "Não foi possível importar", detail: errorMessage)
+        }
+        return ImportNotice(kind: .failed, title: "Nenhuma música encontrada", detail: "Formatos aceitos: FLAC, WAV, M4A, MP3 e outros de áudio.")
+    }
+
+    /// Arquivos de áudio de uma pasta escolhida no app Arquivos, com o caminho da subpasta.
+    private func audioFiles(in folder: URL, depth: Int, relativeDir: String) -> [(URL, String)] {
+        guard let contents = try? fileManager.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var result: [(URL, String)] = []
+        for child in contents.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
+            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            if isDir {
+                if depth < 6 {
+                    let sub = relativeDir.isEmpty ? child.lastPathComponent : "\(relativeDir)/\(child.lastPathComponent)"
+                    result += audioFiles(in: child, depth: depth + 1, relativeDir: sub)
+                }
+            } else if DriveItem.supportedAudioExtensions.contains(child.pathExtension.lowercased()) {
+                result.append((child, relativeDir))
+            }
+        }
+        return result
+    }
+
+    /// Onde gravar um arquivo importado sem apagar outro de mesmo nome: "Nome (2).flac"…
+    /// nil = já existe um arquivo igual (mesmo nome e tamanho), não precisa importar de novo.
+    private func importDestination(for source: URL, in folder: URL) -> URL? {
+        let name = sanitizeFilename(source.lastPathComponent)
+        var dest = folder.appendingPathComponent(name)
+        guard fileManager.fileExists(atPath: dest.path) else { return dest }
+        let size = { (u: URL) in (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }
+        if let a = size(source), a == size(dest) { return nil }
+        let ext = (name as NSString).pathExtension
+        let stem = (name as NSString).deletingPathExtension
+        var copy = 2
+        repeat {
+            dest = folder.appendingPathComponent(ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)")
+            copy += 1
+        } while fileManager.fileExists(atPath: dest.path)
+        return dest
+    }
+
+    /// Copia fora da thread principal (arquivos 7.1 grandes travavam a tela) e com
+    /// coordenação: se o arquivo estiver só no iCloud, o iOS baixa antes.
+    @discardableResult
+    private func copyInBackground(from src: URL, to dst: URL) async -> Bool {
+        let failed: Bool = await Task.detached(priority: .userInitiated) {
+            do {
+                try LinkedFoldersManager.coordinatedCopy(from: src, to: dst)
+                return false
+            } catch {
+                return true
+            }
+        }.value
+        if failed {
+            errorMessage = "Não foi possível importar \(src.lastPathComponent)."
+        }
+        return !failed
+    }
+
+    // MARK: - Download from Google Drive
+
+    func download(item: DriveItem, auth: GoogleAuthService, drive: GoogleDriveService) async {
+        guard !item.isFolder, !isDownloaded(item), !isDownloading(item) else { return }
+        // O erro anterior não é apagado aqui: em "baixar pasta inteira" a falha de uma faixa
+        // sumia quando a seguinte começava. Ele sai quando a pessoa fecha o aviso.
+        downloadProgressStore.setProgress(0.01, for: item.id)
+        let downloadToken = UUID()
+        downloadTokens[item.id] = downloadToken
+        /// Este download ainda é o atual desta faixa (não foi cancelado nem substituído)?
+        func isCurrentDownload() -> Bool { downloadTokens[item.id] == downloadToken }
+
+        do {
+            let token = try await resolveAccessToken(auth: auth)
+            // Cancelado enquanto renovava o token: nem começa a transferência.
+            guard isCurrentDownload() else { return }
+            var request = URLRequest(url: drive.mediaURL(for: item.id))
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            let folderSlug = sanitizeFilename(item.folderName ?? "Drive")
+            let targetDir = driveDownloadsDir.appendingPathComponent(folderSlug, isDirectory: true)
+            if !fileManager.fileExists(atPath: targetDir.path) {
+                try? fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            }
+
+            // Duas pastas do Drive com o mesmo nome (ex.: "CD1" de álbuns diferentes) caíam no
+            // mesmo arquivo: um download apagava o outro. Se o nome já é de OUTRA faixa, usa
+            // "Nome (2).flac", "Nome (3).flac"…
+            let baseName = sanitizeFilename(item.name)
+            var safeName = baseName
+            var copy = 2
+            func taken(_ name: String) -> Bool {
+                let rel = "Drive/\(folderSlug)/\(name)"
+                return reservedPaths.contains(rel)
+                    || downloadedTracks.contains(where: { $0.id != item.id && $0.localRelativePath == rel })
+            }
+            while taken(safeName) {
+                let ext = (baseName as NSString).pathExtension
+                let stem = (baseName as NSString).deletingPathExtension
+                safeName = ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)"
+                copy += 1
+            }
+            let destURL = targetDir.appendingPathComponent(safeName)
+            let relativePath = "Drive/\(folderSlug)/\(safeName)"
+            reservedPaths.insert(relativePath)
+            defer { reservedPaths.remove(relativePath) }
+
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let task = downloadSession.downloadTask(with: request)
+                activeTasks[item.id] = task
+
+                delegateProxy.register(
+                    taskId: task.taskIdentifier,
+                    onProgress: { [weak self] fraction in
+                        Task { @MainActor in
+                            guard let self, self.downloadTokens[item.id] == downloadToken else { return }
+                            self.downloadProgressStore.setProgress(fraction, for: item.id)
+                        }
+                    },
+                    onFinish: { [weak self] tempURL, response, error in
+                        // Em erro, o arquivo temporário (às vezes o corpo do erro HTTP) sobraria.
+                        func discardTemp() {
+                            if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
+                        }
+                        if let error {
+                            discardTemp()
+                            continuation.resume(throwing: error)
+                            return
+                        }
+                        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                            discardTemp()
+                            continuation.resume(throwing: NSError(
+                                domain: "OfflineDownload",
+                                code: http.statusCode,
+                                userInfo: [NSLocalizedDescriptionKey: GoogleDriveService.httpMessage(http.statusCode)]
+                            ))
+                            return
+                        }
+                        guard let tempURL else {
+                            continuation.resume(throwing: NSError(
+                                domain: "OfflineDownload",
+                                code: -1,
+                                userInfo: [NSLocalizedDescriptionKey: "Arquivo temporário ausente."]
+                            ))
+                            return
+                        }
+                        do {
+                            let fm = FileManager.default
+                            // Troca de uma vez só: antes apagava o arquivo que já estava ali e,
+                            // se mover o novo falhasse, ficava sem nenhum dos dois.
+                            if fm.fileExists(atPath: destURL.path) {
+                                _ = try fm.replaceItemAt(destURL, withItemAt: tempURL)
+                            } else {
+                                try fm.moveItem(at: tempURL, to: destURL)
+                            }
+                            continuation.resume(returning: ())
+                        } catch {
+                            discardTemp()
+                            continuation.resume(throwing: error)
+                        }
+                        _ = self
+                    }
+                )
+                task.resume()
+            }
+
+            var enriched = item
+            enriched.localRelativePath = relativePath
+            enriched.isLocalImport = false
+            enriched.addedAt = Date()
+            // Baixando de novo uma faixa que já foi editada no app: mantém as edições.
+            enriched.userEdits = downloadedTracks.first { $0.id == item.id }?.userEdits
+            enriched = await enrichWithMetadata(item: enriched, fileURL: destURL)
+            // Cancelado (ou "apagar tudo") enquanto lia os metadados: não devolve a faixa
+            // à biblioteca; um novo pedido da mesma faixa usa outro arquivo.
+            guard isCurrentDownload() else {
+                try? fileManager.removeItem(at: destURL)
+                return
+            }
+
+            // Agrupa remoção, inserção e ordenação numa única atribuição para que
+            // `didSet { rebuildDerivedData() }` rode só uma vez por faixa baixada.
+            var updatedTracks = downloadedTracks
+            updatedTracks.removeAll { $0.id == enriched.id || $0.localRelativePath == relativePath }
+            updatedTracks.append(enriched)
+            updatedTracks.sort { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+            downloadedTracks = updatedTracks
+            saveIndex()
+        } catch {
+            if (error as NSError).code != NSURLErrorCancelled, isCurrentDownload() {
+                errorMessage = "Falha ao baixar \(item.displayTitle): \(error.localizedDescription)"
+            }
+        }
+
+        // Só limpa se ainda for o download atual: senão apagaria o de um novo pedido.
+        guard isCurrentDownload() else { return }
+        downloadTokens.removeValue(forKey: item.id)
+        activeTasks.removeValue(forKey: item.id)
+        downloadProgressStore.clearProgress(for: item.id)
+    }
+
+    private func resolveAccessToken(auth: GoogleAuthService) async throws -> String {
+        if let accessTokenProvider {
+            return try await accessTokenProvider()
+        }
+        return try await auth.validAccessToken()
+    }
+
+    func downloadAll(_ items: [DriveItem], auth: GoogleAuthService, drive: GoogleDriveService) async {
+        var seen = Set<String>()
+        let pending = items.filter { item in
+            !item.isFolder && !isDownloaded(item) && !isDownloading(item) && seen.insert(item.id).inserted
+        }
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+
+        // Aquece o token OAuth uma única vez antes de abrir downloads em paralelo,
+        // evitando várias renovações simultâneas quando o token está vencido.
+        do {
+            _ = try await resolveAccessToken(auth: auth)
+        } catch {
+            if (error as NSError).code != NSURLErrorCancelled {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+        guard !Task.isCancelled else { return }
+
+        let maxConcurrent = Self.maxConcurrentFolderDownloads
+        await withTaskGroup(of: Void.self) { group in
+            var nextIndex = 0
+            let initialCount = min(maxConcurrent, pending.count)
+            while nextIndex < initialCount, !Task.isCancelled {
+                let item = pending[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    await self.download(item: item, auth: auth, drive: drive)
+                }
+            }
+
+            while await group.next() != nil {
+                guard !Task.isCancelled, nextIndex < pending.count else { continue }
+                let item = pending[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    await self.download(item: item, auth: auth, drive: drive)
+                }
+            }
+        }
+    }
+
+    func cancelDownload(for item: DriveItem) {
+        downloadTokens.removeValue(forKey: item.id)
+        activeTasks[item.id]?.cancel()
+        activeTasks.removeValue(forKey: item.id)
+        downloadProgressStore.clearProgress(for: item.id)
+    }
+
+    func delete(_ requested: DriveItem) {
+        delete([requested])
+    }
+
+    /// Apaga vários de uma vez: a biblioteca é reagrupada e gravada uma vez só
+    /// (apagar as cópias repetidas uma a uma refazia tudo a cada arquivo).
+    func delete(_ requested: [DriveItem]) {
+        guard !requested.isEmpty else { return }
+        // A lista do Drive passa o item "cru" (sem capa/caminho): usa o registro da biblioteca.
+        let items = requested.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
+        let ids = Set(items.map(\.id))
+        for item in items {
+            if let url = localURL(for: item) {
+                try? fileManager.removeItem(at: url)
+            }
+        }
+        for art in Set(items.compactMap(\.artworkFilename)) {
+            let otherUsesArt = downloadedTracks.contains { !ids.contains($0.id) && $0.artworkFilename == art }
+            if !otherUsesArt {
+                try? fileManager.removeItem(at: artworkDir.appendingPathComponent(art))
+                forgetArtwork(art)
+            }
+        }
+        downloadedTracks.removeAll { ids.contains($0.id) }
+        forgetTrackState(ids)
+        saveIndex()
+        player?.tracksDeleted(items)
+    }
+
+    /// Faixa apagada: esquece "oculta" e o agrupamento manual. O id volta igual ao baixar de
+    /// novo (id do Drive) ou copiar de novo (caminho do arquivo), e a música voltava oculta.
+    private func forgetTrackState(_ ids: Set<String>) {
+        if !hiddenTrackIDs.isDisjoint(with: ids) {
+            hiddenTrackIDs.subtract(ids)
+            UserDefaults.standard.set(Array(hiddenTrackIDs), forKey: Self.hiddenTracksKey)
+        }
+        if manualVersionGroups.keys.contains(where: ids.contains) {
+            for id in ids { manualVersionGroups[id] = nil }
+            UserDefaults.standard.set(manualVersionGroups, forKey: Self.manualVersionsKey)
+            let liveGroups = Set(manualVersionGroups.values)
+            manualVersionNames = manualVersionNames.filter { liveGroups.contains($0.key) || !$0.key.hasPrefix("manual:") }
+            UserDefaults.standard.set(manualVersionNames, forKey: Self.manualVersionNamesKey)
+        }
+    }
+
+    /// Apaga o aviso de erro (o "x" do aviso).
+    func clearError() { errorMessage = nil }
+
+    func deleteAll() {
+        // Downloads em andamento terminariam depois e devolveriam faixas à biblioteca zerada.
+        for task in activeTasks.values { task.cancel() }
+        activeTasks.removeAll()
+        downloadTokens.removeAll()
+        downloadProgressStore.clearAll()
+        player?.tracksDeleted(downloadedTracks)
+        for item in downloadedTracks {
+            if let url = localURL(for: item) {
+                try? fileManager.removeItem(at: url)
+            }
+        }
+        try? fileManager.removeItem(at: artworkDir)
+        artworkStore.removeAll()
+        artworkTintCache.removeAll()
+        rewrittenArtwork.removeAll()
+        forgetTrackState(Set(downloadedTracks.map(\.id)))
+        downloadedTracks.removeAll()
+        saveIndex()
+    }
+
+    // MARK: - Helpers
+
+    func enrichWithMetadata(
+        item: DriveItem,
+        fileURL: URL,
+        compressArtwork: @escaping @Sendable (Data) -> Data = MetadataExtractor.compressArtwork
+    ) async -> DriveItem {
+        var copy = item
+        let meta = await MetadataExtractor.extract(from: fileURL)
+        copy.metaTitle = meta.title
+        copy.metaArtist = meta.artist
+        copy.metaAlbum = meta.album
+        copy.metaAlbumArtist = meta.albumArtist
+        copy.trackNumber = meta.trackNumber
+        copy.discNumber = meta.discNumber
+        copy.metadataVersion = Self.currentMetadataVersion
+        copy.durationSeconds = meta.durationSeconds
+        copy.channelCount = meta.channelCount
+        copy.isAtmos = meta.isAtmos ?? false
+
+        if let artData = meta.artworkData {
+            // Hash estável: com hashValue a chave mudava a cada abertura e a mesma capa
+            // era gravada de novo em outro arquivo.
+            let albumKey = Self.artworkHashKey(for: copy)
+            let artKey = "\(Self.stableHash(albumKey)).jpg"
+            let artURL = artworkDir.appendingPathComponent(artKey)
+            // Reserva a chave na @MainActor para não recomprimir a mesma capa em faixas
+            // paralelas, mas faz a compressão e escrita em disco fora da thread principal.
+            if rewrittenArtwork.insert(artKey).inserted || !fileManager.fileExists(atPath: artURL.path) {
+                let wrote = await Task.detached(priority: .utility) {
+                    Self.writeArtworkData(artData, to: artURL, compress: compressArtwork)
+                }.value
+                if wrote {
+                    forgetArtwork(artKey)
+                } else {
+                    rewrittenArtwork.remove(artKey)
+                }
+            }
+            copy.artworkFilename = fileManager.fileExists(atPath: artURL.path) ? artKey : nil
+        }
+        // Edições feitas no app ficam por cima das tags recém-lidas.
+        copy.applyUserEdits()
+        return copy
+    }
+
+    /// Chave de hash da capa: álbuns compartilham uma capa por álbum+artista, mas faixas
+    /// sem álbum ("Sem Álbum") incluem a identidade da faixa para que singles do mesmo
+    /// artista mantenham cada um a sua própria capa.
+    nonisolated static func artworkHashKey(for item: DriveItem) -> String {
+        let album = item.displayAlbum
+        let artist = item.metaAlbumArtist ?? item.displayArtist
+        if album == DriveItem.noAlbumTitle {
+            return "\(album)|\(artist)|\(item.id)"
+        }
+        return album + artist
+    }
+
+    /// Comprime e grava os bytes da capa de forma atômica, devolvendo `false` se a escrita falhar.
+    nonisolated static func writeArtworkData(
+        _ artData: Data,
+        to artURL: URL,
+        compress: (Data) -> Data = MetadataExtractor.compressArtwork
+    ) -> Bool {
+        let compressed = compress(artData)
+        do {
+            try compressed.write(to: artURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - Edição de informações (nome, álbum, capa)
+
+    /// Aplica edições a várias faixas de uma vez (ex.: um álbum inteiro).
+    /// `artwork`: nova capa (fica salva no app; o arquivo de música não muda).
+    func applyEdits(_ changes: TrackEdits, to trackIDs: Set<String>, artwork: UIImage? = nil) {
+        var changes = changes
+        if let artwork, let filename = saveCustomArtwork(artwork) {
+            changes.artworkFilename = filename
+        }
+        var updated = downloadedTracks
+        var touched: [DriveItem] = []
+        for idx in updated.indices where trackIDs.contains(updated[idx].id) {
+            let current = updated[idx].userEdits ?? TrackEdits()
+            updated[idx].userEdits = current.merged(with: changes)
+            updated[idx].applyUserEdits()
+            touched.append(updated[idx])
+        }
+        guard !touched.isEmpty else { return }
+        downloadedTracks = updated
+        saveIndex()
+        player?.refreshTrackInfo(touched)
+        removeUnusedCustomArtwork()
+    }
+
+    /// Edições diferentes por faixa numa passada só (ex.: numerar 1, 2, 3…).
+    func applyEdits(perTrack changes: [String: TrackEdits]) {
+        guard !changes.isEmpty else { return }
+        var updated = downloadedTracks
+        var touched: [DriveItem] = []
+        for idx in updated.indices {
+            guard let change = changes[updated[idx].id] else { continue }
+            updated[idx].userEdits = (updated[idx].userEdits ?? TrackEdits()).merged(with: change)
+            updated[idx].applyUserEdits()
+            touched.append(updated[idx])
+        }
+        guard !touched.isEmpty else { return }
+        downloadedTracks = updated
+        saveIndex()
+        player?.refreshTrackInfo(touched)
+    }
+
+    /// Desfaz as edições e relê as tags originais do arquivo.
+    func resetEdits(for trackIDs: Set<String>) async {
+        var restored: [DriveItem] = []
+        for track in downloadedTracks where trackIDs.contains(track.id) {
+            var clean = track
+            clean.userEdits = nil
+            if track.userEdits?.artworkFilename != nil {
+                clean.artworkFilename = nil
+            }
+            if let url = localURL(for: clean) {
+                clean = await enrichWithMetadata(item: clean, fileURL: url)
+            }
+            restored.append(clean)
+        }
+        guard !restored.isEmpty else { return }
+        let byID = Dictionary(restored.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        downloadedTracks = downloadedTracks.map { byID[$0.id] ?? $0 }
+        saveIndex()
+        player?.refreshTrackInfo(restored)
+        removeUnusedCustomArtwork()
+    }
+
+    /// Capas escolhidas no app que nenhuma faixa usa mais (trocadas ou restauradas).
+    private func removeUnusedCustomArtwork() {
+        let inUse = Set(downloadedTracks.compactMap(\.artworkFilename))
+        guard let files = try? fileManager.contentsOfDirectory(atPath: artworkDir.path) else { return }
+        for file in files where file.hasPrefix("custom-") && !inUse.contains(file) {
+            try? fileManager.removeItem(at: artworkDir.appendingPathComponent(file))
+            forgetArtwork(file)
+        }
+    }
+
+    /// Grava a capa escolhida (reduzida para 1200 px, JPEG) e devolve o nome do arquivo.
+    private func saveCustomArtwork(_ image: UIImage) -> String? {
+        let maxSide: CGFloat = 1200
+        let size = image.size
+        let scale = min(1, maxSide / max(size.width, size.height, 1))
+        let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        guard let data = resized.jpegData(compressionQuality: 0.85) else { return nil }
+        let filename = "custom-\(UUID().uuidString.prefix(12)).jpg"
+        do {
+            try data.write(to: artworkDir.appendingPathComponent(filename), options: .atomic)
+            return filename
+        } catch {
+            errorMessage = "Não foi possível salvar a capa: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    nonisolated private static func stableHash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func sanitizeFilename(_ name: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        var cleaned = name.components(separatedBy: invalid).joined(separator: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Pasta do Drive chamada "." ou ".." escaparia da pasta de downloads
+        while cleaned.hasPrefix(".") { cleaned.removeFirst() }
+        return cleaned.isEmpty ? "SemNome" : cleaned
+    }
+
+    private func loadIndex() {
+        guard let data = try? Data(contentsOf: metadataURL),
+              let items = try? JSONDecoder().decode([DriveItem].self, from: data) else {
+            downloadedTracks = []
+            return
+        }
+        downloadedTracks = items.filter { localURL(for: $0) != nil }.map { item in
+            // Reaplica as edições: corrige faixas gravadas antes com número "0".
+            var fixed = item
+            fixed.applyUserEdits()
+            return fixed
+        }
+    }
+
+    /// Grava o índice fora da thread principal. Antes o JSON da biblioteca inteira era
+    /// montado e gravado na thread principal a cada mudança (com milhares de faixas, um
+    /// soluço na interface a cada download, edição ou exclusão).
+    private func saveIndex() {
+        indexWriter.save(downloadedTracks, to: metadataURL)
+    }
+
+    /// Espera a última gravação do índice terminar (antes de o app ir para o fundo).
+    func flushIndex() {
+        indexWriter.flush()
+    }
+}
+
+/// Grava o índice numa fila própria, em ordem. Pedidos seguidos enquanto uma gravação
+/// espera viram uma só (vale a lista mais recente).
+private final class LibraryIndexWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "octo.library-index", qos: .utility)
+    private let lock = NSLock()
+    private var pending: (tracks: [DriveItem], url: URL)?
+
+    func save(_ tracks: [DriveItem], to url: URL) {
+        lock.lock()
+        let alreadyScheduled = pending != nil
+        pending = (tracks, url)
+        lock.unlock()
+        guard !alreadyScheduled else { return }
+        queue.async { [self] in
+            lock.lock()
+            let job = pending
+            pending = nil
+            lock.unlock()
+            guard let job, let data = try? JSONEncoder().encode(job.tracks) else { return }
+            try? data.write(to: job.url, options: .atomic)
+        }
+    }
+
+    func flush() {
+        queue.sync {}
+    }
+}
+
+private final class DownloadDelegateProxy: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private struct Handlers {
+        let onProgress: (Double) -> Void
+        let onFinish: (URL?, URLResponse?, Error?) -> Void
+    }
+
+    private let lock = NSLock()
+    private var map: [Int: Handlers] = [:]
+    private var completedTempFiles: [Int: URL] = [:]
+    private var lastReported: [Int: Double] = [:]
+
+    func register(
+        taskId: Int,
+        onProgress: @escaping (Double) -> Void,
+        onFinish: @escaping (URL?, URLResponse?, Error?) -> Void
+    ) {
+        lock.lock()
+        map[taskId] = Handlers(onProgress: onProgress, onFinish: onFinish)
+        lock.unlock()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let fraction = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0.01), 0.99)
+        // Este callback chega centenas de vezes por segundo; cada repasse publica uma
+        // mudança que redesenha todas as telas da biblioteca. Só repassa a cada 1%.
+        lock.lock()
+        let id = downloadTask.taskIdentifier
+        let previous = lastReported[id] ?? 0
+        let shouldReport = fraction - previous >= 0.01
+        if shouldReport { lastReported[id] = fraction }
+        let handler = shouldReport ? map[id]?.onProgress : nil
+        lock.unlock()
+        handler?(fraction)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        let stableTemp = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.moveItem(at: location, to: stableTemp)
+        lock.lock()
+        completedTempFiles[downloadTask.taskIdentifier] = stableTemp
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let handlers = map.removeValue(forKey: task.taskIdentifier)
+        let tempFile = completedTempFiles.removeValue(forKey: task.taskIdentifier)
+        lastReported.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+        handlers?.onFinish(tempFile, task.response, error)
+    }
+}
+
+/// Resultado de uma importação, para o aviso no topo da tela.
+struct ImportNotice: Identifiable, Equatable {
+    enum Kind { case importing, done, already, failed }
+
+    let id = UUID()
+    let kind: Kind
+    let title: String
+    var detail: String? = nil
+    /// Faixas que o aviso pode tocar ("Tocar").
+    var tracks: [DriveItem] = []
+    var artworkFilename: String? = nil
+
+    static func == (a: ImportNotice, b: ImportNotice) -> Bool { a.id == b.id }
+}

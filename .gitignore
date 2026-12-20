@@ -1,0 +1,10 @@
+.DS_Store
+*.xcodeproj
+build/
+DerivedData/
+*.ipa
+*.xcarchive
+__pycache__/
+.claude/
+dist/
+docs/*Stitch_Pack.*

@@ -1,0 +1,124 @@
+name: Drive71Player
+options:
+  bundleIdPrefix: com.mixandmaster
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: pt-BR
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+
+targets:
+  Drive71Player:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Octo
+        # Sem isso o iOS mostra os textos do sistema (busca, "Sem resultados") em inglês.
+        CFBundleDevelopmentRegion: pt-BR
+        CFBundleLocalizations:
+          - pt-BR
+        CFBundleName: Drive71Player
+        CFBundleShortVersionString: "1.4.0"
+        CFBundleVersion: "6"
+        UILaunchScreen:
+          UIColorName: ""
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - audio
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Áudio
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.audio
+              - org.xiph.flac
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.xiph.flac
+            UTTypeDescription: FLAC
+            UTTypeConformsTo:
+              - public.audio
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - flac
+              public.mime-type:
+                - audio/flac
+        NSLocalNetworkUsageDescription: "Usado para receber músicas enviadas pelo navegador do seu computador na rede Wi-Fi local."
+        LSApplicationCategoryType: public.app-category.music
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player
+        PRODUCT_NAME: Drive71Player
+        MARKETING_VERSION: "1.4.0"
+        CURRENT_PROJECT_VERSION: "7"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+
+  Drive71PlayerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Drive71Player
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+
+  Drive71PlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Drive71Player
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.uitests
+        TEST_TARGET_NAME: Drive71Player
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+
+schemes:
+  Drive71Player:
+    build:
+      targets:
+        Drive71Player: all
+    test:
+      targets:
+        - Drive71PlayerTests
+        - Drive71PlayerUITests

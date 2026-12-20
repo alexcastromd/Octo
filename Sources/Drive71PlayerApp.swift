@@ -1,0 +1,100 @@
+import AppIntents
+import SwiftUI
+import TipKit
+
+@main
+struct Drive71PlayerApp: App {
+    @State private var authService: GoogleAuthService
+    @State private var offlineManager: OfflineManager
+    @State private var playerManager: AudioPlayerManager
+    @State private var wifiServer = WiFiUploadServer()
+    @State private var surround714: Surround714Player
+    @State private var stems: StemsPlayer
+    @State private var presetStore: ChannelPresetStore
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
+
+    init() {
+        // Dicas do sistema (TipKit), ex.: a do Palco.
+        try? Tips.configure()
+
+        // Criados aqui (e não só na tela) porque os atalhos da Siri e da Central de Controle
+        // podem abrir o app em segundo plano, sem janela: o player precisa estar ligado à
+        // biblioteca mesmo assim.
+        let auth = GoogleAuthService()
+        let offline = OfflineManager()
+        let player = AudioPlayerManager()
+        let surround = Surround714Player()
+        let stemsPlayer = StemsPlayer()
+        let presets = ChannelPresetStore()
+        player.bind(auth: auth, offline: offline)
+        player.presetStore = presets
+        // Restaura a última sessão já na inicialização (e não só no onAppear da janela):
+        // se o iOS acordar o app em segundo plano pelo botão Play da tela bloqueada ou
+        // Central de Controle, a faixa já está pronta para tocar em vez de cair no Apple Music.
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-uiTestSampleTrack") {
+            player.loadUITestSampleTrack()
+        } else {
+            player.restoreSession()
+        }
+        #else
+        player.restoreSession()
+        #endif
+        surround.offline = offline
+        surround.mainPlayer = player
+        stemsPlayer.offline = offline
+        stemsPlayer.mainPlayer = player
+        _authService = State(initialValue: auth)
+        _offlineManager = State(initialValue: offline)
+        _playerManager = State(initialValue: player)
+        _surround714 = State(initialValue: surround)
+        _stems = State(initialValue: stemsPlayer)
+        _presetStore = State(initialValue: presets)
+
+        // O que as ações (App Intents) recebem por @Dependency.
+        AppDependencyManager.shared.add { player }
+        AppDependencyManager.shared.add { offline }
+    }
+
+    private var selectedTheme: AppTheme {
+        AppTheme(rawValue: appThemeRaw) ?? .system
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                // Cor de destaque escolhida em Ajustes (fixa ou a do álbum tocando).
+                // Fica antes dos environment: ela pode ler o ambiente configurado aqui.
+                .appAccent()
+                .environment(authService)
+                .environment(offlineManager)
+                .environment(playerManager)
+                .environment(wifiServer)
+                .environment(surround714)
+                .environment(stems)
+                .environment(presetStore)
+                .preferredColorScheme(selectedTheme.colorScheme)
+                .onAppear {
+                    // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo".
+                    OctoShortcuts.updateAppShortcutParameters()
+                }
+                // "Abrir com Octo" / Compartilhar → Octo no app Arquivos, AirDrop, anexos
+                .onOpenURL { url in
+                    guard url.isFileURL else { return }
+                    Task { await offlineManager.importExternalFiles([url]) }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    // O app fica vivo em segundo plano tocando música; não deixa
+                    // o servidor Wi-Fi aberto na rede sem ninguém olhando.
+                    if phase == .background {
+                        playerManager.saveSession()
+                        // O índice é gravado em segundo plano: garante a última gravação
+                        // antes de o iOS poder encerrar o app.
+                        offlineManager.flushIndex()
+                        wifiServer.stop()
+                    }
+                }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: build-ipa-derived-v1-${{ hashFiles('project.yml', 'Sources/**') }}
+          restore-keys: |
+            build-ipa-derived-v1-
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: command -v xcodegen >/dev/null 2>&1 || brew install --quiet xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release app for iOS
+        run: |
+          xcodebuild \
+            -project Drive71Player.xcodeproj \
+            -scheme Drive71Player \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            SWIFT_COMPILATION_MODE=incremental \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          rm -rf Payload Drive71Player.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Drive71Player.app Payload/
+          zip -1 -q -r Drive71Player.ipa Payload
+          ls -lh Drive71Player.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Drive71Player-iOS-IPA
+          path: Drive71Player.ipa
+          compression-level: 0
+          retention-days: 30

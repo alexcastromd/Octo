@@ -1,0 +1,23 @@
+# Octo (Drive71Player)
+
+Player de música iOS (SwiftUI) focado em multicanal (7.1, 7.1.4, Atmos), com biblioteca offline,
+Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **Octo**.
+
+## Build e branch
+
+- **A branch principal é `main`**.
+- O Mac não tem Xcode: o IPA é gerado no **GitHub Actions** ("Build iOS IPA",
+  `.github/workflows/build-ipa.yml`), disparado automaticamente em *push* na `main`
+  (ou manualmente via `gh workflow run build-ipa.yml --ref main`).
+- Erros de compilação: `gh run view <id> --log-failed | grep "error:"`.
+- O IPA sai no artefato `Drive71Player-iOS-IPA` e é instalado por Sideloadly/SideStore (conta grátis).
+- Projeto gerado pelo XcodeGen (`project.yml`): arquivo novo em `Sources/` entra sozinho.
+
+## Código
+
+- Alvo mínimo iOS 26 (`project.yml`): APIs do iOS 26 (Liquid Glass etc.) sem checagem de versão.
+  Para vidro, use os helpers de `Sources/Views/OctoStyle.swift` (`octoGlass`, `octoGlassTinted`, `OctoGlassContainer`).
+- Textos da interface e comentários em português do Brasil, explicando o porquê.
+- Cor por álbum: `ArtworkTint.color(from:)` (cor marcante da capa) e `ArtworkTint.readable(_:dark:)`
+  (versão legível para ícones/textos). Personalização em `Sources/Views/AppAppearance.swift`.
+- Pendências e ideias: `docs/PLANOS.md`.

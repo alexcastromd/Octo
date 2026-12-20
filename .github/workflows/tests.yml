@@ -1,0 +1,113 @@
+name: Xcode Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_ui_tests:
+        description: 'Rodar também os UI Tests (mais lento)'
+        required: false
+        type: boolean
+        default: false
+      only_testing:
+        description: 'Filtro opcional (ex.: Drive71PlayerTests/StemsPlayerTests)'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: xcode-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: xcode-27
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen (fast)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: build-test
+          key: xcode-derived-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
+          restore-keys: |
+            xcode-derived-${{ runner.os }}-
+
+      - name: Pick iPhone Simulator (boot in background)
+        id: sim
+        run: |
+          SIM_UDID=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          ios_runtimes = sorted(
+              [k for k in data["devices"].keys() if "iOS" in k],
+              reverse=True
+          )
+          chosen = None
+          for rt in ios_runtimes:
+              iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
+              if not iphones:
+                  continue
+              pros = [d for d in iphones if "Pro" in d["name"] and "Max" not in d["name"]]
+              chosen = (pros[0] if pros else iphones[0])
+              print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=__import__('sys').stderr)
+              break
+          if not chosen:
+              raise SystemExit("No available iPhone simulator found")
+          print(chosen["udid"])
+          PY
+          )
+          echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
+          # Inicia em paralelo enquanto o xcodebuild compila (sem travar em bootstatus -b).
+          xcrun simctl boot "$SIM_UDID" || true
+
+      - name: Run tests
+        env:
+          RUN_UI_TESTS: ${{ inputs.run_ui_tests }}
+          ONLY_TESTING: ${{ inputs.only_testing }}
+        run: |
+          TEST_ARGS=()
+          if [ -n "$ONLY_TESTING" ]; then
+            TEST_ARGS+=("-only-testing:${ONLY_TESTING}")
+          elif [ "$RUN_UI_TESTS" != "true" ]; then
+            TEST_ARGS+=("-only-testing:Drive71PlayerTests")
+          fi
+
+          xcodebuild \
+            -project Drive71Player.xcodeproj \
+            -scheme Drive71Player \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-test \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            "${TEST_ARGS[@]}" \
+            test
+
+      - name: Upload test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Octo-Xcode-TestResults
+          path: TestResults.xcresult
+          if-no-files-found: ignore
+          retention-days: 7

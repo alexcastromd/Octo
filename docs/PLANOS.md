@@ -1,0 +1,115 @@
+# Octo — implementações e ideias
+
+Arquivo vivo com o que já foi feito, o que está esperando e as ideias para depois.
+Última atualização: 19/12/2026.
+
+---
+
+## 1. Feito no branch `layout-review`
+
+- **Layout dos canais**: ordem por cabeçalho → máscara do FLAC (`WAVEFORMATEXTENSIBLE_CHANNEL_MASK`)
+  → padrão por nº de canais (marcado como "presumido"); nomes 5.1.2 / 7.1.4 pelos canais reais;
+  aviso no Sinal para 7.1 com Lc/Rc (MPEG-B) e para layout presumido; detecção e selo de
+  **Dolby Atmos** (E-AC-3 JOC via caixa `dec3`) na biblioteca e no player.
+- **Palco**: Lc/Rc a ±25°; canais de altura (Ltm/Rtm etc.) no anel interno.
+- **Sem pausa entre faixas** (`AVQueuePlayer`, ligado por padrão): essencial para álbuns ao vivo.
+- **Mixer entre faixas**: opção para manter mute/solo/ganho pelo nome do canal ao trocar de faixa
+  (`SavedChannelMix`), mesmo quando a ordem dos canais muda entre codecs.
+- **Sessão persistente**: reabre o app na última faixa e posição (pausada).
+- **Editar no app** (sem mexer nos arquivos): faixa (nome, artista, álbum, nº, disco, capa) e álbum
+  inteiro; "Restaurar" volta às tags do arquivo.
+- **Buscar capa na internet** (iTunes / Deezer) na edição de faixa/álbum/lote (`ArtworkSearch`).
+- **Ver detalhes** da faixa: arquivo, formato real, informações exibidas (✎ = editado) e todas as tags;
+  atalho no Sinal ("Arquivo e todas as tags").
+- **Mostrar nome do arquivo** nas listas (menu … da Biblioteca) e **ocultar músicas**.
+- **Visual e iOS 26**: alvo atualizado para **iOS 26** (sem código legado de compatibilidade);
+  cores por álbum e personalização em Ajustes; fundo escuro com a capa desfocada e cores em
+  movimento nos players; selos e barra superior em vidro do sistema; transições de zoom nativas ao
+  abrir players e álbuns; fechar players puxando para baixo; seletor Espacial | Estéreo e Sinal em
+  lista nativa.
+- **Faixas gêmeas**: mesmo título+artista+álbum → rótulo com o que difere (formato/canais, pasta,
+  arquivo, data) nas listas e no player.
+- **Pastas vinculadas do iCloud Drive / Arquivos** na aba Fontes: navegar, "N faixas novas",
+  importar uma ou todas (baixa do iCloud se preciso).
+- **Abrir com Octo** (Compartilhar → Octo no Arquivos, AirDrop, anexos), um arquivo por vez, com
+  **aviso de importação** (`ImportNoticeBanner`: importada, já existia, erro + botão Tocar).
+- **Importação pelo +** copia em segundo plano e baixa do iCloud antes (antes travava a tela).
+- **Comparar A/B** entre duas versões: troca instantânea no mesmo ponto, teste cego; sugere versões
+  com mesmo título+artista+álbum, ou, sem artista/álbum, mesmo título + duração até 3 s, além de
+  escolha manual de versões.
+- **Sem informações**: filtro das faixas sem artista/álbum + **editar várias juntas**
+  (artista, álbum, capa, usar álbum existente, numerar 1, 2, 3…).
+- **Atalhos e Siri (`AppIntents`)**: tocar álbum, tocar biblioteca no aleatório, tocar/pausar,
+  próxima/anterior e abrir o Estúdio via Siri, Atalhos, Spotlight e Botão de Ação (`OctoIntents`).
+- **Correções**: fundo desfocado podia mostrar a capa errada; capas escolhidas sem uso agora são
+  apagadas; confirmação visual ao copiar endereço do Wi-Fi; "Tocar a seguir" sem duplicar faixa;
+  melhorias de performance na Biblioteca.
+
+## 2. Pendências conhecidas
+
+- **Erro do Google Drive `invalid_client`**: Client ID do OAuth apagado no Google Cloud ou que não
+  bate com o bundle `com.mixandmaster.drive71player`.
+- **Exportação 7.1 em AAC (no pipeline de upmix)**: os M4A saem como 7.1 MPEG-B (C Lc Rc L R Ls Rs LFE).
+  Se os canais 7–8 são traseiros, o iOS toca na frente. Exportar como 7.1 surround
+  (ex.: `afconvert -l MPEG_7_1_C`) ou em ALAC/FLAC.
+- **Pequenos**: apagar um campo na edição não volta ao valor do arquivo (só "Restaurar").
+
+## 3. Stems (em andamento)
+
+Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arquivo".
+
+**Arquivo** (feito): `tools/octo-stems.py` converte a pasta de stems do separador (~30 FLACs,
+~400 MB por música) num `"<NN> <Título> [stems].m4a"`:
+- uma faixa AAC estéreo (160 kbps, `aac_at`) por stem audível; os quase mudos ficam de fora
+  (médio < −50 dB ou pico < −20 dB). Religião: 32 → 25 faixas, 409 → 92 MB;
+- tags e capa copiadas da música original (pelo `jobs.json` do separador), com fallback para as tags
+  do próprio stem quando não há a original; erros tratados sem gerar `.m4a` pela metade;
+- manifesto na tag `desc` (`itsk/desc` no AVFoundation), com o prefixo `OCTO-STEMS` + JSON:
+  `{"versao":1,"grupos":[{"nome","stems":[{"id","nome","faixa","db"}]}],"descartados":[…]}`.
+  `faixa` = índice entre as faixas de áudio do arquivo;
+- conferido: a soma das faixas dá o mesmo volume da original (−9,3 dB), e o AVFoundation do Mac
+  lê as 25 faixas, o manifesto e a capa.
+
+**App** (feito, ainda sem teste no iPhone) — `Sources/Stems/`:
+- A marca `[stems]` no nome tira o arquivo da Biblioteca, da busca e das duplicadas
+  (`StemsLibrary`), como os pares `[7.1.4 …]`.
+- A aba 7.1.4 virou **Estúdio**: álbuns 7.1.4 e de stems juntos, cada um com seu selo, sem seletor.
+- `StemsPlayer`: player à parte (como o do 7.1.4). `AVMutableComposition` com todas as faixas +
+  `AVAudioMix` com o volume de cada uma; pausa os outros players (`.stemsWillPlay`), tela bloqueada,
+  mini player e mistura lembrada por música (`StemsMixStore`).
+- `StemsPlayerView`: mesma cara do Tocando agora, com **Capa | Stems** na barra de baixo. Lista dos
+  grupos: tocar tira/coloca, segurar deixa só ele; o ícone de controles abre a folha com o volume do
+  grupo e de cada stem.
+- Falta: medidor de nível real por grupo (hoje o ícone só anima enquanto toca); se a troca de volume
+  tiver atraso ou estalo, passar para `AVAudioEngine` com um `AVAudioPlayerNode` por faixa.
+
+## 4. Ideias para depois
+
+### Imagens automáticas
+| Fonte | Capa de álbum | Foto de artista | Chave/conta |
+|---|---|---|---|
+| iTunes Search API | Sim (trocar `100x100` por `3000x3000`) | Não | Nenhuma (~20 buscas/min) |
+| Deezer API | Sim | Sim (`picture_xl`) | Nenhuma |
+| Apple Music API (MusicKit) | Sim | Sim | Conta paga Apple (US$ 99/ano) — não funciona com Sideloadly grátis |
+| MusicBrainz + Cover Art Archive | Sim | Não | Nenhuma (pede User-Agent) |
+
+- Foto do artista no topo da tela do artista (Deezer), em cache, trocável.
+- "Completar capas que faltam" no Organizar biblioteca, para aprovar uma a uma.
+- Buscar só quando o usuário pedir; salvar como capa escolhida no app para o "Restaurar" valer.
+
+### Áudio
+- **Rastreamento da cabeça no Palco** (`CMHeadphoneMotionManager`): cabeça girando, caixas paradas.
+- **EQ por canal** (`AVAudioUnitEQ`).
+- **Volume igual entre faixas** (ReplayGain / medição ao baixar).
+- **Exportar binaural** de uma faixa 7.1 para compartilhar.
+- **Mixer salvo por faixa individual** (hoje pode ser mantido entre faixas pelo nome do canal).
+
+### Importação e biblioteca
+- **Extensão de compartilhamento** para mandar várias músicas de uma vez (pode não instalar com conta grátis).
+- **Mover/renomear no iCloud** pelo app: decidido não fazer por enquanto (o Arquivos já faz).
+- Sugerir versões também quando o título vem do nome do arquivo ("02 - Escorpião" × "Escorpião (Ao Vivo)").
+
+### Sistema
+- **Widget de "tocando agora"**: precisa de extensão + App Group; arriscado com conta grátis.
+- **CarPlay**: exige permissão especial da Apple; não dá com Sideloadly.
+- **Fila / tela bloqueada / Central de Controle**: já funcionam.
