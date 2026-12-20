@@ -2,7 +2,7 @@ import AVFoundation
 import os
 import UIKit
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 final class PlaybackLifecycleTests: XCTestCase {
     private var tempURLs: [URL] = []

@@ -3,7 +3,7 @@ import SwiftUI
 import TipKit
 
 @main
-struct Drive71PlayerApp: App {
+struct OctoApp: App {
     @State private var authService: GoogleAuthService
     @State private var offlineManager: OfflineManager
     @State private var playerManager: AudioPlayerManager

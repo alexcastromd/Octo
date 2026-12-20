@@ -21,9 +21,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build
-          key: build-ipa-derived-v1-${{ hashFiles('project.yml', 'Sources/**') }}
+          key: build-ipa-derived-v2-${{ hashFiles('project.yml', 'Sources/**') }}
           restore-keys: |
-            build-ipa-derived-v1-
+            build-ipa-derived-v2-
 
       - name: Install XcodeGen
         env:
@@ -38,8 +38,8 @@ jobs:
       - name: Build unsigned Release app for iOS
         run: |
           xcodebuild \
-            -project Drive71Player.xcodeproj \
-            -scheme Drive71Player \
+            -project Octo.xcodeproj \
+            -scheme Octo \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -54,17 +54,25 @@ jobs:
             build
 
       - name: Package IPA
+        id: package
         run: |
-          rm -rf Payload Drive71Player.ipa
+          VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION=${VERSION:-1.0.0}
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IPA_NAME="Octo-${VERSION}-${SHORT_SHA}.ipa"
+          ARTIFACT_NAME="Octo-${VERSION}-${SHORT_SHA}-iOS-IPA"
+          rm -rf Payload "${IPA_NAME}"
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Drive71Player.app Payload/
-          zip -1 -q -r Drive71Player.ipa Payload
-          ls -lh Drive71Player.ipa
+          cp -R build/Build/Products/Release-iphoneos/Octo.app Payload/
+          zip -1 -q -r "${IPA_NAME}" Payload
+          ls -lh "${IPA_NAME}"
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Drive71Player-iOS-IPA
-          path: Drive71Player.ipa
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ steps.package.outputs.ipa_name }}
           compression-level: 0
           retention-days: 30

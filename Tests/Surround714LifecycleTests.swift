@@ -1,7 +1,7 @@
 import AVFoundation
 import MediaPlayer
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 final class Surround714LifecycleTests: XCTestCase {
     private var tempURLs: [URL] = []

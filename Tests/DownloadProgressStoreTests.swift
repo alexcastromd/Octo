@@ -1,7 +1,7 @@
 import Observation
 import os
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 @MainActor
 final class DownloadProgressStoreTests: XCTestCase {

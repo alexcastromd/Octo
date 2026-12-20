@@ -2,7 +2,7 @@ import AudioToolbox
 import SwiftUI
 import UIKit
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 final class OctoCoreTests: XCTestCase {
 

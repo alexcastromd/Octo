@@ -1,4 +1,4 @@
-# Octo (Drive71Player)
+# Octo
 
 Player de música nativo para iPhone (**iOS 26+**, SwiftUI) focado em áudio multicanal (**5.1, 7.1, 7.1.4 e Dolby Atmos / E-AC-3 JOC**), biblioteca offline, streaming do **Google Drive**, importação via **Arquivos / iCloud Drive, Compartilhar, AirDrop e servidor Wi-Fi**, e **Estúdio** para álbuns 7.1.4 e **Stems** multifaixa.
 
@@ -22,13 +22,13 @@ Player de música nativo para iPhone (**iOS 26+**, SwiftUI) focado em áudio mul
    git push -u origin main
    ```
 3. Abra a aba **Actions** no GitHub → selecione **Build iOS IPA** (`.github/workflows/build-ipa.yml`). O build roda automaticamente em *push* na branch padrão (`main`/`master`) ou pode ser disparado manualmente via **Run workflow** em qualquer branch.
-4. Ao finalizar, baixe o artefato **`Drive71Player-iOS-IPA`** e extraia o arquivo **`Drive71Player.ipa`**.
+4. Ao finalizar, baixe o artefato **`Octo-<versão>-<commit>-iOS-IPA`** e extraia o arquivo **`Octo-<versão>-<commit>.ipa`**.
 
 ## 2. Instalar no iPhone (sem Xcode)
 
 Use um dos instaladores abaixo (funcionam inclusive em Macs mais antigos ou Windows):
-- **Sideloadly** (mais simples): conecte o iPhone no cabo, arraste `Drive71Player.ipa`, informe seu Apple ID e clique em **Start**.
-- **SideStore / AltStore**: importe o `Drive71Player.ipa` direto no app do iPhone (o SideStore renova os 7 dias automaticamente pelo Wi-Fi).
+- **Sideloadly** (mais simples): conecte o iPhone no cabo, arraste `Octo-<versão>-<commit>.ipa`, informe seu Apple ID e clique em **Start**.
+- **SideStore / AltStore**: importe o `Octo-<versão>-<commit>.ipa` direto no app do iPhone (o SideStore renova os 7 dias automaticamente pelo Wi-Fi).
 - No iPhone, vá em **Ajustes → Geral → Gestão de VPN e Dispositivo** e confie no seu perfil de desenvolvedor.
 
 ## 3. Empacotar stems para o Estúdio (`tools/octo-stems.py`)

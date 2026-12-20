@@ -1,7 +1,7 @@
 import AVFoundation
 import UIKit
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 final class MetadataExtractionTests: XCTestCase {
     private func makeTempDir() throws -> URL {

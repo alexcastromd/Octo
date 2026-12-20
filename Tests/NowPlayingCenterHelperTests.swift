@@ -1,7 +1,7 @@
 import MediaPlayer
 import UIKit
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 @MainActor
 private final class SpyNowPlayingOwner: RemoteCommandTarget {

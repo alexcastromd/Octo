@@ -1,4 +1,4 @@
-# Octo (Drive71Player)
+# Octo
 
 Player de música iOS (SwiftUI) focado em multicanal (7.1, 7.1.4, Atmos), com biblioteca offline,
 Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **Octo**.
@@ -10,7 +10,7 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
   `.github/workflows/build-ipa.yml`), disparado automaticamente em *push* na `main`
   (ou manualmente via `gh workflow run build-ipa.yml --ref main`).
 - Erros de compilação: `gh run view <id> --log-failed | grep "error:"`.
-- O IPA sai no artefato `Drive71Player-iOS-IPA` e é instalado por Sideloadly/SideStore (conta grátis).
+- O IPA sai no artefato `Octo-<versão>-<commit>-iOS-IPA` (`Octo-<versão>-<commit>.ipa`) e é instalado por Sideloadly/SideStore (conta grátis).
 - Projeto gerado pelo XcodeGen (`project.yml`): arquivo novo em `Sources/` entra sozinho.
 
 ## Código

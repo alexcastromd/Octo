@@ -1,4 +1,4 @@
-name: Drive71Player
+name: Octo
 options:
   bundleIdPrefix: com.mixandmaster
   deploymentTarget:
@@ -17,7 +17,7 @@ settings:
     CODE_SIGN_STYLE: Manual
 
 targets:
-  Drive71Player:
+  Octo:
     type: application
     platform: iOS
     deploymentTarget: "26.0"
@@ -31,9 +31,9 @@ targets:
         CFBundleDevelopmentRegion: pt-BR
         CFBundleLocalizations:
           - pt-BR
-        CFBundleName: Drive71Player
+        CFBundleName: Octo
         CFBundleShortVersionString: "1.4.0"
-        CFBundleVersion: "6"
+        CFBundleVersion: "7"
         UILaunchScreen:
           UIColorName: ""
         UIRequiresFullScreen: false
@@ -71,7 +71,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player
-        PRODUCT_NAME: Drive71Player
+        PRODUCT_NAME: Octo
         MARKETING_VERSION: "1.4.0"
         CURRENT_PROJECT_VERSION: "7"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -80,14 +80,14 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
 
-  Drive71PlayerTests:
+  OctoTests:
     type: bundle.unit-test
     platform: iOS
     deploymentTarget: "26.0"
     sources:
       - path: Tests
     dependencies:
-      - target: Drive71Player
+      - target: Octo
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.tests
@@ -96,29 +96,29 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
 
-  Drive71PlayerUITests:
+  OctoUITests:
     type: bundle.ui-testing
     platform: iOS
     deploymentTarget: "26.0"
     sources:
       - path: UITests
     dependencies:
-      - target: Drive71Player
+      - target: Octo
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.uitests
-        TEST_TARGET_NAME: Drive71Player
+        TEST_TARGET_NAME: Octo
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
 
 schemes:
-  Drive71Player:
+  Octo:
     build:
       targets:
-        Drive71Player: all
+        Octo: all
     test:
       targets:
-        - Drive71PlayerTests
-        - Drive71PlayerUITests
+        - OctoTests
+        - OctoUITests

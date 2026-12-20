@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 final class TrackCancellationTests: XCTestCase {
     private func mp4Box(_ type: String, _ body: [UInt8]) -> [UInt8] {

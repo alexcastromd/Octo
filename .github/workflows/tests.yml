@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
       only_testing:
-        description: 'Filtro opcional (ex.: Drive71PlayerTests/StemsPlayerTests)'
+        description: 'Filtro opcional (ex.: OctoTests/StemsPlayerTests)'
         required: false
         type: string
         default: ''
@@ -46,9 +46,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build-test
-          key: xcode-derived-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
+          key: xcode-derived-v2-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
-            xcode-derived-${{ runner.os }}-
+            xcode-derived-v2-${{ runner.os }}-
 
       - name: Pick iPhone Simulator (boot in background)
         id: sim
@@ -87,12 +87,12 @@ jobs:
           if [ -n "$ONLY_TESTING" ]; then
             TEST_ARGS+=("-only-testing:${ONLY_TESTING}")
           elif [ "$RUN_UI_TESTS" != "true" ]; then
-            TEST_ARGS+=("-only-testing:Drive71PlayerTests")
+            TEST_ARGS+=("-only-testing:OctoTests")
           fi
 
           xcodebuild \
-            -project Drive71Player.xcodeproj \
-            -scheme Drive71Player \
+            -project Octo.xcodeproj \
+            -scheme Octo \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-test \
             -resultBundlePath TestResults.xcresult \

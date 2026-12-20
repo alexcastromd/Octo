@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import XCTest
-@testable import Drive71Player
+@testable import Octo
 
 @MainActor
 private final class SpyAudioSession: AudioSessionControlling {
