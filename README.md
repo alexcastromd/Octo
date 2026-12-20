@@ -31,24 +31,7 @@ Use um dos instaladores abaixo (funcionam inclusive em Macs mais antigos ou Wind
 - **SideStore / AltStore**: importe o `Drive71Player.ipa` direto no app do iPhone (o SideStore renova os 7 dias automaticamente pelo Wi-Fi).
 - No iPhone, vá em **Ajustes → Geral → Gestão de VPN e Dispositivo** e confie no seu perfil de desenvolvedor.
 
-## 3. Conectar ao seu Google Drive (opcional, 1 única vez)
-
-Se quiser reproduzir ou baixar faixas direto do Google Drive:
-
-1. Acesse o [Google Cloud Console](https://console.cloud.google.com/) e selecione (ou crie) um projeto.
-2. Em **APIs e Serviços → Biblioteca**, ative a **Google Drive API**.
-3. Em **APIs e Serviços → Tela de permissão OAuth**:
-   - Tipo: **Externo** (em modo Teste)
-   - Adicione seu e-mail do Google em **Usuários de teste**.
-4. Em **APIs e Serviços → Credenciais → Criar credenciais → ID do cliente OAuth**:
-   - Tipo de aplicativo: **iOS**
-   - ID do pacote (Bundle ID): `com.mixandmaster.drive71player`
-5. Copie o **ID do cliente** gerado (`xxxx.apps.googleusercontent.com`).
-6. No app **Octo** no iPhone:
-   - Abra a aba **Ajustes**
-   - Cole o **Client ID** e toque em **Entrar com Google Drive**.
-
-## 4. Empacotar stems para o Estúdio (`tools/octo-stems.py`)
+## 3. Empacotar stems para o Estúdio (`tools/octo-stems.py`)
 
 O script [`tools/octo-stems.py`](tools/octo-stems.py) converte uma pasta de stems (FLAC/WAV/AIFF) de uma música ou álbum inteiro em arquivos `<NN> <Título> [stems].m4a` multifaixa prontos para o Estúdio, preservando tags e capa e descartando stems praticamente mudos.
 
