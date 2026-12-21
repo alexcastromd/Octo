@@ -2,7 +2,7 @@
 
 Foco: arquitetura, simplicidade, comportamento parecido com o app **Música** do iOS 26 e
 as diretrizes da Apple (Swift API Design Guidelines, Human Interface Guidelines, SwiftUI/Observation,
-Swift Concurrency). Base: código no commit em que este arquivo entrou (~22 mil linhas em `Sources/`).
+Swift Concurrency). Base: `main` + PRs #4, #6 e #7 já combinados na branch `claude/zealous-clarke-ndtfuk` (~22 mil linhas em `Sources/`).
 
 Prioridades: **P1** = risco real de bug ou dívida que trava a evolução · **P2** = simplificação grande
 com ganho claro · **P3** = polimento.
@@ -28,7 +28,7 @@ com ganho claro · **P3** = polimento.
 
 ## P1 — Arquitetura e correção
 
-### 1. `AudioPlayerManager` é um "objeto-deus" (2.806 linhas)
+### 1. `AudioPlayerManager` é um "objeto-deus" (2.930 linhas)
 
 Ele acumula: fila/aleatório/repetir, carregamento local e streaming do Drive, renovação de token,
 watchdog de stall, gapless, timer para dormir, mixer por canal, solo, presets, medidor, A/B espacial,
@@ -124,7 +124,7 @@ salvar só os **ids** da fila e reidratar a partir da biblioteca.
 
 ### 7. Pequenos bugs/inconsistências encontrados
 
-- `AudioPlayerManager.init` chama `lifecycle.register(self)` **duas vezes** (linhas 248 e 264). Inofensivo
+- `AudioPlayerManager.init` chama `lifecycle.register(self)` **duas vezes** (linhas 252 e 268). Inofensivo
   hoje porque `register` deduplica, mas é ruído.
 - `try?` aparece 157 vezes, inclusive em gravações importantes (`LibraryIndexWriter`, capas em
   `OfflineManager`, `LinkedFolders`). Falha de disco cheio vira perda silenciosa. Usar `do/catch` com
