@@ -22,6 +22,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         let compositionTracks: [Int: AVMutableCompositionTrack]
         let duration: Double
         let item: AVPlayerItem
+        let mixerState: StemsMixerState
         let warning: String?
 
         init(
@@ -37,6 +38,11 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             self.compositionTracks = compositionTracks
             self.duration = duration
             self.item = item
+            self.mixerState = StemsMixerTap.configureAudioMix(
+                for: item,
+                manifest: manifest,
+                compositionTracks: compositionTracks
+            )
             self.warning = warning
         }
     }
@@ -129,6 +135,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     /// simultâneos em 20–30 faixas AAC e impede o relógio de voltar para a posição antiga.
     @ObservationIgnored private var isSeekInProgress = false
     @ObservationIgnored private var isRestartSeekInProgress = false
+    @ObservationIgnored private var isResumeSeekInProgress = false
     @ObservationIgnored private var chaseTime: CMTime = .invalid
     @ObservationIgnored private var seekGeneration = 0
     @ObservationIgnored private var chaseSeekRetries = 0
@@ -139,12 +146,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     @ObservationIgnored var seekHandlerForTesting: SeekHandler?
     @ObservationIgnored var onPlayForTesting: (() -> Void)?
     @ObservationIgnored var currentTimeForTesting: (() -> Double)?
-    /// Limita reconstruções do AVMutableAudioMix durante arrasto contínuo (~30 Hz).
-    private static let mixApplyInterval: TimeInterval = 1.0 / 30.0
     @ObservationIgnored private var mixDirty = false
-    @ObservationIgnored private var audioMixPending = false
-    @ObservationIgnored private var lastAudioMixApplyTime: TimeInterval = 0
-    @ObservationIgnored nonisolated(unsafe) private var pendingAudioMixTask: Task<Void, Never>?
+    @ObservationIgnored private var _meteringEnabled = false
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
     @ObservationIgnored nonisolated(unsafe) private var timeObserver: Any?
     @ObservationIgnored nonisolated(unsafe) private var timeControlObservation: NSKeyValueObservation?
@@ -224,7 +227,6 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     deinit {
         loadTask?.cancel()
-        pendingAudioMixTask?.cancel()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
         }
@@ -271,52 +273,70 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         resumeAfterInterruption = false
         takeOverPlayback()
         if !lifecycle.isForeground { syncClockFromPlayer() }
+        if isResumeSeekInProgress {
+            // Seek de retomada após reset já está em andamento e chamará performPlay() ao concluir.
+            isPlaying = true
+            updateNowPlaying()
+            return
+        }
         if isRestartSeekInProgress || (loaded.duration > 0 && position >= loaded.duration - 0.3) {
             // Reinício perto do fim: só inicia o AVPlayer depois que o seek exato para 0 concluir.
-            cancelPendingSeek()
-            isPlaying = true
-            isRestartSeekInProgress = true
-            isSeekInProgress = true
-            chaseTime = .zero
-            clock.update(0)
-            updateNowPlaying(elapsed: 0)
-
-            let seekGen = seekGeneration
-            let loadGen = loadGeneration
-            let item = loaded.item
-            performSeek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-                Task { @MainActor in
-                    guard let self else { return }
-                    guard seekGen == self.seekGeneration,
-                          loadGen == self.loadGeneration,
-                          case .ready(let currentLoaded) = self.loadState,
-                          currentLoaded.item === item,
-                          self.player.currentItem === item else {
-                        return
-                    }
-                    self.isRestartSeekInProgress = false
-                    self.isSeekInProgress = false
-                    self.chaseTime = .invalid
-                    let landed = self.currentPlayerSeconds()
-                    if landed.isFinite {
-                        self.clock.update(landed)
-                    }
-                    guard finished, self.isPlaying else {
-                        if !finished {
-                            self.isPlaying = false
-                        }
-                        self.updateNowPlaying()
-                        return
-                    }
-                    self.performPlay()
-                    self.updateNowPlaying()
-                }
-            }
+            beginSeekBeforePlay(to: .zero, tolerance: .zero, isRestart: true, loaded: loaded)
             return
         }
         performPlay()
         isPlaying = true
         updateNowPlaying()
+    }
+
+    private func beginSeekBeforePlay(
+        to target: CMTime,
+        tolerance: CMTime,
+        isRestart: Bool,
+        loaded: LoadedStems
+    ) {
+        cancelPendingSeek()
+        isPlaying = true
+        isRestartSeekInProgress = isRestart
+        isResumeSeekInProgress = !isRestart
+        isSeekInProgress = true
+        chaseTime = target
+        let targetSeconds = target.seconds.isFinite ? target.seconds : 0
+        clock.update(targetSeconds)
+        updateNowPlaying(elapsed: targetSeconds)
+
+        let seekGen = seekGeneration
+        let loadGen = loadGeneration
+        let item = loaded.item
+        performSeek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
+            Task { @MainActor in
+                guard let self else { return }
+                guard seekGen == self.seekGeneration,
+                      loadGen == self.loadGeneration,
+                      case .ready(let currentLoaded) = self.loadState,
+                      currentLoaded.item === item,
+                      self.player.currentItem === item else {
+                    return
+                }
+                self.isRestartSeekInProgress = false
+                self.isResumeSeekInProgress = false
+                self.isSeekInProgress = false
+                self.chaseTime = .invalid
+                let landed = self.currentPlayerSeconds()
+                if landed.isFinite {
+                    self.clock.update(landed)
+                }
+                guard finished, self.isPlaying else {
+                    if !finished {
+                        self.isPlaying = false
+                    }
+                    self.updateNowPlaying()
+                    return
+                }
+                self.performPlay()
+                self.updateNowPlaying()
+            }
+        }
     }
 
     func pause() {
@@ -354,8 +374,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     func seek(to seconds: Double) {
         guard case .ready(let loaded) = loadState else { return }
-        if isRestartSeekInProgress {
-            // Um seek manual cancela o reinício pendente para impedir play() atrasado.
+        if isRestartSeekInProgress || isResumeSeekInProgress {
+            // Um seek manual cancela o reinício ou retomada pendente para impedir play() atrasado.
             cancelPendingSeek()
         }
         let target = max(0, min(seconds, loaded.duration))
@@ -427,6 +447,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     private func cancelPendingSeek() {
         seekGeneration += 1
         isRestartSeekInProgress = false
+        isResumeSeekInProgress = false
         isSeekInProgress = false
         chaseTime = .invalid
         chaseSeekRetries = 0
@@ -564,17 +585,34 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         mixChanged()
     }
 
-    /// Aplica qualquer ganho pendente do arrasto e grava a mistura uma vez no disco.
+    /// Ativa ou desativa a medição RMS real por grupo nos taps de áudio.
+    var meteringEnabled: Bool {
+        get { _meteringEnabled }
+        set {
+            _meteringEnabled = newValue
+            if case .ready(let loaded) = loadState {
+                loaded.mixerState.meteringEnabled = newValue
+            }
+        }
+    }
+
+    /// Nível RMS linear (0...1) agregado do grupo informado no último buffer medido.
+    func groupLevel(for group: StemsManifest.Group) -> Float {
+        guard case .ready(let loaded) = loadState else { return 0 }
+        return loaded.mixerState.readGroupLevel(for: group.nome)
+    }
+
+    /// Níveis RMS lineares (0...1) agregados de todos os grupos do manifesto atual.
+    func groupLevels() -> [String: Float] {
+        guard case .ready(let loaded) = loadState else { return [:] }
+        return loaded.mixerState.readGroupLevels()
+    }
+
+    /// Grava a mistura pendente no disco uma vez ao soltar o controle.
     func commitMix() {
-        pendingAudioMixTask?.cancel()
-        pendingAudioMixTask = nil
         guard case .ready(let loaded) = loadState else {
-            audioMixPending = false
             mixDirty = false
             return
-        }
-        if audioMixPending {
-            applyMix(to: loaded)
         }
         guard mixDirty else { return }
         mixDirty = false
@@ -590,81 +628,34 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     private func mixChanged(persist: Bool = true) {
         guard case .ready(let loaded) = loadState else { return }
+        applyMix(to: loaded)
         if persist {
-            pendingAudioMixTask?.cancel()
-            pendingAudioMixTask = nil
-            applyMix(to: loaded)
             mixDirty = false
             StemsMixStore.save(mix, for: loaded.track.id)
         } else {
-            // Durante arrasto contínuo: atualiza o áudio com throttling (~30 Hz) e grava ao soltar.
+            // Durante arrasto contínuo: o ganho já é aplicado em memória sem reconstruir audioMix;
+            // a gravação em disco fica para quando o usuário soltar o controle.
             mixDirty = true
-            scheduleApplyMix()
-        }
-    }
-
-    private func scheduleApplyMix() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = now - lastAudioMixApplyTime
-        if elapsed >= Self.mixApplyInterval {
-            pendingAudioMixTask?.cancel()
-            pendingAudioMixTask = nil
-            if case .ready(let loaded) = loadState {
-                applyMix(to: loaded)
-            }
-        } else {
-            audioMixPending = true
-            guard pendingAudioMixTask == nil else { return }
-            let remaining = max(0, Self.mixApplyInterval - elapsed)
-            pendingAudioMixTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                guard !Task.isCancelled, let self else { return }
-                self.pendingAudioMixTask = nil
-                if self.audioMixPending, case .ready(let loaded) = self.loadState {
-                    self.applyMix(to: loaded)
-                }
-            }
         }
     }
 
     /// Volume final de cada faixa: grupo ligado × nível do grupo × nível do stem.
+    /// Atualiza apenas a tabela de ganhos em memória compartilhada com os taps,
+    /// sem recriar nem reatribuir `loaded.item.audioMix`.
     private func applyMix(to loaded: LoadedStems) {
-        audioMixPending = false
-        lastAudioMixApplyTime = ProcessInfo.processInfo.systemUptime
-        let audioMix = AVMutableAudioMix()
-        var params: [AVMutableAudioMixInputParameters] = []
-        var assignedTrackIDs = Set<CMPersistentTrackID>()
-        params.reserveCapacity(loaded.compositionTracks.count)
-        assignedTrackIDs.reserveCapacity(loaded.compositionTracks.count)
+        var gainsByTrackID: [CMPersistentTrackID: Float] = [:]
+        gainsByTrackID.reserveCapacity(loaded.compositionTracks.count)
 
         for group in loaded.manifest.grupos {
             let groupVolume: Float = isGroupOn(group) ? groupGain(group) : 0
             for stem in group.stems {
                 guard let track = loaded.compositionTracks[stem.faixa],
-                      assignedTrackIDs.insert(track.trackID).inserted else { continue }
-                let p = AVMutableAudioMixInputParameters(track: track)
-                p.setVolume(groupVolume * stemGain(stem), at: .zero)
-                params.append(p)
+                      gainsByTrackID[track.trackID] == nil else { continue }
+                gainsByTrackID[track.trackID] = groupVolume * stemGain(stem)
             }
         }
 
-        // Qualquer faixa de áudio da composição não mapeada pelo manifesto recebe volume 0
-        // para não vazar áudio em volume cheio.
-        for track in loaded.compositionTracks.values where assignedTrackIDs.insert(track.trackID).inserted {
-            let p = AVMutableAudioMixInputParameters(track: track)
-            p.setVolume(0, at: .zero)
-            params.append(p)
-        }
-        if let composition = loaded.item.asset as? AVComposition {
-            for track in composition.tracks where track.mediaType == .audio && assignedTrackIDs.insert(track.trackID).inserted {
-                let p = AVMutableAudioMixInputParameters(track: track)
-                p.setVolume(0, at: .zero)
-                params.append(p)
-            }
-        }
-
-        audioMix.inputParameters = params
-        loaded.item.audioMix = audioMix
+        loaded.mixerState.updateTargetGains(gainsByTrackID)
     }
 
     // MARK: - RemoteCommandTarget
@@ -701,9 +692,6 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     }
 
     private func clearLoadedPlayback(resetClock: Bool = true) {
-        pendingAudioMixTask?.cancel()
-        pendingAudioMixTask = nil
-        audioMixPending = false
         mixDirty = false
         pendingAutoplay = false
         loadGeneration += 1
@@ -864,14 +852,31 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         loadGeneration += 1
         mix = StemsMixStore.load(for: loaded.track.id).sanitized(for: loaded.manifest)
         loadState = .ready(loaded)
+        loaded.mixerState.meteringEnabled = _meteringEnabled
+        applyMix(to: loaded)
         player.replaceCurrentItem(with: loaded.item)
         observeEnd(of: loaded.item)
-        applyMix(to: loaded)
         attachTimeObserver()
         loadTask = nil
 
         if let resumeAt, resumeAt > 0 {
+            if shouldAutoplay {
+                resumeAfterInterruption = false
+                takeOverPlayback()
+                if !lifecycle.isForeground { syncClockFromPlayer() }
+                let target = max(0, min(resumeAt, loaded.duration))
+                if loaded.duration > 0 && target >= loaded.duration - 0.3 {
+                    beginSeekBeforePlay(to: .zero, tolerance: .zero, isRestart: true, loaded: loaded)
+                } else {
+                    let targetTime = CMTime(seconds: target, preferredTimescale: 600)
+                    let tolerance = CMTime(seconds: 0.05, preferredTimescale: 600)
+                    beginSeekBeforePlay(to: targetTime, tolerance: tolerance, isRestart: false, loaded: loaded)
+                }
+                return
+            }
             seek(to: resumeAt)
+            updateNowPlaying()
+            return
         }
 
         if shouldAutoplay {
@@ -1075,16 +1080,10 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         cancelPendingSeek()
         resumeAfterInterruption = false
         pendingAutoplayAfterReset = false
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
+        removeItemObservers()
 
         replacePlayerInstance()
         isPlaying = false
-        pendingAudioMixTask?.cancel()
-        pendingAudioMixTask = nil
-        audioMixPending = false
         mixDirty = false
 
         if let trackToReload {
@@ -1118,6 +1117,13 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     var playerObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(player) }
     var hasTimeObserverForTesting: Bool { timeObserver != nil }
     var hasActiveTimeObserverForTesting: Bool { timeObserver != nil }
+    var hasEndObserverForTesting: Bool { endObserver != nil }
+    var hasFailObserverForTesting: Bool { failObserver != nil }
+    var hasItemStatusObservationForTesting: Bool { itemStatusObservation != nil }
+
+    func attachItemObserversForTesting(to item: AVPlayerItem) {
+        observeEnd(of: item)
+    }
     #endif
 }
 

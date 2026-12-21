@@ -1173,15 +1173,8 @@ final class StemsPlayerTests: XCTestCase {
 
     // MARK: - Manifest binding and mix sanitization
 
-    private func volume(for track: AVMutableCompositionTrack, in audioMix: AVAudioMix?) -> Float? {
-        guard let params = audioMix?.inputParameters.first(where: { $0.trackID == track.trackID }) else {
-            return nil
-        }
-        var startVolume: Float = -1
-        guard params.getVolumeRamp(for: .zero, startVolume: &startVolume, endVolume: nil, timeRange: nil) else {
-            return nil
-        }
-        return startVolume
+    private func targetGain(for track: AVMutableCompositionTrack, in loaded: StemsPlayer.LoadedStems) -> Float? {
+        loaded.mixerState.targetGain(forTrackID: track.trackID)
     }
 
     func testManifestRejectsDuplicateFaixaAndFallsBack() throws {
@@ -1288,10 +1281,13 @@ final class StemsPlayerTests: XCTestCase {
         XCTAssertEqual(params.filter { $0.trackID == mappedTrack.trackID }.count, 1)
         XCTAssertEqual(params.filter { $0.trackID == unmappedDictTrack.trackID }.count, 1)
         XCTAssertEqual(params.filter { $0.trackID == unmappedCompositionOnlyTrack.trackID }.count, 1)
+        for param in params {
+            XCTAssertNotNil(param.audioTapProcessor)
+        }
 
-        XCTAssertEqual(try XCTUnwrap(volume(for: mappedTrack, in: item.audioMix)), 1.0, accuracy: 0.001)
-        XCTAssertEqual(try XCTUnwrap(volume(for: unmappedDictTrack, in: item.audioMix)), 0.0, accuracy: 0.001)
-        XCTAssertEqual(try XCTUnwrap(volume(for: unmappedCompositionOnlyTrack, in: item.audioMix)), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: mappedTrack, in: loaded)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: unmappedDictTrack, in: loaded)), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: unmappedCompositionOnlyTrack, in: loaded)), 0.0, accuracy: 0.001)
     }
 
     func testCommitReadySanitizesStaleSoloAndUnknownMutedGroups() async throws {
@@ -1315,8 +1311,8 @@ final class StemsPlayerTests: XCTestCase {
         XCTAssertEqual(player.mix.muted, ["Bateria"])
         XCTAssertTrue(player.isGroupOn(vozGroup))
         XCTAssertFalse(player.isGroupOn(bateriaGroup))
-        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
-        XCTAssertEqual(try XCTUnwrap(volume(for: bateriaTrack, in: loaded.item.audioMix)), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: bateriaTrack, in: loaded)), 0.0, accuracy: 0.001)
 
         // Quando só havia solo órfão salvo, todos os grupos válidos tocam normalmente.
         let trackSoloOnly = makeTrack(title: "Faixa Só Solo Órfão")
@@ -1336,7 +1332,7 @@ final class StemsPlayerTests: XCTestCase {
         }
         for i in 0..<2 {
             let compTrack = try XCTUnwrap(loadedSoloOnly.compositionTracks[i])
-            XCTAssertEqual(try XCTUnwrap(volume(for: compTrack, in: loadedSoloOnly.item.audioMix)), 1.0, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(targetGain(for: compTrack, in: loadedSoloOnly)), 1.0, accuracy: 0.001)
         }
     }
 
@@ -1371,7 +1367,411 @@ final class StemsPlayerTests: XCTestCase {
 
         for i in 0..<3 {
             let compTrack = try XCTUnwrap(loaded.compositionTracks[i])
-            XCTAssertEqual(try XCTUnwrap(volume(for: compTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(targetGain(for: compTrack, in: loaded)), 1.0, accuracy: 0.001)
         }
+    }
+
+    // MARK: - MTAudioProcessingTap mixing, linear ramping & group RMS metering
+
+    func testSingleAudioMixInstanceIsPreservedAcrossAllMixControls() async throws {
+        let track = makeTrack(title: "Faixa Tap Único")
+        let loaded = makeLoadedStems(for: track, groupNames: ["Voz", "Bateria", "Baixo"])
+        let initialMix = try XCTUnwrap(loaded.item.audioMix)
+        let voz = loaded.manifest.grupos[0]
+        let bateria = loaded.manifest.grupos[1]
+        let vozStem = voz.stems[0]
+        let vozTrack = try XCTUnwrap(loaded.compositionTracks[0])
+        let bateriaTrack = try XCTUnwrap(loaded.compositionTracks[1])
+
+        let player = StemsPlayer { _ in loaded }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+
+        player.toggleGroup(voz)
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 0.0, accuracy: 0.001)
+
+        player.solo(bateria)
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: bateriaTrack, in: loaded)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 0.0, accuracy: 0.001)
+
+        player.solo(bateria) // sai do solo
+        player.setGroupGain(0.5, for: voz, persist: false)
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 0.0, accuracy: 0.001) // voz ainda mutada
+
+        player.toggleGroup(voz) // desmuta voz
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 0.5, accuracy: 0.001)
+
+        player.setStemGain(0.4, for: vozStem, persist: false)
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 0.2, accuracy: 0.001)
+
+        player.commitMix()
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+
+        player.resetLevels(of: voz)
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 1.0, accuracy: 0.001)
+
+        player.resetMix()
+        XCTAssertTrue(loaded.item.audioMix === initialMix)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: vozTrack, in: loaded)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(targetGain(for: bateriaTrack, in: loaded)), 1.0, accuracy: 0.001)
+    }
+
+    func testStemsMixerTapAppliesLinearGainRampWithoutAbruptStep() {
+        // 1. Rampa linear de descida (1.0 -> 0.0) sem degrau brusco entre amostras consecutivas.
+        let frames = 64
+        var samples = [Float](repeating: 1.0, count: frames)
+        samples.withUnsafeMutableBufferPointer { buf in
+            StemsMixerTap.applyGain(
+                start: 1.0,
+                target: 0.0,
+                samples: buf.baseAddress!,
+                stride: 1,
+                frames: frames
+            )
+        }
+
+        let expectedStep = -1.0 / Float(frames)
+        XCTAssertEqual(samples[0], 1.0, accuracy: 0.0001)
+        for i in 1..<frames {
+            let delta = samples[i] - samples[i - 1]
+            XCTAssertEqual(delta, expectedStep, accuracy: 0.0001)
+        }
+        // A distância da última amostra até o alvo (0.0 no próximo buffer) também é exatamente um passo.
+        XCTAssertEqual(0.0 - samples[frames - 1], expectedStep, accuracy: 0.0001)
+
+        // 2. Rampa em estéreo intercalado: os dois canais recebem exatamente a mesma rampa.
+        let stereoFrames = 32
+        let chCount = 2
+        var interleaved = [Float](repeating: 1.0, count: stereoFrames * chCount)
+        interleaved.withUnsafeMutableBytes { rawBuf in
+            var bufferList = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(
+                    mNumberChannels: UInt32(chCount),
+                    mDataByteSize: UInt32(rawBuf.count),
+                    mData: rawBuf.baseAddress
+                )
+            )
+            let result = StemsMixerTap.processAudioBufferList(
+                &bufferList,
+                framesOut: stereoFrames,
+                fallbackChannelCount: chCount,
+                startGain: 0.2,
+                targetGain: 0.8,
+                measureRMS: false
+            )
+            XCTAssertEqual(result.processedFrames, stereoFrames)
+            XCTAssertNil(result.rms)
+        }
+
+        let stereoStep = (0.8 - 0.2) / Float(stereoFrames)
+        for frame in 0..<stereoFrames {
+            let expected = 0.2 + Float(frame) * stereoStep
+            XCTAssertEqual(interleaved[frame * chCount], expected, accuracy: 0.0001)
+            XCTAssertEqual(interleaved[frame * chCount + 1], expected, accuracy: 0.0001)
+        }
+
+        // 3. Ganho constante 0 limpa o buffer e ganho constante 0.5 atenua uniformemente.
+        var muted = [Float](repeating: 0.75, count: 16)
+        muted.withUnsafeMutableBufferPointer { buf in
+            StemsMixerTap.applyGain(start: 0.0, target: 0.0, samples: buf.baseAddress!, stride: 1, frames: 16)
+        }
+        for sample in muted {
+            XCTAssertEqual(sample, 0.0, accuracy: 0.0001)
+        }
+
+        var attenuated = [Float](repeating: 0.8, count: 16)
+        attenuated.withUnsafeMutableBufferPointer { buf in
+            StemsMixerTap.applyGain(start: 0.5, target: 0.5, samples: buf.baseAddress!, stride: 1, frames: 16)
+        }
+        for sample in attenuated {
+            XCTAssertEqual(sample, 0.4, accuracy: 0.0001)
+        }
+    }
+
+    func testStemsMixerTapComputesRMSAndAggregatesGroupLevels() {
+        let bindings = [
+            StemsMixerState.TrackBinding(trackID: 1, groupIndex: 0, initialGain: 0.5),
+            StemsMixerState.TrackBinding(trackID: 2, groupIndex: 0, initialGain: 1.0),
+            StemsMixerState.TrackBinding(trackID: 3, groupIndex: 1, initialGain: 0.0)
+        ]
+        let state = StemsMixerState(bindings: bindings, groupNames: ["Guitarras", "Voz"])
+
+        // Com medição desativada, snapshot indica metering == false e níveis ficam zerados.
+        XCTAssertFalse(state.prepareSnapshot(slot: 0).metering)
+        XCTAssertEqual(state.readGroupLevel(for: "Guitarras"), 0.0, accuracy: 0.0001)
+
+        state.meteringEnabled = true
+        XCTAssertTrue(state.prepareSnapshot(slot: 0).metering)
+
+        // Stem 0 (Guitarras): não intercalado estéreo com amplitude 0.6 e ganho 0.5 -> RMS pós-ganho = 0.3.
+        let frames = 64
+        var left0 = [Float](repeating: 0.6, count: frames)
+        var right0 = [Float](repeating: 0.6, count: frames)
+        let abl0 = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(abl0.unsafeMutablePointer) }
+        var rms0: Float?
+        left0.withUnsafeMutableBytes { lRaw in
+            right0.withUnsafeMutableBytes { rRaw in
+                abl0[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(lRaw.count), mData: lRaw.baseAddress)
+                abl0[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(rRaw.count), mData: rRaw.baseAddress)
+                let res = StemsMixerTap.processAudioBufferList(
+                    abl0.unsafeMutablePointer,
+                    framesOut: frames,
+                    fallbackChannelCount: 2,
+                    startGain: 0.5,
+                    targetGain: 0.5,
+                    measureRMS: true
+                )
+                rms0 = res.rms
+            }
+        }
+        XCTAssertNotNil(rms0)
+        state.tryPublishTrackLevel(rms0 ?? 0, slot: 0)
+        XCTAssertEqual(state.readTrackLevel(forTrackID: 1), 0.3, accuracy: 0.001)
+        XCTAssertEqual(state.readGroupLevel(for: "Guitarras"), 0.3, accuracy: 0.001)
+
+        // Stem 1 (Guitarras): amplitude 0.4 e ganho 1.0 -> RMS = 0.4.
+        // Agregação do grupo "Guitarras": sqrt(0.3^2 + 0.4^2) = 0.5.
+        var mono1 = [Float](repeating: 0.4, count: frames)
+        var rms1: Float?
+        mono1.withUnsafeMutableBytes { raw in
+            var bufferList = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+            )
+            rms1 = StemsMixerTap.processAudioBufferList(
+                &bufferList,
+                framesOut: frames,
+                fallbackChannelCount: 1,
+                startGain: 1.0,
+                targetGain: 1.0,
+                measureRMS: true
+            ).rms
+        }
+        state.tryPublishTrackLevel(rms1 ?? 0, slot: 1)
+        XCTAssertEqual(state.readTrackLevel(forTrackID: 2), 0.4, accuracy: 0.001)
+        XCTAssertEqual(state.readGroupLevel(for: "Guitarras"), 0.5, accuracy: 0.001)
+
+        // Stem 2 (Voz): mutado (ganho 0.0) -> RMS pós-ganho = 0.0.
+        var mono2 = [Float](repeating: 0.8, count: frames)
+        var rms2: Float?
+        mono2.withUnsafeMutableBytes { raw in
+            var bufferList = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+            )
+            rms2 = StemsMixerTap.processAudioBufferList(
+                &bufferList,
+                framesOut: frames,
+                fallbackChannelCount: 1,
+                startGain: 0.0,
+                targetGain: 0.0,
+                measureRMS: true
+            ).rms
+        }
+        state.tryPublishTrackLevel(rms2 ?? 0, slot: 2)
+        XCTAssertEqual(state.readGroupLevel(for: "Voz"), 0.0, accuracy: 0.001)
+
+        let levels = state.readGroupLevels()
+        XCTAssertEqual(levels["Guitarras"] ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertEqual(levels["Voz"] ?? -1, 0.0, accuracy: 0.001)
+
+        // Desativar medição zera os níveis armazenados.
+        state.meteringEnabled = false
+        XCTAssertEqual(state.readGroupLevel(for: "Guitarras"), 0.0, accuracy: 0.001)
+        XCTAssertEqual(state.readTrackLevel(forTrackID: 1), 0.0, accuracy: 0.001)
+    }
+
+    // MARK: - Post-reset seek-before-play and observer cleanup
+
+    func testCommitReadyAfterResetWithResumeAtWaitsForSeekBeforePlaying() async {
+        let track = makeTrack(title: "Faixa Pós-Reset")
+        var pending: PendingLoad?
+        let player = StemsPlayer { t in
+            let load = PendingLoad(track: t)
+            pending = load
+            return try await load.awaitResult()
+        }
+
+        var seeks: [RecordedSeek] = []
+        var playCalls = 0
+        var simulatedTime: Double = 0
+        player.seekHandlerForTesting = { target, before, after, completion in
+            seeks.append(RecordedSeek(target: target, toleranceBefore: before, toleranceAfter: after, completion: completion))
+        }
+        player.onPlayForTesting = { playCalls += 1 }
+        player.currentTimeForTesting = { simulatedTime }
+
+        // Carrega faixa inicial e avança para 42s.
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz"], duration: 180))
+        await yieldToMainActor()
+        XCTAssertEqual(playCalls, 1)
+
+        simulatedTime = 42
+        playCalls = 0
+        seeks.removeAll()
+
+        // Reset do servidor de mídia inicia recarregamento com resumeAt = 42s.
+        player.audioSessionMediaServicesWereReset()
+        await yieldToMainActor()
+        XCTAssertTrue(player.isLoading)
+
+        // Usuário toca em reproduzir durante o recarregamento -> shouldAutoplay = true no commitReady.
+        player.resume()
+        XCTAssertEqual(playCalls, 0)
+
+        // Conclui recarregamento: deve disparar seek para 42s com tolerância de 50 ms SEM chamar play() ainda.
+        pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz"], duration: 180))
+        await yieldToMainActor()
+
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(seeks[0].target.seconds, 42, accuracy: 0.01)
+        XCTAssertEqual(seeks[0].toleranceBefore.seconds, 0.05, accuracy: 0.001)
+        XCTAssertEqual(seeks[0].toleranceAfter.seconds, 0.05, accuracy: 0.001)
+        XCTAssertEqual(playCalls, 0, "performPlay() não deve rodar antes do completion do seek de retomada")
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.isSeekInProgressForTesting)
+
+        // Somente após o completion(true) do seek o play() é invocado.
+        seeks[0].completion(true)
+        await yieldToMainActor()
+
+        XCTAssertEqual(playCalls, 1)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertFalse(player.isSeekInProgressForTesting)
+    }
+
+    func testCommitReadyAfterResetCancelsPlayWhenSeekFailsOrIsSuperseded() async {
+        let track = makeTrack(title: "Faixa Pós-Reset Cancelado")
+        var pending: PendingLoad?
+        let player = StemsPlayer { t in
+            let load = PendingLoad(track: t)
+            pending = load
+            return try await load.awaitResult()
+        }
+
+        var seeks: [RecordedSeek] = []
+        var playCalls = 0
+        var simulatedTime: Double = 0
+        player.seekHandlerForTesting = { target, before, after, completion in
+            seeks.append(RecordedSeek(target: target, toleranceBefore: before, toleranceAfter: after, completion: completion))
+        }
+        player.onPlayForTesting = { playCalls += 1 }
+        player.currentTimeForTesting = { simulatedTime }
+
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz"], duration: 180))
+        await yieldToMainActor()
+
+        // 1. Seek de retomada falha (finished == false): não chama play() e limpa isPlaying.
+        simulatedTime = 50
+        playCalls = 0
+        seeks.removeAll()
+        player.audioSessionMediaServicesWereReset()
+        await yieldToMainActor()
+        player.resume()
+        pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz"], duration: 180))
+        await yieldToMainActor()
+
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(playCalls, 0)
+        seeks[0].completion(false)
+        await yieldToMainActor()
+
+        XCTAssertEqual(playCalls, 0)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.isSeekInProgressForTesting)
+
+        // 2. Seek manual durante o seek de retomada substitui e cancela o play() pendente.
+        simulatedTime = 50
+        playCalls = 0
+        seeks.removeAll()
+        player.audioSessionMediaServicesWereReset()
+        await yieldToMainActor()
+        player.resume()
+        pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz"], duration: 180))
+        await yieldToMainActor()
+
+        XCTAssertEqual(seeks.count, 1)
+        player.seek(to: 90)
+        XCTAssertEqual(seeks.count, 2)
+        seeks[0].completion(true)
+        await yieldToMainActor()
+        XCTAssertEqual(playCalls, 0)
+        simulatedTime = 90
+        seeks[1].completion(true)
+        await yieldToMainActor()
+        XCTAssertEqual(playCalls, 0)
+        XCTAssertFalse(player.isSeekInProgressForTesting)
+
+        // 3. Pausar antes do completion do seek de retomada impede play().
+        simulatedTime = 50
+        playCalls = 0
+        seeks.removeAll()
+        player.audioSessionMediaServicesWereReset()
+        await yieldToMainActor()
+        player.resume()
+        pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz"], duration: 180))
+        await yieldToMainActor()
+
+        XCTAssertEqual(seeks.count, 1)
+        player.pause()
+        seeks[0].completion(true)
+        await yieldToMainActor()
+        XCTAssertEqual(playCalls, 0)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    func testMediaServicesResetRemovesAllItemObserversWhenIdleOrFailed() async {
+        // 1. Estado .idle: audioSessionMediaServicesWereReset() deve limpar todos os observadores de item.
+        let idlePlayer = StemsPlayer()
+        let idleItem = StubPlayerItem(status: .readyToPlay)
+        idlePlayer.attachItemObserversForTesting(to: idleItem)
+        XCTAssertTrue(idlePlayer.hasEndObserverForTesting)
+        XCTAssertTrue(idlePlayer.hasFailObserverForTesting)
+        XCTAssertTrue(idlePlayer.hasItemStatusObservationForTesting)
+
+        idlePlayer.audioSessionMediaServicesWereReset()
+
+        XCTAssertFalse(idlePlayer.hasEndObserverForTesting)
+        XCTAssertFalse(idlePlayer.hasFailObserverForTesting)
+        XCTAssertFalse(idlePlayer.hasItemStatusObservationForTesting)
+
+        // 2. Estado .failed: audioSessionMediaServicesWereReset() deve limpar todos os observadores de item.
+        let track = makeTrack(title: "Faixa Falha Reset")
+        struct DummyError: LocalizedError {
+            var errorDescription: String? { "Falha simulada" }
+        }
+        let failedPlayer = StemsPlayer { _ in
+            throw DummyError()
+        }
+        failedPlayer.play(track, in: [track])
+        await yieldToMainActor()
+        XCTAssertEqual(failedPlayer.errorMessage, "Falha simulada")
+
+        let failedItem = StubPlayerItem(status: .readyToPlay)
+        failedPlayer.attachItemObserversForTesting(to: failedItem)
+        XCTAssertTrue(failedPlayer.hasEndObserverForTesting)
+        XCTAssertTrue(failedPlayer.hasFailObserverForTesting)
+        XCTAssertTrue(failedPlayer.hasItemStatusObservationForTesting)
+
+        failedPlayer.audioSessionMediaServicesWereReset()
+
+        XCTAssertFalse(failedPlayer.hasEndObserverForTesting)
+        XCTAssertFalse(failedPlayer.hasFailObserverForTesting)
+        XCTAssertFalse(failedPlayer.hasItemStatusObservationForTesting)
     }
 }
