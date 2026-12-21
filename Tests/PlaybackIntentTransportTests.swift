@@ -118,20 +118,9 @@ final class PlaybackIntentTransportTests: XCTestCase {
 
     // MARK: - remoteOverride routing
 
-    func testExternalTransportRoutesToRemoteOverrideWithoutPostingMainPlayerWillPlay() async {
+    func testExternalTransportRoutesToRemoteOverrideWithoutTakingOverPlayback() async {
         let spy = SpyRemoteCommandTarget()
         player.remoteOverride = spy
-
-        final class Counter: @unchecked Sendable { var count = 0 }
-        let mainPlayerWillPlay = Counter()
-        let token = NotificationCenter.default.addObserver(
-            forName: .mainPlayerWillPlay,
-            object: nil,
-            queue: .main
-        ) { _ in
-            mainPlayerWillPlay.count += 1
-        }
-        defer { NotificationCenter.default.removeObserver(token) }
 
         await player.handleExternalTogglePlayPause()
         await player.handleExternalNextTrack()
@@ -140,7 +129,7 @@ final class PlaybackIntentTransportTests: XCTestCase {
         XCTAssertEqual(spy.toggleCount, 1)
         XCTAssertEqual(spy.nextCount, 1)
         XCTAssertEqual(spy.previousCount, 1)
-        XCTAssertEqual(mainPlayerWillPlay.count, 0)
+        XCTAssertTrue(player.router.isActive(spy))
         XCTAssertFalse(player.isPlaying)
         XCTAssertNil(player.currentTrack)
         XCTAssertTrue(player.remoteOverride === spy)
@@ -404,7 +393,8 @@ final class PlaybackIntentTransportTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertTrue(player.hasActiveLoadTaskForTesting)
 
-        NotificationCenter.default.post(name: .surround714WillPlay, object: nil)
+        let other = SpyRemoteCommandTarget()
+        player.router.activate(other)
         for _ in 0..<40 where player.hasActiveLoadTaskForTesting {
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -427,7 +417,9 @@ final class PlaybackIntentTransportTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertTrue(player.hasActiveLoadTaskForTesting)
 
-        NotificationCenter.default.post(name: .stemsWillPlay, object: nil)
+        let stems = StemsPlayer()
+        stems.mainPlayer = player
+        player.router.activate(stems)
         for _ in 0..<40 where player.hasActiveLoadTaskForTesting {
             try await Task.sleep(for: .milliseconds(25))
         }

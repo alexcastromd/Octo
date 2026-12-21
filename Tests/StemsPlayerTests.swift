@@ -450,14 +450,24 @@ final class StemsPlayerTests: XCTestCase {
     // MARK: - Cross-player takeover during loading
 
     func testMainPlayerWillPlayCancelsInFlightLoadAndPreventsTakeover() async {
-        await assertTakeoverCancelsLoad(notification: .mainPlayerWillPlay)
+        await assertTakeoverCancelsLoad { mainPlayer in
+            mainPlayer.router.activate(mainPlayer)
+            return mainPlayer
+        }
     }
 
     func testSurround714WillPlayCancelsInFlightLoadAndPreventsTakeover() async {
-        await assertTakeoverCancelsLoad(notification: .surround714WillPlay)
+        let other = Surround714Player()
+        await assertTakeoverCancelsLoad { mainPlayer in
+            other.mainPlayer = mainPlayer
+            mainPlayer.router.activate(other)
+            return other
+        }
     }
 
-    private func assertTakeoverCancelsLoad(notification: Notification.Name) async {
+    private func assertTakeoverCancelsLoad(
+        activateOther: (AudioPlayerManager) -> any PlaybackEngine
+    ) async {
         let track = makeTrack(title: "Faixa Stems")
         var pending: PendingLoad?
 
@@ -469,36 +479,27 @@ final class StemsPlayerTests: XCTestCase {
         }
         player.mainPlayer = mainPlayer
 
-        let stemsWillPlayCount = OSAllocatedUnfairLock(initialState: 0)
-        let token = NotificationCenter.default.addObserver(
-            forName: .stemsWillPlay,
-            object: nil,
-            queue: .main
-        ) { _ in
-            stemsWillPlayCount.withLock { $0 += 1 }
-        }
-        defer { NotificationCenter.default.removeObserver(token) }
-
         player.play(track, in: [track])
         await yieldToMainActor()
         XCTAssertTrue(player.isLoading)
 
-        NotificationCenter.default.post(name: notification, object: nil)
+        let winner = activateOther(mainPlayer)
         await yieldToMainActor()
 
         XCTAssertEqual(pending?.wasCancelled, true)
         XCTAssertFalse(player.isLoading)
         XCTAssertFalse(player.isFrontmost)
-        XCTAssertNil(mainPlayer.remoteOverride)
+        XCTAssertTrue(mainPlayer.router.isActive(winner))
+        XCTAssertFalse(mainPlayer.router.isActive(player))
 
-        // Mesmo que o carregamento termine depois da notificação, não pode assumir reprodução.
+        // Mesmo que o carregamento termine depois da troca de vez, não pode assumir reprodução.
         pending?.finish(with: makeLoadedStems(for: track, groupNames: ["Voz principal"]))
         await yieldToMainActor()
 
-        XCTAssertEqual(stemsWillPlayCount.withLock { $0 }, 0)
+        XCTAssertTrue(mainPlayer.router.isActive(winner))
+        XCTAssertFalse(mainPlayer.router.isActive(player))
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(player.isFrontmost)
-        XCTAssertNil(mainPlayer.remoteOverride)
         XCTAssertFalse(player.hasPlayerItem)
     }
 
