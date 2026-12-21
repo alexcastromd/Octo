@@ -10,7 +10,7 @@ final class StemsPlayerTests: XCTestCase {
     /// Faixa de áudio de silêncio (WAV 8 kHz, 8 bits, 240 s) inserida nas composições do fixture.
     /// Composição vazia falha no AVPlayer real (e o StemsPlayer trata a falha); um item falso
     /// com status fixo é dado como terminado na hora. Com mídia de verdade, nenhum dos dois.
-    private static var silentSourceTrack: AVAssetTrack?
+    nonisolated(unsafe) private static var silentSourceTrack: AVAssetTrack?
 
     override func setUp() async throws {
         try await super.setUp()
@@ -18,6 +18,17 @@ final class StemsPlayerTests: XCTestCase {
             let url = try Self.writeSilentWAV(seconds: 240)
             Self.silentSourceTrack = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first
         }
+    }
+
+    /// Composição com uma faixa de silêncio: o AVPlayer real não descarta o item por falta de mídia.
+    nonisolated static func makeSilentComposition() -> AVMutableComposition {
+        let composition = AVMutableComposition()
+        if let source = silentSourceTrack,
+           let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let range = CMTimeRange(start: .zero, duration: CMTime(seconds: 240, preferredTimescale: 8000))
+            try? track.insertTimeRange(range, of: source, at: .zero)
+        }
+        return composition
     }
 
     private static func writeSilentWAV(seconds: Int) throws -> URL {
@@ -132,7 +143,7 @@ final class StemsPlayerTests: XCTestCase {
         private var stubbedStatus: AVPlayerItem.Status
         private var stubbedError: Error?
 
-        init(asset: AVAsset = AVMutableComposition(), status: AVPlayerItem.Status = .unknown, error: Error? = nil) {
+        init(asset: AVAsset = StemsPlayerTests.makeSilentComposition(), status: AVPlayerItem.Status = .unknown, error: Error? = nil) {
             self.stubbedStatus = status
             self.stubbedError = error
             super.init(asset: asset, automaticallyLoadedAssetKeys: nil)
