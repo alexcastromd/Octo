@@ -5,12 +5,10 @@ struct ContentView: View {
     @Environment(AudioPlayerManager.self) private var player
     @Environment(Surround714Player.self) private var surround714
     @Environment(StemsPlayer.self) private var stems
-    @AppStorage(PlayerBackgroundStyle.storageKey) private var playerBackgroundRaw = PlayerBackgroundStyle.blur.rawValue
-    /// Liga o mini player à tela cheia: ela abre crescendo dele e fecha puxando para baixo.
-    @Namespace private var playerZoom
-    @State private var showNowPlaying = false
-    @State private var show714Player = false
-    @State private var showStemsPlayer = false
+    @Environment(OfflineManager.self) private var offline
+    @Namespace private var playerZoomNS
+    /// Player de tela cheia aberto (nil = só o mini player).
+    @State private var openPlayer: FullPlayerKind?
     @State private var selectedTab = 0
     /// Aba pedida por um atalho ("Abrir o Estúdio"), lida ao abrir e quando muda.
     @AppStorage(PendingTab.key) private var pendingTab = -1
@@ -24,8 +22,8 @@ struct ContentView: View {
             }
             Tab("Estúdio", systemImage: "slider.horizontal.3", value: 3) {
                 Surround714View(
-                    onOpen714Player: { show714Player = true },
-                    onOpenStemsPlayer: { showStemsPlayer = true }
+                    onOpen714Player: { openPlayer = .surround714 },
+                    onOpenStemsPlayer: { openPlayer = .stems }
                 )
             }
             Tab("Ajustes", systemImage: "gearshape", value: 2) {
@@ -47,6 +45,22 @@ struct ContentView: View {
         .preferredColorScheme(selectedTab == 3 ? .dark : nil)
     }
 
+    @ViewBuilder
+    private func fullPlayer(_ kind: FullPlayerKind) -> some View {
+        Group {
+            switch kind {
+            case .surround714:
+                NavigationStack { Surround714PlayerView() }
+            case .stems:
+                NavigationStack { StemsPlayerView() }
+            case .nowPlaying:
+                NavigationStack { NowPlayingView() }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .playerZoomCover(playerZoomNS)
+    }
+
     private var hasActiveTrack: Bool {
         (surround714.isFrontmost && surround714.current != nil)
             || (stems.isFrontmost && stems.current != nil)
@@ -55,16 +69,16 @@ struct ContentView: View {
 
     @ViewBuilder
     private var accessory: some View {
-        if surround714.isFrontmost, let pair = surround714.current {
-            Surround714MiniBar(pair: pair) { show714Player = true }
-                .playerZoomSource(playerZoom)
-        } else if stems.isFrontmost, let track = stems.current {
-            StemsMiniBar(track: track) { showStemsPlayer = true }
-                .playerZoomSource(playerZoom)
-        } else if let track = player.currentTrack {
-            MiniPlayerBar(track: track) { showNowPlaying = true }
-                .playerZoomSource(playerZoom)
+        Group {
+            if surround714.isFrontmost, let pair = surround714.current {
+                Surround714MiniBar(pair: pair) { openPlayer = .surround714 }
+            } else if stems.isFrontmost, let track = stems.current {
+                StemsMiniBar(track: track) { openPlayer = .stems }
+            } else if let track = player.currentTrack {
+                MiniPlayerBar(track: track) { openPlayer = .nowPlaying }
+            }
         }
+        .playerZoomSource(playerZoomNS)
     }
 
     private func openPendingTab() {
@@ -75,34 +89,13 @@ struct ContentView: View {
 
     var body: some View {
         tabs
-        .onAppear(perform: openPendingTab)
-        .onChange(of: pendingTab) { _, _ in openPendingTab() }
-        // Aviso de importação (Compartilhar → Octo, AirDrop, "+"): antes não havia retorno nenhum.
-        .overlay(alignment: .top) { ImportNoticeBanner() }
-        .fullScreenCover(isPresented: $show714Player) {
-            NavigationStack {
-                Surround714PlayerView()
+            .onAppear(perform: openPendingTab)
+            .onChange(of: pendingTab) { _, _ in openPendingTab() }
+            .fullScreenCover(item: $openPlayer) { kind in
+                fullPlayer(kind)
             }
-            .playerZoomCover(playerZoom)
-            .octoDarkPlayer()
-        }
-        .fullScreenCover(isPresented: $showStemsPlayer) {
-            NavigationStack {
-                StemsPlayerView()
-            }
-            .playerZoomCover(playerZoom)
-            .octoDarkPlayer()
-        }
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NavigationStack {
-                NowPlayingView()
-            }
-            .playerZoomCover(playerZoom)
-            // "Capa desfocada" e "Cor do álbum" são fundos escuros; só o "Simples" segue o modo do sistema.
-            .octoDarkPlayer((PlayerBackgroundStyle(rawValue: playerBackgroundRaw) ?? .blur) != .plain)
-            // Com o player aberto o aviso de importação ficaria escondido atrás dele.
+            // Aviso de importação (Compartilhar → Octo, AirDrop, "+"): antes não havia retorno nenhum.
             .overlay(alignment: .top) { ImportNoticeBanner() }
-        }
     }
 }
 

@@ -26,11 +26,10 @@ struct StudioBackground: View {
         ZStack {
             StudioTheme.background
             if let tint {
-                let stable = ArtworkTint.stableSRGB(tint)
                 LinearGradient(
                     stops: [
-                        .init(color: stable.opacity(0.42), location: 0),
-                        .init(color: stable.opacity(0.18), location: 0.30),
+                        .init(color: tint.opacity(0.42), location: 0),
+                        .init(color: tint.opacity(0.18), location: 0.30),
                         .init(color: .clear, location: 0.58)
                     ],
                     startPoint: .top,
