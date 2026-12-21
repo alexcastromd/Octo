@@ -87,7 +87,8 @@ targets:
     platform: iOS
     deploymentTarget: "26.0"
     sources:
-      - path: Tests
+      # Tests/Logica roda sem simulador, pelo Package.swift.
+      - path: Tests/Player
     dependencies:
       - target: Octo
     settings:

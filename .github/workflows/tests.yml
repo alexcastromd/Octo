@@ -3,31 +3,44 @@ name: Xcode Tests
 on:
   workflow_dispatch:
     inputs:
-      run_ui_tests:
-        description: 'Rodar também os UI Tests (mais lento)'
+      players:
+        description: 'Testar também os players no simulador (mais lento)'
         required: false
         type: boolean
         default: false
-      only_testing:
-        description: 'Filtro opcional (ex.: OctoTests/StemsPlayerTests)'
+      run_ui_tests:
+        description: 'Testar também a interface no simulador (mais lento)'
         required: false
-        type: string
-        default: ''
+        type: boolean
+        default: false
 
 concurrency:
   group: xcode-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  # Fila, mixer, biblioteca e formatos: roda direto no Mac, sem ligar o simulador.
+  logica:
     runs-on: xcode-27
-
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Run logic tests
+        run: swift test
+
+  simulador:
+    if: inputs.players || inputs.run_ui_tests
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      # Vazio = alvo fora desta execução.
+      PLAYERS: ${{ inputs.players && '-only-testing:OctoTests' || '' }}
+      INTERFACE: ${{ inputs.run_ui_tests && '-only-testing:OctoUITests/AccessibilityAndEmptyStatesUITests' || '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
       - name: Install XcodeGen (fast)
         env:
@@ -41,14 +54,6 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
-
-      - name: Cache DerivedData
-        uses: actions/cache@v5
-        with:
-          path: build-test
-          key: xcode-derived-v2-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
-          restore-keys: |
-            xcode-derived-v2-${{ runner.os }}-
 
       - name: Pick iPhone Simulator (boot in background)
         id: sim
@@ -75,37 +80,47 @@ jobs:
           PY
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
-          # Inicia em paralelo enquanto o xcodebuild compila (sem travar em bootstatus -b).
+          # Ligar leva minutos no runner: vai em paralelo com a compilação.
           xcrun simctl boot "$SIM_UDID" || true
 
-      - name: Run tests
-        env:
-          RUN_UI_TESTS: ${{ inputs.run_ui_tests }}
-          ONLY_TESTING: ${{ inputs.only_testing }}
+      # Destino genérico: compilar para o simulador escolhido fazia o xcodebuild ficar
+      # de 3 a 7 minutos parado esperando ele ligar.
+      - name: Build tests
         run: |
-          TEST_ARGS=()
-          if [ -n "$ONLY_TESTING" ]; then
-            IFS=',' read -ra TARGETS <<< "$ONLY_TESTING"
-            for t in "${TARGETS[@]}"; do
-              t="$(echo "$t" | xargs)"
-              [ -n "$t" ] && TEST_ARGS+=("-only-testing:${t}")
-            done
-          elif [ "$RUN_UI_TESTS" != "true" ]; then
-            TEST_ARGS+=("-only-testing:OctoTests")
-          fi
+          xcodebuild \
+            -project Octo.xcodeproj \
+            -scheme Octo \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build-test \
+            ARCHS=arm64 \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            $PLAYERS $INTERFACE \
+            build-for-testing
 
+      - name: Wait for Simulator
+        run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+
+      # Sem diagnóstico do sistema: coletá-lo depois de uma falha custa minutos.
+      # Um teste travado é encerrado em 1 minuto em vez de segurar o job.
+      - name: Run tests
+        run: |
           xcodebuild \
             -project Octo.xcodeproj \
             -scheme Octo \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-test \
             -resultBundlePath TestResults.xcresult \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="-" \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            "${TEST_ARGS[@]}" \
-            test
+            -parallel-testing-enabled NO \
+            -collect-test-diagnostics never \
+            -test-timeouts-enabled YES \
+            -maximum-test-execution-time-allowance 60 \
+            ARCHS=arm64 \
+            $PLAYERS $INTERFACE \
+            test-without-building
 
       - name: Upload test results on failure
         if: failure()

@@ -11,6 +11,9 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
   (ou manualmente via `gh workflow run build-ipa.yml --ref main`).
 - Erros de compilação: `gh run view <id> --log-failed | grep "error:"`.
 - O IPA sai no artefato `Octo-<versão>-<commit>-iOS-IPA` (`Octo-<versão>-<commit>.ipa`) e é instalado por Sideloadly/SideStore (conta grátis).
+- Testes ("Xcode Tests", `tests.yml`, só manual): `Tests/Logica` roda no Mac com `swift test`, sem simulador
+  (arquivo novo de `Sources/` testado ali precisa entrar no `Package.swift`); `Tests/Player` precisa do
+  simulador e só roda marcando a opção. Preferir `Tests/Logica`; nada de `sleep` fixo nem teste de desempenho.
 - Projeto gerado pelo XcodeGen (`project.yml`): arquivo novo em `Sources/` entra sozinho.
 
 ## Código
