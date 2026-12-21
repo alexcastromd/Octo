@@ -36,6 +36,8 @@ targets:
         CFBundleVersion: "7"
         UILaunchScreen:
           UIColorName: ""
+        # Libera as animações do app acima de 60 quadros por segundo nos iPhones com ProMotion.
+        CADisableMinimumFrameDurationOnPhone: true
         UIRequiresFullScreen: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

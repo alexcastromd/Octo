@@ -24,6 +24,9 @@ struct ContentView: View {
     /// Mini player recolhido ao lado da barra de abas (ao rolar a lista).
     @State private var miniIsCompact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    /// Telas abertas com fundo escuro (álbum pintado com a cor da capa), mesmo com o app no modo claro.
+    @State private var backdrop = ScreenBackdrop()
     @State private var selectedTab = 0
     /// Aba pedida por um atalho ("Abrir o Estúdio"), lida ao abrir e quando muda.
     @AppStorage(PendingTab.key) private var pendingTab = -1
@@ -62,6 +65,12 @@ struct ContentView: View {
         .accessibilityHidden(playerSettled)
     }
 
+    /// Aparência do que está atrás do mini player. O vidro do sistema a descobre sozinho; o cartão da
+    /// transição precisa ser avisado, senão nasce claro (e com texto preto) sobre um álbum escuro.
+    private var backdropScheme: ColorScheme {
+        backdrop.isDark ? .dark : colorScheme
+    }
+
     private func presentPlayer(_ kind: FullPlayerKind) {
         guard openPlayer == nil else {
             openPlayer = kind
@@ -85,7 +94,12 @@ struct ContentView: View {
         playerSettled = false
         playerMotionID += 1
         let id = playerMotionID
-        withAnimation(reduceMotion ? PlayerExpandMotion.reduced : PlayerExpandMotion.settle) {
+        // `.removed`: só quando o cartão para de verdade. O fim "lógico" da mola chega com ele ainda
+        // andando, e `playerSettled` muda a aparência da janela inteira: a abertura engasgava ali.
+        withAnimation(
+            reduceMotion ? PlayerExpandMotion.reduced : PlayerExpandMotion.settle,
+            completionCriteria: .removed
+        ) {
             playerProgress = 1
             playerDrag = 0
             playerClosing = false
@@ -166,6 +180,7 @@ struct ContentView: View {
 
     var body: some View {
         tabs
+            .environment(backdrop)
             .onAppear(perform: openPendingTab)
             .onChange(of: pendingTab) { _, _ in openPendingTab() }
             // Player de tela cheia por cima das abas: expande direto do mini player sem dar zoom out no fundo.
@@ -176,8 +191,16 @@ struct ContentView: View {
                         drag: playerDrag,
                         isClosing: playerClosing,
                         isResting: playerSettled,
+                        isOpening: playerMorphing && !playerClosing,
+                        backdropScheme: backdropScheme,
                         miniFrame: miniFrame,
-                        onDragBegan: { playerSettled = false },
+                        onDragBegan: {
+                            guard !playerClosing else { return }
+                            // O dedo assume: o fim da abertura interrompida não conta mais.
+                            playerMotionID += 1
+                            playerMorphing = false
+                            playerSettled = false
+                        },
                         onDrag: { value in
                             guard !playerClosing else { return }
                             // Segue o dedo sem mola.

@@ -58,6 +58,9 @@ struct PlayerMorphEffect<Mini: View>: ViewModifier, Animatable {
     var closing: CGFloat
     /// Aberto e parado: a capa do próprio player já está visível e a que voa pode sair.
     let isResting: Bool
+    let isOpening: Bool
+    /// Claro ou escuro conforme a tela atrás do cartão: o vidro nasce igual ao do mini player.
+    let backdropScheme: ColorScheme
     let source: CGRect
     let size: CGSize
     let mini: Mini
@@ -90,7 +93,10 @@ struct PlayerMorphEffect<Mini: View>: ViewModifier, Animatable {
         // O vidro só existe enquanto dá para ver através do cartão. Com o fundo opaco ele não aparece
         // (e ficaria sob o vidro da barra de baixo); encostado no mini player, o vidro que se vê é o
         // da cápsula do sistema, que continua lá, e os dois juntos dobrariam a borda.
-        let showsGlass = progress > 0.004 && layers.background < 0.999
+        // Abrindo, ele só é desligado com o cartão parado: remover no meio do caminho travava um quadro.
+        let showsGlass = progress > 0.004 && (layers.background < 0.999 || isOpening)
+        // O fundo do player é sempre escuro: enquanto ele domina, o título do mini player fica claro.
+        let miniScheme: ColorScheme = layers.background > 0.5 ? .dark : backdropScheme
 
         ZStack(alignment: .topLeading) {
             Color.black
@@ -114,6 +120,7 @@ struct PlayerMorphEffect<Mini: View>: ViewModifier, Animatable {
             .overlay(alignment: .topLeading) {
                 mini
                     .frame(width: width, height: source.height)
+                    .environment(\.colorScheme, miniScheme)
                     .opacity(miniOpacity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -123,6 +130,7 @@ struct PlayerMorphEffect<Mini: View>: ViewModifier, Animatable {
             // No próprio cartão (e não num fundo atrás dele) para o título e os botões do mini player
             // receberem o mesmo ajuste de contraste que têm no vidro da barra de abas.
             .octoGlass(in: shape, isActive: showsGlass)
+            .environment(\.colorScheme, backdropScheme)
             .contentShape(shape)
             .offset(
                 x: Self.mix(source.minX, 0, p),

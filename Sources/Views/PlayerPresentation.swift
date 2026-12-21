@@ -24,6 +24,49 @@ extension EnvironmentValues {
     @Entry var flyingMiniIsCompact: Bool? = nil
 }
 
+/// Telas com fundo escuro próprio que estão visíveis agora. Um conjunto (e não um Bool) porque, ao ir
+/// de um álbum para outro, o novo aparece antes de o antigo sair.
+@MainActor
+@Observable
+final class ScreenBackdrop {
+    private var darkScreens: Set<UUID> = []
+    var isDark: Bool { !darkScreens.isEmpty }
+
+    func set(_ id: UUID, isDark: Bool) {
+        if isDark { darkScreens.insert(id) } else { darkScreens.remove(id) }
+    }
+}
+
+private struct DarkBackdropReporter: ViewModifier {
+    @Environment(ScreenBackdrop.self) private var backdrop: ScreenBackdrop?
+    @State private var id = UUID()
+    @State private var isVisible = false
+    let isDark: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                isVisible = true
+                backdrop?.set(id, isDark: isDark)
+            }
+            .onDisappear {
+                isVisible = false
+                backdrop?.set(id, isDark: false)
+            }
+            // A cor da capa pode chegar depois de a tela abrir.
+            .onChange(of: isDark) { _, isDark in
+                if isVisible { backdrop?.set(id, isDark: isDark) }
+            }
+    }
+}
+
+extension View {
+    /// Avisa que esta tela tem fundo escuro, para a transição do player combinar com ela.
+    func reportsDarkBackdrop(_ isDark: Bool) -> some View {
+        modifier(DarkBackdropReporter(isDark: isDark))
+    }
+}
+
 /// Molas ajustadas às posições do cartão medidas em gravações do app Música.
 enum PlayerExpandMotion {
     /// Abrir, voltar ao topo e fechar devagar: rápida e sem ressalto.
@@ -46,6 +89,10 @@ struct ExpandingPlayerOverlay<Content: View, Mini: View>: View {
     let isClosing: Bool
     /// Aberto e parado (nenhuma animação nem dedo mexendo no cartão).
     let isResting: Bool
+    /// Do toque no mini player até o cartão parar em tela cheia.
+    let isOpening: Bool
+    /// Claro ou escuro conforme a tela que está atrás do mini player.
+    let backdropScheme: ColorScheme
     /// Posição e tamanho do mini player em coordenadas globais (zero se ainda não foi medido).
     let miniFrame: CGRect
     let onDragBegan: () -> Void
@@ -75,6 +122,8 @@ struct ExpandingPlayerOverlay<Content: View, Mini: View>: View {
                             drag: drag,
                             closing: isClosing ? 1 : 0,
                             isResting: isResting,
+                            isOpening: isOpening,
+                            backdropScheme: backdropScheme,
                             source: source,
                             size: size,
                             mini: mini()

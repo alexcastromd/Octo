@@ -1118,7 +1118,9 @@ struct AlbumDetailView: View {
             }
             .ignoresSafeArea()
         }
-        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar)
+        // Também na barra de baixo: sem isto o vidro dela só escurece quando o zoom do álbum termina.
+        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar, .tabBar)
+        .reportsDarkBackdrop(onTint)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)
