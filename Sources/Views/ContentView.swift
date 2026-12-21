@@ -22,7 +22,6 @@ struct ContentView: View {
             }
             Tab("Estúdio", systemImage: "slider.horizontal.3", value: 3) {
                 Surround714View(
-                    onOpen714Player: { openPlayer = .surround714 },
                     onOpenStemsPlayer: { openPlayer = .stems }
                 )
             }

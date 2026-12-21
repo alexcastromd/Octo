@@ -293,6 +293,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         sessionCoordinator.setActiveOwner(self)
     }
 
+    /// Motor 7.1.4 usado quando uma faixa 7.1.4 é tocada a partir da Biblioteca.
+    @ObservationIgnored weak var surround714Player: Surround714Player?
+
     func bind(auth: GoogleAuthService, offline: OfflineManager) {
         self.authService = auth
         self.driveService = GoogleDriveService(auth: auth)
@@ -320,6 +323,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     func play(track: DriveItem, in list: [DriveItem]) async {
+        if let pair = offlineManager?.surroundPair(for: track), let surround714Player {
+            let pairs = list.compactMap { offlineManager?.surroundPair(for: $0) }
+            surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)
+            return
+        }
         consecutiveLoadFailures = 0
         let audioItems = list.filter { !$0.isFolder }
         originalQueue = audioItems.isEmpty ? [track] : audioItems
@@ -344,10 +352,16 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func playShuffled(list: [DriveItem]) async {
         let audioItems = list.filter { !$0.isFolder }
         guard !audioItems.isEmpty else { return }
+        let shuffled = audioItems.shuffled()
+        if let first = shuffled.first, let pair = offlineManager?.surroundPair(for: first), let surround714Player {
+            let pairs = shuffled.compactMap { offlineManager?.surroundPair(for: $0) }
+            surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)
+            return
+        }
         consecutiveLoadFailures = 0
         isShuffled = true
         originalQueue = audioItems
-        queue = audioItems.shuffled()
+        queue = shuffled
         currentIndex = 0
         await loadAndPlayCurrent()
     }

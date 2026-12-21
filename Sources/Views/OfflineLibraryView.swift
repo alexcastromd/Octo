@@ -911,6 +911,7 @@ struct OfflineLibraryView: View {
 struct AlbumDetailView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
+    @Environment(Surround714Player.self) private var surround714
     /// Álbum recebido na navegação (cópia congelada).
     private let initialAlbum: AlbumGroup
     @State private var trackIDs: Set<String>
@@ -1007,7 +1008,9 @@ struct AlbumDetailView: View {
 
             Section {
                 ForEach(Array(album.tracks.enumerated()), id: \.element.id) { idx, track in
-                    let isCurrent = player.currentTrack?.id == track.id
+                    let isCurrent714 = surround714.isFrontmost && surround714.current?.base.id == track.id
+                    let isCurrent = isCurrent714 || (!surround714.isFrontmost && player.currentTrack?.id == track.id)
+                    let isTrackPlaying = isCurrent714 ? surround714.isPlaying : player.isPlaying
                     let isChosen = selection.contains(track.id)
                     Button {
                         if isSelecting {
@@ -1023,7 +1026,7 @@ struct AlbumDetailView: View {
                                         .font(.title3)
                                         .foregroundStyle(isChosen ? Color.accentColor : Color.secondary)
                                         .contentTransition(.symbolEffect(.replace))
-                                } else if isCurrent && player.isPlaying {
+                                } else if isCurrent && isTrackPlaying {
                                     Image(systemName: "waveform")
                                         .font(.subheadline)
                                         .foregroundStyle(accent)

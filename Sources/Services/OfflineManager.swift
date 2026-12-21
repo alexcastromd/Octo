@@ -30,6 +30,12 @@ final class OfflineManager {
     private(set) var surroundPairs: [Surround714Pair] = []
     private(set) var surroundAlbums: [Surround714Album] = []
     private(set) var surroundOrphans: [DriveItem] = []
+    private(set) var surroundPairByBaseID: [String: Surround714Pair] = [:]
+
+    /// Retorna o par 7.1.4 associado a uma faixa da Biblioteca, se houver.
+    func surroundPair(for track: DriveItem) -> Surround714Pair? {
+        surroundPairByBaseID[track.id]
+    }
     /// Músicas em stems ("[stems]" no nome) e seus álbuns: só no Estúdio, fora da Biblioteca.
     private(set) var stemsTracks: [StemsTrack] = []
     private(set) var stemsAlbums: [StemsAlbum] = []
@@ -160,7 +166,8 @@ final class OfflineManager {
     var duplicateGroups: [DuplicateGroup] {
         _ = libraryRevision
         if let duplicateCache { return duplicateCache }
-        let groups = DuplicateFinder.find(tracks: libraryTracks, pairs: surroundPairs)
+        let regularTracks = libraryTracks.filter { surroundPairByBaseID[$0.id] == nil }
+        let groups = DuplicateFinder.find(tracks: regularTracks, pairs: surroundPairs)
         duplicateCache = groups
         return groups
     }
@@ -315,15 +322,28 @@ final class OfflineManager {
             downloadedTracks.compactMap { t in t.localRelativePath.map { (t.id, $0) } },
             uniquingKeysWith: { a, _ in a }
         )
-        libraryTracks = downloadedTracks.filter {
-            !Surround714Library.isPairFile($0) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
-        }
         stemsTracks = StemsLibrary.tracks(from: downloadedTracks)
         stemsAlbums = StemsLibrary.albums(from: stemsTracks)
         let surround = Surround714Library.pairs(from: downloadedTracks)
         surroundPairs = surround.pairs
         surroundOrphans = surround.orphans
         surroundAlbums = Surround714Library.albums(from: surround.pairs)
+        surroundPairByBaseID = Dictionary(uniqueKeysWithValues: surround.pairs.map { ($0.base.id, $0) })
+        // Pares 7.1.4 entram naturalmente na Biblioteca usando o arquivo base como faixa de 12 canais;
+        // só Stems ficam no Estúdio.
+        let regularTracks = downloadedTracks.filter {
+            !Surround714Library.isPairFile($0) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
+        }
+        let surroundLibraryTracks: [DriveItem] = surround.pairs.compactMap { pair in
+            guard !hiddenTrackIDs.contains(pair.base.id) else { return nil }
+            var item = pair.base
+            item.channelCount = 12
+            if item.metaTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                item.metaTitle = pair.key
+            }
+            return item
+        }
+        libraryTracks = regularTracks + surroundLibraryTracks
         duplicateCache = nil
         albumArtistByTrackID = LibraryGrouping.albumArtists(for: libraryTracks)
         albums = LibraryGrouping.buildAlbums(from: libraryTracks, albumArtists: albumArtistByTrackID)
@@ -1006,7 +1026,14 @@ final class OfflineManager {
     func delete(_ requested: [DriveItem]) {
         guard !requested.isEmpty else { return }
         // A lista do Drive passa o item "cru" (sem capa/caminho): usa o registro da biblioteca.
-        let items = requested.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
+        // Se for a faixa base de um par 7.1.4, apaga também o arquivo de alturas.
+        var expanded = requested
+        for r in requested {
+            if let pair = surroundPairByBaseID[r.id], !expanded.contains(where: { $0.id == pair.heights.id }) {
+                expanded.append(pair.heights)
+            }
+        }
+        let items = expanded.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
         let ids = Set(items.map(\.id))
         for item in items {
             if let url = localURL(for: item) {
