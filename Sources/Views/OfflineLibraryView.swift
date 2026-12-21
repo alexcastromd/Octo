@@ -911,6 +911,7 @@ struct OfflineLibraryView: View {
 struct AlbumDetailView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
+    @Environment(Surround714Player.self) private var surround714
     /// Álbum recebido na navegação (cópia congelada).
     private let initialAlbum: AlbumGroup
     @State private var trackIDs: Set<String>
@@ -955,8 +956,6 @@ struct AlbumDetailView: View {
             ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
         let tint = ArtworkTint.panelColor(rawTint)
         let onTint = tint != nil
-        // Cor da capa para a faixa tocando e o "waveform" (azul do app se a capa não tem cor).
-        let accent = ArtworkTint.readable(rawTint.map { Color(uiColor: $0) }, dark: colorScheme == .dark || onTint) ?? Color.accentColor
         List {
             Section {
                 VStack(spacing: 12) {
@@ -1000,14 +999,15 @@ struct AlbumDetailView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
-                // Com cor, o fundo é o da tela inteira (abaixo); a linha fica transparente.
                 .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
                 .listRowSeparator(.hidden)
             }
 
             Section {
                 ForEach(Array(album.tracks.enumerated()), id: \.element.id) { idx, track in
-                    let isCurrent = player.currentTrack?.id == track.id
+                    let isCurrent714 = surround714.isFrontmost && surround714.current?.base.id == track.id
+                    let isCurrent = isCurrent714 || (!surround714.isFrontmost && player.currentTrack?.id == track.id)
+                    let isTrackPlaying = isCurrent714 ? surround714.isPlaying : player.isPlaying
                     let isChosen = selection.contains(track.id)
                     Button {
                         if isSelecting {
@@ -1023,10 +1023,10 @@ struct AlbumDetailView: View {
                                         .font(.title3)
                                         .foregroundStyle(isChosen ? Color.accentColor : Color.secondary)
                                         .contentTransition(.symbolEffect(.replace))
-                                } else if isCurrent && player.isPlaying {
+                                } else if isCurrent && isTrackPlaying {
                                     Image(systemName: "waveform")
                                         .font(.subheadline)
-                                        .foregroundStyle(accent)
+                                        .foregroundStyle(onTint ? Color.white : Color.accentColor)
                                         .symbolEffect(.variableColor.iterative)
                                 } else {
                                     Text("\(track.trackNumber ?? (idx + 1))")
@@ -1039,7 +1039,7 @@ struct AlbumDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(showFileNames ? track.name : track.displayTitle)
                                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                                    .foregroundStyle(isCurrent ? accent : .primary)
+                                    .foregroundStyle(isCurrent ? (onTint ? Color.white : Color.accentColor) : .primary)
                                     .lineLimit(1)
 
                                 if let twin = offline.twinLabel(for: track) {
@@ -1104,8 +1104,6 @@ struct AlbumDetailView: View {
             loadedTint = tint
             loadedTintFilename = filename
         }
-        // Com cor, o painel todo (cabeçalho e faixas) usa a cor da capa, como no app Música:
-        // modo escuro só na lista (texto branco), sem afetar as telas abertas por cima.
         .environment(\.colorScheme, onTint ? .dark : colorScheme)
         .background {
             Group {

@@ -532,7 +532,6 @@ private struct EditorScaffold<Content: View>: View {
     let onSave: () -> Void
     var saveDisabled = false
     let content: Content
-    @State private var tint: Color?
 
     init(
         title: String,
@@ -553,14 +552,6 @@ private struct EditorScaffold<Content: View>: View {
     var body: some View {
         NavigationStack {
             Form { content }
-                .scrollContentBackground(.hidden)
-                .background {
-                    ArtworkTintBackground(tint: tint)
-                        .ignoresSafeArea()
-                }
-                .onChange(of: artwork.map(ObjectIdentifier.init), initial: true) { _, _ in
-                    tint = ArtworkTint.color(from: artwork).map { Color($0) }
-                }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

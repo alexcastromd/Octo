@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Pasta do iCloud Drive (ou de qualquer app do Arquivos) escolhida uma vez pelo usuário.
 /// O acesso fica guardado num "bookmark" de segurança, então não é preciso procurar de novo.
@@ -90,8 +91,12 @@ final class LinkedFoldersManager {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(folders) {
-            try? data.write(to: storeURL, options: .atomic)
+        // Perder esta gravação desvincula as pastas na próxima abertura: registra a falha.
+        do {
+            let data = try JSONEncoder().encode(folders)
+            try data.write(to: storeURL, options: .atomic)
+        } catch {
+            Logger.storage.error("Falha ao gravar as pastas vinculadas: \(error.localizedDescription, privacy: .public)")
         }
     }
 
