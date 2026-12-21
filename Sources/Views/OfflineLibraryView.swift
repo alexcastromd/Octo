@@ -1118,7 +1118,7 @@ struct AlbumDetailView: View {
             }
             .ignoresSafeArea()
         }
-        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar, .tabBar)
+        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)

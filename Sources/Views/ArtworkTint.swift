@@ -81,14 +81,15 @@ enum ArtworkTint {
     }
 }
 
-/// Fundo dos players em SwiftUI puro: a capa ampliada e desfocada sob um véu escuro suave.
-/// Renderiza direto no primeiro quadro (sem pré-aquecimento nem atraso assíncrono).
+/// Fundo dos players em SwiftUI puro: a capa ampliada e desfocada sobre o tom base da capa.
+/// Sem `.brightness` negativo para capas escuras (como SUPERNOVA) não virarem preto chapado.
 struct ArtworkBlurBackground: View {
     let artwork: UIImage?
 
     var body: some View {
+        let baseColor = ArtworkTint.panelColor(ArtworkTint.color(from: artwork)) ?? Color(white: 0.08)
         ZStack {
-            Color(white: 0.08)
+            baseColor
 
             if let artwork {
                 Color.clear
@@ -99,7 +100,7 @@ struct ArtworkBlurBackground: View {
                             .scaleEffect(1.35)
                             .blur(radius: 70, opaque: true)
                             .saturation(1.3)
-                            .brightness(-0.15)
+                            .opacity(0.75)
                             .id(ObjectIdentifier(artwork))
                             .transition(.opacity)
                     }
@@ -109,9 +110,9 @@ struct ArtworkBlurBackground: View {
 
             LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.28), location: 0),
-                    .init(color: Color.black.opacity(0.32), location: 0.5),
-                    .init(color: Color.black.opacity(0.55), location: 1)
+                    .init(color: Color.black.opacity(0.12), location: 0),
+                    .init(color: Color.black.opacity(0.20), location: 0.5),
+                    .init(color: Color.black.opacity(0.42), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
