@@ -200,11 +200,16 @@ extension StudioPanelBar where Trailing == EmptyView {
 
 /// Grabber do topo dos players de tela cheia (como no app Música). Fechar é puxar para baixo ou tocar nele.
 struct PlayerGrabber: View {
+    @Environment(\.closeFullPlayer) private var closeFullPlayer
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Button {
-            dismiss()
+            if let closeFullPlayer {
+                closeFullPlayer()
+            } else {
+                dismiss()
+            }
         } label: {
             Capsule()
                 .fill(Color.secondary.opacity(0.55))
