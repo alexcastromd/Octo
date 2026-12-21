@@ -177,7 +177,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private var isReloadingStream = false
     /// Renovação proativa do token OAuth antes de vencer em streams contínuos longos.
     private var tokenRefreshTask: Task<Void, Never>?
+    private var proactiveTokenRefreshFailures = 0
     private static let proactiveTokenRefreshMargin: TimeInterval = 180
+    private static let proactiveTokenRefreshBaseBackoff: TimeInterval = 15
+    private static let proactiveTokenRefreshMaxBackoff: TimeInterval = 60
+    private static let maxProactiveTokenRefreshRetries = 3
     /// Faixas que falharam seguidas: pula para a próxima, mas sem varrer a fila inteira
     /// quando não há internet.
     private var consecutiveLoadFailures = 0
@@ -1743,6 +1747,13 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         return Self.proactiveTokenRefreshMargin
     }
 
+    private var proactiveTokenRefreshBaseBackoffForCurrentRun: TimeInterval {
+        #if DEBUG
+        if let override = proactiveTokenRefreshBaseBackoffForTesting { return override }
+        #endif
+        return Self.proactiveTokenRefreshBaseBackoff
+    }
+
     private static func isWaitingForBuffer(_ reason: AVPlayer.WaitingReason?) -> Bool {
         reason == nil || reason == .toMinimizeStalls || reason == .evaluatingBufferingRate
     }
@@ -1914,9 +1925,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         }
     }
 
-    private func cancelProactiveTokenRefresh() {
+    private func cancelProactiveTokenRefresh(resetFailures: Bool = true) {
         tokenRefreshTask?.cancel()
         tokenRefreshTask = nil
+        if resetFailures {
+            proactiveTokenRefreshFailures = 0
+        }
     }
 
     private func performProactiveTokenRefresh(generation: Int, player: AVQueuePlayer) async {
@@ -1937,16 +1951,24 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         let ok = await reloadStream(resumeAt: currentTime, play: true, generation: generation)
         guard generation == loadGeneration, self.player === player else { return }
         if ok {
+            proactiveTokenRefreshFailures = 0
             if let newExpiry = streamTokenExpiry, newExpiry.timeIntervalSinceNow > margin {
                 scheduleProactiveTokenRefreshIfNeeded()
             }
-        } else if let currentExpiry = streamTokenExpiry, currentExpiry.timeIntervalSinceNow > 15 {
-            // Falha transitória enquanto o token atual ainda tem folga: tenta de novo em breve
-            // sem interromper o áudio que segue tocando.
-            tokenRefreshTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                guard let self, !Task.isCancelled else { return }
-                await self.performProactiveTokenRefresh(generation: generation, player: player)
+        } else {
+            proactiveTokenRefreshFailures += 1
+            let retries = proactiveTokenRefreshFailures
+            guard retries <= Self.maxProactiveTokenRefreshRetries else { return }
+            let base = proactiveTokenRefreshBaseBackoffForCurrentRun
+            let retryDelay = min(base * Double(1 << (retries - 1)), Self.proactiveTokenRefreshMaxBackoff)
+            if let currentExpiry = streamTokenExpiry, currentExpiry.timeIntervalSinceNow > retryDelay {
+                // Falha transitória enquanto o token atual ainda tem folga: dobra o atraso a cada
+                // falha (15 s, 30 s e 60 s) para evitar acordar rádio/CPU em ciclo fixo.
+                tokenRefreshTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(retryDelay))
+                    guard let self, !Task.isCancelled else { return }
+                    await self.performProactiveTokenRefresh(generation: generation, player: player)
+                }
             }
         }
     }
@@ -2004,11 +2026,13 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         guard !isReloadingStream else { return false }
         isReloadingStream = true
         cancelSpatialSwitchTask()
-        cancelProactiveTokenRefresh()
+        cancelProactiveTokenRefresh(resetFailures: false)
         defer { isReloadingStream = false }
         #if DEBUG
         if let override = reloadStreamOverrideForTesting {
-            return await override(resumeAt, play, generation)
+            let ok = await override(resumeAt, play, generation)
+            if ok { proactiveTokenRefreshFailures = 0 }
+            return ok
         }
         #endif
         let minValidity = max(Self.streamTokenMargin, proactiveTokenRefreshMarginForCurrentRun + 60)
@@ -2034,6 +2058,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         let target = CMTime(seconds: max(0, resumeAt), preferredTimescale: 600)
         _ = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         guard generation == loadGeneration, self.player === player else { return false }
+        proactiveTokenRefreshFailures = 0
         if play {
             player.play()
             isPlaying = true
@@ -2700,6 +2725,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var maxStallRecoveryAttemptsForTesting: Int?
     var unexpectedPauseGraceForTesting: Duration?
     var proactiveTokenRefreshMarginForTesting: TimeInterval?
+    var proactiveTokenRefreshBaseBackoffForTesting: TimeInterval?
     var forceStallWatchdogTimeoutExecutionForTesting = false
 
     var hasActivePlayerForTesting: Bool { player != nil }
@@ -2719,6 +2745,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var hasGaplessObserversForTesting: Bool { gaplessStatusObservation != nil || gaplessFailObserver != nil }
     var hasActiveStallWatchdogForTesting: Bool { stallWatchdogTask != nil }
     var hasScheduledTokenRefreshForTesting: Bool { tokenRefreshTask != nil }
+    var proactiveTokenRefreshFailuresForTesting: Int { proactiveTokenRefreshFailures }
     var activePlayerItemForTesting: AVPlayerItem? { player?.currentItem }
     var isGaplessAllowedForTesting: Bool { gaplessAllowed }
     var isSavedMixEmptyForTesting: Bool { savedMix.isEmpty }

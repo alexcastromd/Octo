@@ -402,6 +402,103 @@ final class PlaybackHardeningTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(220))
         XCTAssertEqual(reloadCalls, 0)
     }
+
+    func testProactiveTokenRefreshAppliesExponentialBackoffAndStopsAtRetryCap() async throws {
+        let (track, _) = try makeSilentWAVTrack(id: "proactive-tok-backoff", filename: "proactive_tok_backoff.wav")
+        await player.playInOrder(list: [track])
+
+        var timestamps: [Date] = []
+        player.reloadStreamOverrideForTesting = { _, _, _ in
+            timestamps.append(Date())
+            return false
+        }
+
+        player.proactiveTokenRefreshMarginForTesting = 180
+        player.proactiveTokenRefreshBaseBackoffForTesting = 0.05
+        player.setStreamTokenExpiryForTesting(Date().addingTimeInterval(180.03))
+
+        // 1 tentativa inicial + 3 retries (50 ms, 100 ms, 200 ms) = 4 chamadas no total.
+        let reachedCap = try await waitUntil(timeoutMilliseconds: 2000) {
+            timestamps.count == 4 && !self.player.hasScheduledTokenRefreshForTesting
+        }
+        XCTAssertTrue(reachedCap)
+        XCTAssertEqual(timestamps.count, 4)
+        XCTAssertEqual(player.proactiveTokenRefreshFailuresForTesting, 4)
+        XCTAssertFalse(player.hasScheduledTokenRefreshForTesting)
+
+        let gap1 = timestamps[1].timeIntervalSince(timestamps[0])
+        let gap2 = timestamps[2].timeIntervalSince(timestamps[1])
+        let gap3 = timestamps[3].timeIntervalSince(timestamps[2])
+        XCTAssertGreaterThanOrEqual(gap1, 0.035)
+        XCTAssertGreaterThan(gap2, gap1)
+        XCTAssertGreaterThan(gap3, gap2)
+
+        // Após atingir o limite, não deve agendar novos wake-ups.
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(timestamps.count, 4)
+    }
+
+    func testProactiveTokenRefreshStopsWhenRemainingValidityIsLessThanNextBackoff() async throws {
+        let (track, _) = try makeSilentWAVTrack(id: "proactive-tok-window", filename: "proactive_tok_window.wav")
+        await player.playInOrder(list: [track])
+
+        var reloadCalls = 0
+        player.reloadStreamOverrideForTesting = { _, _, _ in
+            reloadCalls += 1
+            return false
+        }
+
+        player.proactiveTokenRefreshMarginForTesting = 180
+        player.proactiveTokenRefreshBaseBackoffForTesting = 0.25
+        // Token vence em 150 ms (< 250 ms do próximo backoff): não reagenda nova tentativa.
+        player.setStreamTokenExpiryForTesting(Date().addingTimeInterval(0.15))
+
+        let attempted = try await waitUntil(timeoutMilliseconds: 1000) { reloadCalls == 1 }
+        XCTAssertTrue(attempted)
+        XCTAssertFalse(player.hasScheduledTokenRefreshForTesting)
+
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertEqual(reloadCalls, 1)
+    }
+
+    func testProactiveTokenRefreshResetsBackoffCounterAfterSuccess() async throws {
+        let (track, _) = try makeSilentWAVTrack(id: "proactive-tok-reset", filename: "proactive_tok_reset.wav")
+        await player.playInOrder(list: [track])
+
+        var reloadCalls = 0
+        var failuresAtFifthCall: Int?
+        player.reloadStreamOverrideForTesting = { [weak self] _, _, _ in
+            reloadCalls += 1
+            switch reloadCalls {
+            case 1, 2:
+                return false
+            case 3:
+                self?.player?.setStreamTokenExpiryForTesting(Date().addingTimeInterval(3600))
+                return true
+            case 4:
+                return false
+            default:
+                failuresAtFifthCall = self?.player?.proactiveTokenRefreshFailuresForTesting
+                self?.player?.setStreamTokenExpiryForTesting(Date().addingTimeInterval(3600))
+                return true
+            }
+        }
+
+        player.proactiveTokenRefreshMarginForTesting = 180
+        player.proactiveTokenRefreshBaseBackoffForTesting = 0.04
+        player.setStreamTokenExpiryForTesting(Date().addingTimeInterval(180.02))
+
+        let firstRecovered = try await waitUntil(timeoutMilliseconds: 1500) { reloadCalls == 3 }
+        XCTAssertTrue(firstRecovered)
+        XCTAssertEqual(player.proactiveTokenRefreshFailuresForTesting, 0)
+
+        // Nova janela de expiração: após o reset, a primeira falha volta para o contador 1.
+        player.setStreamTokenExpiryForTesting(Date().addingTimeInterval(180.02))
+        let secondRecovered = try await waitUntil(timeoutMilliseconds: 1500) { reloadCalls == 5 }
+        XCTAssertTrue(secondRecovered)
+        XCTAssertEqual(failuresAtFifthCall, 1)
+        XCTAssertEqual(player.proactiveTokenRefreshFailuresForTesting, 0)
+    }
 }
 
 private extension Data {

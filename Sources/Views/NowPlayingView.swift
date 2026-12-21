@@ -160,12 +160,13 @@ struct NowPlayingView: View {
                 .animation(.snappy, value: player.streamInfo.appSpatialOff)
             },
             notices: {
-                if sleepActive {
+                if player.sleepAtEndOfTrack {
+                    // Rótulo estático: evita acordar o SwiftUI a cada segundo sem contagem regressiva.
+                    sleepNoticeLabel("Para no fim desta faixa")
+                        .padding(.top, 6)
+                } else if let sleepEnd = player.sleepTimerEnd {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Label(sleepLabel(now: context.date), systemImage: "moon.fill")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        sleepNoticeLabel(sleepCountdownLabel(until: sleepEnd, now: context.date))
                     }
                     .padding(.top, 6)
                 }
@@ -245,9 +246,14 @@ struct NowPlayingView: View {
         player.sleepTimerEnd != nil || player.sleepAtEndOfTrack
     }
 
-    private func sleepLabel(now: Date) -> String {
-        if player.sleepAtEndOfTrack { return "Para no fim desta faixa" }
-        guard let end = player.sleepTimerEnd else { return "" }
+    private func sleepNoticeLabel(_ text: String) -> some View {
+        Label(text, systemImage: "moon.fill")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sleepCountdownLabel(until end: Date, now: Date) -> String {
         let remaining = max(Int(end.timeIntervalSince(now)), 0)
         return String(format: "Para em %d:%02d", remaining / 60, remaining % 60)
     }

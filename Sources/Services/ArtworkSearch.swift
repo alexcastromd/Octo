@@ -4,7 +4,7 @@ import UIKit
 /// Busca de capas na internet, sem conta nem chave: catálogo do iTunes (Apple) e do Deezer.
 /// Só roda quando a pessoa pede (botão "Internet" na edição), com o texto que ela vê e pode mudar.
 enum ArtworkSearch {
-    struct Result: Identifiable, Hashable {
+    struct Result: Identifiable, Hashable, Sendable {
         let id: String
         let title: String
         let artist: String
@@ -15,7 +15,7 @@ enum ArtworkSearch {
         let fullURL: URL
     }
 
-    enum SearchError: LocalizedError {
+    enum SearchError: LocalizedError, Equatable {
         case offline
         var errorDescription: String? { "Sem conexão com a internet." }
     }
@@ -34,16 +34,57 @@ enum ArtworkSearch {
         return [clean(artist), main].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    private enum ProviderOutcome: Sendable {
+        case success([Result])
+        case failure(Error)
+    }
+
     /// Busca nos dois catálogos ao mesmo tempo; iTunes primeiro (capas maiores), sem repetidas.
-    static func search(_ query: String) async throws -> [Result] {
+    /// Inspeciona os erros retornados pelos provedores em vez de disparar um `HEAD` extra.
+    static func search(_ query: String, session: URLSession = .shared) async throws -> [Result] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
-        async let apple = (try? await itunes(term)) ?? []
-        async let deezer = (try? await deezer(term)) ?? []
-        let merged = await apple + deezer
-        if merged.isEmpty, !(await isOnline()) { throw SearchError.offline }
-        var seen = Set<String>()
-        return merged.filter { seen.insert($0.fullURL.absoluteString).inserted }
+        async let appleOutcome = runProvider { try await itunes(term, session: session) }
+        async let deezerOutcome = runProvider { try await deezer(term, session: session) }
+        let (apple, deezer) = await (appleOutcome, deezerOutcome)
+
+        switch (apple, deezer) {
+        case (.failure(let appleError), .failure(let deezerError)):
+            if isConnectivityError(appleError) && isConnectivityError(deezerError) {
+                throw SearchError.offline
+            }
+            return []
+        default:
+            var merged: [Result] = []
+            if case .success(let items) = apple { merged.append(contentsOf: items) }
+            if case .success(let items) = deezer { merged.append(contentsOf: items) }
+            var seen = Set<String>()
+            return merged.filter { seen.insert($0.fullURL.absoluteString).inserted }
+        }
+    }
+
+    private static func runProvider(_ work: () async throws -> [Result]) async -> ProviderOutcome {
+        do {
+            return .success(try await work())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    static func isConnectivityError(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .notConnectedToInternet,
+             .networkConnectionLost,
+             .timedOut,
+             .cannotFindHost,
+             .cannotConnectToHost,
+             .dnsLookupFailed,
+             .dataNotAllowed:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Baixa a capa escolhida em tamanho grande.
@@ -68,7 +109,7 @@ enum ArtworkSearch {
         let results: [Item]
     }
 
-    private static func itunes(_ term: String) async throws -> [Result] {
+    private static func itunes(_ term: String, session: URLSession) async throws -> [Result] {
         var components = URLComponents(string: "https://itunes.apple.com/search")!
         components.queryItems = [
             URLQueryItem(name: "term", value: term),
@@ -77,7 +118,7 @@ enum ArtworkSearch {
             URLQueryItem(name: "country", value: "BR")
         ]
         guard let url = components.url else { return [] }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, _) = try await session.data(from: url)
         let response = try JSONDecoder().decode(ITunesResponse.self, from: data)
         return response.results.compactMap { item in
             guard let art = item.artworkUrl100,
@@ -108,14 +149,14 @@ enum ArtworkSearch {
         let data: [Item]
     }
 
-    private static func deezer(_ term: String) async throws -> [Result] {
+    private static func deezer(_ term: String, session: URLSession) async throws -> [Result] {
         var components = URLComponents(string: "https://api.deezer.com/search/album")!
         components.queryItems = [
             URLQueryItem(name: "q", value: term),
             URLQueryItem(name: "limit", value: "15")
         ]
         guard let url = components.url else { return [] }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, _) = try await session.data(from: url)
         let response = try JSONDecoder().decode(DeezerResponse.self, from: data)
         return response.data.compactMap { item in
             guard let thumbString = item.cover_medium, let thumb = URL(string: thumbString),
@@ -129,13 +170,5 @@ enum ArtworkSearch {
                 fullURL: full
             )
         }
-    }
-
-    private static func isOnline() async -> Bool {
-        guard let url = URL(string: "https://itunes.apple.com") else { return false }
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        request.timeoutInterval = 5
-        return (try? await URLSession.shared.data(for: request)) != nil
     }
 }
