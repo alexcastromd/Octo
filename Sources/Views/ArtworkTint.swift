@@ -1,4 +1,3 @@
-import CoreImage
 import SwiftUI
 import UIKit
 
@@ -81,30 +80,6 @@ enum ArtworkTint {
         return UIColor(hue: h, saturation: min(1, s * 1.15 + 0.05), brightness: min(max(b, 0.38), 0.86), alpha: 1)
     }
 
-    /// Converte uma `Color` (inclusive dinâmica ou construída em HSB) para sRGB explícita,
-    /// evitando desvios de matiz e piscadas de cor durante animações e no Liquid Glass.
-    static func stableSRGB(_ color: Color) -> Color {
-        let ui = UIColor(color)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        if ui.getRed(&r, green: &g, blue: &b, alpha: &a) {
-            return Color(.sRGB, red: Double(r), green: Double(g), blue: Double(b), opacity: Double(a))
-        }
-        return color
-    }
-
-    /// Resolve uma `Color` dinâmica usando o ambiente atual (claro/escuro e contraste),
-    /// convertendo o `Color.Resolved` resultante para sRGB explícita no Liquid Glass.
-    static func resolvedSRGB(_ color: Color, in environment: EnvironmentValues) -> Color {
-        let resolved: Color.Resolved = color.resolve(in: environment)
-        return Color(
-            .sRGB,
-            red: Double(resolved.red),
-            green: Double(resolved.green),
-            blue: Double(resolved.blue),
-            opacity: Double(resolved.opacity)
-        )
-    }
-
     /// Versão da cor da capa que dá para usar em ícones e textos de destaque:
     /// escura o bastante no modo claro, clara o bastante no escuro.
     /// Capa quase sem cor devolve nil (fica o azul do app).
@@ -112,17 +87,11 @@ enum ArtworkTint {
         guard let tint else { return nil }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard UIColor(tint).getHue(&h, saturation: &s, brightness: &b, alpha: &a), s > 0.18 else { return nil }
-        let ui: UIColor
         if dark {
-            ui = UIColor(hue: h, saturation: min(s, 0.6), brightness: max(b, 0.92), alpha: 1)
+            return Color(uiColor: UIColor(hue: h, saturation: min(s, 0.6), brightness: max(b, 0.92), alpha: 1))
         } else {
-            ui = UIColor(hue: h, saturation: max(s, 0.75), brightness: min(b, 0.6), alpha: 1)
+            return Color(uiColor: UIColor(hue: h, saturation: max(s, 0.75), brightness: min(b, 0.6), alpha: 1))
         }
-        var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0, al: CGFloat = 0
-        if ui.getRed(&r, green: &g, blue: &bl, alpha: &al) {
-            return Color(.sRGB, red: Double(r), green: Double(g), blue: Double(bl), opacity: Double(al))
-        }
-        return Color(uiColor: ui)
     }
 }
 
@@ -170,7 +139,7 @@ struct ArtworkTintBackground: View {
 
 extension ArtworkTint {
     /// Cor da capa escurecida o bastante para texto branco por cima (matiz da capa, brilho até 42%).
-    /// É a cor do cabeçalho do álbum e do fundo "Cor do álbum" dos players.
+    /// Usada no cabeçalho da tela de detalhes do álbum.
     static func panelColor(_ ui: UIColor?) -> Color? {
         guard let ui else { return nil }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -179,178 +148,44 @@ extension ArtworkTint {
     }
 }
 
-/// Fundo liso com a cor da capa escurecida (como no app Música), com um leve escurecer para
-/// baixo. Sempre escuro: o texto por cima é branco. Sem cor na capa, preto.
-struct ArtworkSolidBackground: View {
-    let tint: Color?
+// MARK: - Capa desfocada no fundo (estilo Apple Music)
 
-    var body: some View {
-        ZStack {
-            tint ?? Color.black
-            LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
-        }
-        .animation(.easeInOut(duration: 0.6), value: tint)
-        .ignoresSafeArea()
-    }
-}
-
-// MARK: - Capa desfocada no fundo
-
-/// Versão desfocada da capa, feita UMA vez por capa numa imagem pequena (96 px) e só
-/// ampliada na tela. Assim o fundo fica igual a um blur grande, sem o custo de desfocar
-/// a tela inteira a cada quadro.
-@MainActor
-enum ArtworkBlur {
-    private nonisolated static let context = CIContext(options: [.cacheIntermediates: false])
-    /// A chave é o endereço da capa; guarda também a própria capa (fraca) para conferir:
-    /// depois que uma capa sai da memória, outra imagem pode reaproveitar o mesmo endereço
-    /// e o fundo mostraria o desfoque da capa errada.
-    private final class Entry {
-        weak var source: UIImage?
-        let blurred: UIImage
-        init(source: UIImage, blurred: UIImage) {
-            self.source = source
-            self.blurred = blurred
-        }
-    }
-    private static var cache: [ObjectIdentifier: Entry] = [:]
-    private static var order: [ObjectIdentifier] = []
-
-    static func cachedBlurred(for image: UIImage?) -> UIImage? {
-        guard let image else { return nil }
-        let key = ObjectIdentifier(image)
-        if let hit = cache[key] {
-            if hit.source === image { return hit.blurred }
-            cache.removeValue(forKey: key)
-            order.removeAll { $0 == key }
-        }
-        return nil
-    }
-
-    static func blurred(from image: UIImage?) async -> UIImage? {
-        guard let image, let cg = image.cgImage else { return nil }
-        if let cached = cachedBlurred(for: image) { return cached }
-
-        // Renderiza o desfoque fora da thread principal; o cache continua isolado no MainActor.
-        let rendered: UIImage? = await Task.detached(priority: .userInitiated) {
-            ArtworkBlur.renderBlurred(cgImage: cg)
-        }.value
-
-        guard !Task.isCancelled, let result = rendered else { return nil }
-        let key = ObjectIdentifier(image)
-        if cache[key] == nil {
-            order.append(key)
-        }
-        cache[key] = Entry(source: image, blurred: result)
-        if order.count > 6 {
-            cache.removeValue(forKey: order.removeFirst())
-        }
-        return result
-    }
-
-    private nonisolated static func renderBlurred(cgImage cg: CGImage) -> UIImage? {
-        let side: CGFloat = 96
-        let scale = side / CGFloat(max(cg.width, cg.height, 1))
-        var input = CIImage(cgImage: cg)
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let extent = input.extent
-        input = input.clampedToExtent()
-            // Desfoque menor que antes (9): com 9 a capa virava uma cor chapada e parecia
-            // que não havia desfoque nenhum. Com 4,5 as manchas de cor da capa continuam lá.
-            .applyingGaussianBlur(sigma: 4.5)
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.5])
-            .cropped(to: extent)
-        guard let out = context.createCGImage(input, from: extent) else { return nil }
-        return UIImage(cgImage: out)
-    }
-}
-
-/// Fundo dos players: a capa inteira ampliada, bem desfocada e escurecida, sempre escuro
-/// (os players forçam o modo escuro com `octoDarkPlayer`, então o texto é branco).
-/// Receita escolhida entre variações: ampliação 1,5×, saturação alta e véu preto leve,
-/// mais forte embaixo onde ficam o progresso e os controles. Sem capa, o degradê de cor.
+/// Fundo dos players em SwiftUI puro: a capa ampliada e desfocada sob um véu escuro suave.
+/// Renderiza direto no primeiro quadro (sem pré-aquecimento nem atraso assíncrono).
 struct ArtworkBlurBackground: View {
     let artwork: UIImage?
-    let fallbackTint: Color?
-    /// Players do Estúdio usam um véu mais escuro e saturação mais contida.
-    var darker: Bool = false
-
-    @State private var blurred: UIImage?
-    /// O fade de 0,6 s só vale depois que o player já está aberto. Antes ele rodava no meio do
-    /// zoom do mini player: a animação pegava o tamanho do fundo mudando a cada quadro, o fundo
-    /// ficava para trás e aparecia uma faixa preta (a base `Color.black`) ao lado do cartão.
-    @State private var allowsFade = false
-
-    private var artworkID: ObjectIdentifier? {
-        artwork.map { ObjectIdentifier($0) }
-    }
 
     var body: some View {
-        let activeBlur = blurred ?? ArtworkBlur.cachedBlurred(for: artwork)
         ZStack {
-            darker ? StudioTheme.background : Color.black
-            // A cor da capa fica SEMPRE por baixo (já vem da memória no primeiro quadro). Como no
-            // app Música, o cartão do zoom nasce colorido e o desfoque só entra por cima, em
-            // fade: se a imagem atrasar, a lacuna aparece na cor do álbum, não preta.
-            ArtworkTintBackground(tint: fallbackTint)
-                .overlay(darker ? StudioTheme.background.opacity(0.45) : Color.clear)
-            if let blurred = activeBlur {
-                // A imagem já vem desfocada pelo CoreImage (96 px). A escala 1,5 evita bordas
-                // transparentes e pega o miolo da capa sem empilhar um segundo blur em SwiftUI.
+            Color(white: 0.08)
+
+            if let artwork {
                 Color.clear
                     .overlay {
-                        Image(uiImage: blurred)
+                        Image(uiImage: artwork)
                             .resizable()
-                            .interpolation(.medium)
                             .scaledToFill()
-                            .saturation(darker ? 1.15 : 1.5)
-                            .brightness(darker ? -0.28 : -0.2)
-                            .id(ObjectIdentifier(blurred))
+                            .scaleEffect(1.35)
+                            .blur(radius: 70, opaque: true)
+                            .saturation(1.3)
+                            .brightness(-0.15)
+                            .id(ObjectIdentifier(artwork))
                             .transition(.opacity)
                     }
-                    .scaleEffect(1.5)
                     .clipped()
-                LinearGradient(
-                    stops: darker ? [
-                        .init(color: StudioTheme.background.opacity(0.46), location: 0),
-                        .init(color: StudioTheme.background.opacity(0.56), location: 0.5),
-                        .init(color: StudioTheme.background.opacity(0.74), location: 1)
-                    ] : [
-                        .init(color: Color.black.opacity(0.30), location: 0),
-                        .init(color: Color.black.opacity(0.30), location: 0.5),
-                        .init(color: Color.black.opacity(0.50), location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                    .animation(.easeInOut(duration: 0.45), value: ObjectIdentifier(artwork))
             }
-        }
-        .task(id: artworkID) {
-            guard let artwork else {
-                blurred = nil
-                return
-            }
-            if let cached = ArtworkBlur.cachedBlurred(for: artwork) {
-                blurred = cached
-                return
-            }
-            let result = await ArtworkBlur.blurred(from: artwork)
-            guard !Task.isCancelled else { return }
-            blurred = result
-        }
-        .task {
-            try? await Task.sleep(for: .seconds(1))
-            allowsFade = true
-        }
-        .animation(allowsFade ? .easeInOut(duration: 0.6) : nil, value: activeBlur.map { ObjectIdentifier($0) })
-        .ignoresSafeArea()
-    }
-}
 
-extension View {
-    /// Players com fundo de capa desfocada são sempre escuros: texto e ícones brancos,
-    /// barra de status clara. `nil` devolve o modo do sistema (fundos "Cor do álbum"/"Simples").
-    func octoDarkPlayer(_ on: Bool = true) -> some View {
-        preferredColorScheme(on ? .dark : nil)
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.28), location: 0),
+                    .init(color: Color.black.opacity(0.32), location: 0.5),
+                    .init(color: Color.black.opacity(0.55), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
     }
 }

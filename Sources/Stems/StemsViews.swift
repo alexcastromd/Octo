@@ -8,14 +8,7 @@ import SwiftUI
 struct StemsPlayerView: View {
     @Environment(StemsPlayer.self) private var player
     @Environment(OfflineManager.self) private var offline
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("stems.panel") private var panelRaw = Panel.stems.rawValue
-    /// Mesmos ajustes do "Tocando agora" (Ajustes → Tocando agora / Aparência).
-    @AppStorage("nowPlaying.albumColors") private var albumColors = true
-    @AppStorage(AppAccent.storageKey) private var appAccentRaw = AppAccent.system.rawValue
-    @AppStorage(PlayerBackgroundStyle.storageKey) private var backgroundRaw = PlayerBackgroundStyle.blur.rawValue
-    /// Só para capas ainda sem cor em memória; as que já têm aparecem no primeiro quadro.
-    @State private var loadedTint: UIColor?
     @State private var levelsGroup: StemsManifest.Group?
 
     enum Panel: String, CaseIterable, Identifiable {
@@ -30,156 +23,70 @@ struct StemsPlayerView: View {
         player.current.flatMap { offline.artworkImage(for: $0.item.artworkFilename) }
     }
 
-    /// Cor da capa. Lê primeiro a que já está em memória: antes ela só chegava depois de abrir
-    /// (`.task`), então o fundo e os controles piscavam de cor no meio do zoom.
-    private var tintUI: UIColor? {
-        offline.cachedArtworkTint(for: player.current?.item.artworkFilename) ?? loadedTint
-    }
-
-    private var tint: Color? {
-        tintUI.map { ArtworkTint.stableSRGB(Color($0)) }
-    }
-
-    private var albumTint: Color? {
-        albumColors ? tint : nil
-    }
-
-    private var accent: Color {
-        if let albumTint {
-            return ArtworkTint.readable(albumTint, dark: colorScheme == .dark) ?? albumTint
-        }
-        if let appResolved = AppAccent.resolve(raw: appAccentRaw) {
-            return appResolved
-        }
-        return ArtworkTint.stableSRGB(Color("AccentColor"))
-    }
-
-    private var controlTint: Color {
-        albumTint ?? accent
-    }
-
     private var subtitle: String {
         guard let track = player.current else { return "" }
         if track.artist.isEmpty { return track.album }
         return track.album.isEmpty ? track.artist : "\(track.artist) — \(track.album)"
     }
 
-    /// Igual ao do "Tocando agora": o que sai some rápido e o que entra aparece depois.
-    private static let paneTransition: AnyTransition = .asymmetric(
-        insertion: .scale(scale: 0.92).combined(with: .opacity)
-            .animation(.spring(response: 0.4, dampingFraction: 0.85).delay(0.1)),
-        removal: .opacity.animation(.easeOut(duration: 0.1))
-    )
-
     var body: some View {
-        VStack(spacing: 0) {
-            PlayerGrabber()
-
-            Spacer(minLength: 8)
-
-            // Capa ou Stems, sempre no MESMO quadrado (medido sozinho, painel por cima),
-            // como no "Tocando agora": o título e os controles não pulam na troca.
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 400, maxHeight: 400)
-                .overlay {
-                    ZStack {
-                        if panel == .stems {
-                            StemsGroupList(accent: accent) { levelsGroup = $0 }
-                                .transition(Self.paneTransition)
-                        } else {
-                            ArtworkView(image: artwork, cornerRadius: 14)
-                                .aspectRatio(1, contentMode: .fit)
-                                .scaleEffect(player.isPlaying ? 1.0 : 0.9)
-                                .shadow(
-                                    color: (albumTint.map { $0.opacity(player.isPlaying ? 0.55 : 0.25) } ?? Color.black.opacity(player.isPlaying ? 0.32 : 0.14)),
-                                    radius: player.isPlaying ? 32 : 12,
-                                    y: player.isPlaying ? 16 : 6
-                                )
-                                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.isPlaying)
-                                .transition(Self.paneTransition)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        FullPlayerLayout(
+            artwork: artwork,
+            title: player.current?.title ?? "Nenhuma faixa",
+            subtitle: subtitle,
+            isPlaying: player.isPlaying,
+            isLoading: player.isLoading,
+            isPlayPauseDisabled: player.isLoading || !player.isReady,
+            isProgressDisabled: !player.isReady,
+            loadingAccessibilityLabel: "Carregando",
+            showAlternatePanel: panel == .stems,
+            clock: player.clock,
+            duration: player.duration,
+            onSeek: { player.seek(to: $0) },
+            onPrevious: { player.previous() },
+            onPlayPause: { player.togglePlayPause() },
+            onNext: { player.next() },
+            panelTitles: Panel.allCases.map(\.title),
+            selectedPanelIndex: Panel.allCases.firstIndex(of: panel) ?? 1,
+            onSelectPanel: { index in
+                panelRaw = Panel.allCases[index].rawValue
+            },
+            alternatePanel: {
+                StemsGroupList { levelsGroup = $0 }
+            },
+            underStage: {
+                EmptyView()
+            },
+            formatRow: {
+                HStack(spacing: 10) {
+                    PlayerFormatBadge(
+                        icon: "square.stack.3d.up.fill",
+                        title: "Stems",
+                        detail: stemsDetail
+                    )
+                    .layoutPriority(1)
+                    Spacer(minLength: 0)
                 }
-                .animation(.spring(response: 0.45, dampingFraction: 0.85), value: panelRaw)
-
-            // Título e artista
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(player.current?.title ?? "Nenhuma faixa")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    Text(subtitle)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+            },
+            notices: {
+                if let error = player.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                } else if let warning = player.warningMessage {
+                    Text(warning)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 24)
-
-            // Selo do formato, no lugar do "Dolby Atmos | Espacial | Estéreo".
-            HStack(spacing: 10) {
-                PlayerFormatBadge(
-                    icon: "square.stack.3d.up.fill",
-                    title: "Stems",
-                    detail: stemsDetail,
-                    accent: accent
-                )
-                .layoutPriority(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 12)
-
-            if let error = player.errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            } else if let warning = player.warningMessage {
-                Text(warning)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            }
-
-            PlayerProgressSection(
-                clock: player.clock,
-                duration: player.duration,
-                accent: accent,
-                isDisabled: !player.isReady
-            ) { player.seek(to: $0) }
-            .padding(.top, 20)
-
-            // Transporte igual ao do player principal: símbolos grandes, sem círculos.
-            PlayerTransportControls(
-                isPlaying: player.isPlaying,
-                isLoading: player.isLoading,
-                isPlayPauseDisabled: player.isLoading || !player.isReady,
-                loadingAccessibilityLabel: "Carregando",
-                onPrevious: { player.previous() },
-                onPlayPause: { player.togglePlayPause() },
-                onNext: { player.next() }
-            )
-            .padding(.top, 14)
-
-            Spacer(minLength: 16)
-
-            // Barra de baixo igual à do player principal: saída, Capa | Stems e restaurar a mistura.
-            StudioPanelBar(
-                titles: Panel.allCases.map(\.title),
-                selected: Panel.allCases.firstIndex(of: panel) ?? 1,
-                tint: controlTint,
-                onSelect: { index in
-                    panelRaw = Panel.allCases[index].rawValue
-                }
-            ) {
+            },
+            secondaryControls: {
+                EmptyView()
+            },
+            barTrailing: {
                 Button {
                     withAnimation(.snappy) { player.resetMix() }
                 } label: {
@@ -193,40 +100,15 @@ struct StemsPlayerView: View {
                 .disabled(!player.isReady || !player.hasEdits)
                 .accessibilityLabel("Restaurar a mistura original")
             }
-            .padding(.bottom, 10)
-        }
-        .padding(.horizontal, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            // Estilo escolhido em Ajustes → Tocando agora → Fundo (o mesmo do player principal).
-            switch PlayerBackgroundStyle(rawValue: backgroundRaw) ?? .blur {
-            case .blur:
-                ArtworkBlurBackground(artwork: artwork, fallbackTint: tint)
-            case .color:
-                ArtworkSolidBackground(tint: ArtworkTint.panelColor(tintUI))
-            case .plain:
-                Color(.systemBackground).ignoresSafeArea()
-            }
-        }
-        .tint(accent)
-        .task(id: player.current?.id) {
-            guard offline.cachedArtworkTint(for: player.current?.item.artworkFilename) == nil else {
-                loadedTint = nil
-                return
-            }
-            loadedTint = await offline.loadArtworkTint(for: player.current?.item.artworkFilename)
-        }
+        )
         .onChange(of: player.current?.id) { _, _ in
             levelsGroup = nil
         }
         .onChange(of: player.isLoading) { _, isLoading in
             if isLoading { levelsGroup = nil }
         }
-        // Sem barra do sistema: ver `PlayerGrabber`.
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $levelsGroup) { group in
-            StemsLevelsSheet(group: group, accent: accent)
+            StemsLevelsSheet(group: group)
                 .environment(player)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -243,7 +125,6 @@ struct StemsPlayerView: View {
 /// (os mesmos gestos das caixas do Palco); o ícone de controles abre os níveis do grupo.
 private struct StemsGroupList: View {
     @Environment(StemsPlayer.self) private var player
-    let accent: Color
     let onLevels: (StemsManifest.Group) -> Void
 
     var body: some View {
@@ -269,7 +150,7 @@ private struct StemsGroupList: View {
     private func rows(_ groups: [StemsManifest.Group]) -> some View {
         VStack(spacing: 2) {
             ForEach(groups) { group in
-                StemsGroupRow(group: group, accent: accent) { onLevels(group) }
+                StemsGroupRow(group: group) { onLevels(group) }
             }
         }
     }
@@ -278,7 +159,6 @@ private struct StemsGroupList: View {
 private struct StemsGroupRow: View {
     @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
-    let accent: Color
     let onLevels: () -> Void
 
     var body: some View {
@@ -350,7 +230,7 @@ private struct StemsGroupRow: View {
         .disabled(!player.isReady)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(isSolo ? accent.opacity(0.35) : (isOn ? Color.primary.opacity(0.06) : Color.clear))
+                .fill(isSolo ? Color.white.opacity(0.22) : (isOn ? Color.primary.opacity(0.06) : Color.clear))
         )
     }
 
@@ -379,7 +259,6 @@ private struct StemsLevelsSheet: View {
     @Environment(StemsPlayer.self) private var player
     @Environment(\.dismiss) private var dismiss
     let group: StemsManifest.Group
-    let accent: Color
 
     var body: some View {
         NavigationStack {
@@ -431,7 +310,6 @@ private struct StemsLevelsSheet: View {
                     Button("OK") { dismiss() }
                 }
             }
-            .tint(accent)
             .onDisappear { player.commitMix() }
         }
     }

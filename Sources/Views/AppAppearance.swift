@@ -62,12 +62,6 @@ enum AppAccent: String, CaseIterable, Identifiable {
             ?? Color(hex: defaultCustomHex)!
     }
 
-    /// Resolve a cor de destaque em sRGB estável (os players forçados em modo escuro não
-    /// herdam uma versão de modo claro vinda da raiz do app). nil = azul do app.
-    static func resolve(raw: String) -> Color? {
-        (AppAccent(rawValue: raw) ?? .system).fixedColor.map { ArtworkTint.stableSRGB($0) }
-    }
-
     /// Amostra mostrada no seletor.
     var swatch: AnyShapeStyle {
         switch self {
@@ -98,23 +92,7 @@ extension Color {
     }
 }
 
-/// Fundo da tela "Tocando agora".
-enum PlayerBackgroundStyle: String, CaseIterable, Identifiable {
-    case blur, color, plain
-    var id: String { rawValue }
-
-    static let storageKey = "nowPlaying.background"
-
-    var label: String {
-        switch self {
-        case .blur: return "Capa desfocada"
-        case .color: return "Cor do álbum"
-        case .plain: return "Simples"
-        }
-    }
-}
-
-/// Aplica a cor de destaque escolhida no app inteiro (sempre a dos Ajustes, nunca a da capa).
+/// Aplica a cor de destaque escolhida no app inteiro.
 struct AppAccentModifier: ViewModifier {
     @AppStorage(AppAccent.storageKey) private var accentRaw = AppAccent.system.rawValue
     /// Observado para a personalizada atualizar na hora.

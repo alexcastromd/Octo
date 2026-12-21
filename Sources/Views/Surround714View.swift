@@ -565,8 +565,6 @@ private struct AlbumCard: View {
 struct Surround714PlayerView: View {
     @Environment(Surround714Player.self) private var player
     @Environment(OfflineManager.self) private var offline
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var tint: Color?
     @State private var isMetering = false
     /// Capa ou Palco no quadrado do meio, como no player principal. Lembrado entre aberturas.
     @AppStorage("s714.panel") private var panelRaw = Panel.palco.rawValue
@@ -583,175 +581,112 @@ struct Surround714PlayerView: View {
         player.current.flatMap { offline.artworkImage(for: $0.base.artworkFilename) }
     }
 
-    private var accent: Color {
-        ArtworkTint.readable(tint, dark: colorScheme == .dark) ?? Color.accentColor
-    }
-
-    private static let paneTransition: AnyTransition = .asymmetric(
-        insertion: .scale(scale: 0.92).combined(with: .opacity)
-            .animation(.spring(response: 0.4, dampingFraction: 0.85).delay(0.1)),
-        removal: .opacity.animation(.easeOut(duration: 0.1))
-    )
-
-    // Mesmo desenho do "Tocando agora": quadrado (Capa | Palco), botões do Palco, título,
-    // selo + seletor, progresso, controles grandes sem círculo e a barra de vidro embaixo.
     var body: some View {
         @Bindable var player = player
-        VStack(spacing: 0) {
-            PlayerGrabber()
-
-            Spacer(minLength: 8)
-
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 400, maxHeight: 400)
-                .overlay {
-                    ZStack {
-                        if panel == .palco {
-                            LiveChannelStage(
-                                meter: player.meter,
-                                labels: player.labels,
-                                muted: player.mutedChannels,
-                                isPlaying: player.isPlaying,
-                                onTap: { player.toggleMute(channel: $0); StageTip.done() },
-                                onLongPress: { player.solo(channel: $0); StageTip.done() }
-                            )
-                            .padding(6)
-                            .transition(Self.paneTransition)
-                        } else {
-                            ArtworkView(image: artwork, cornerRadius: 14)
-                                .aspectRatio(1, contentMode: .fit)
-                                .scaleEffect(player.isPlaying ? 1.0 : 0.9)
-                                .shadow(
-                                    color: tint.map { $0.opacity(player.isPlaying ? 0.55 : 0.25) } ?? Color.black.opacity(player.isPlaying ? 0.32 : 0.14),
-                                    radius: player.isPlaying ? 32 : 12,
-                                    y: player.isPlaying ? 16 : 6
-                                )
-                                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.isPlaying)
-                                .transition(Self.paneTransition)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .animation(.spring(response: 0.45, dampingFraction: 0.85), value: panelRaw)
-
-            if panel == .palco {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ChannelPresetButton(
-                            labels: player.labels,
-                            activeID: player.activePresetID,
-                            hasEdits: player.isMixerTouched,
-                            onApply: { player.applyPreset($0) },
-                            onClear: { player.resetMixer() }
-                        )
-
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                player.resetMixer()
-                            }
-                        } label: {
-                            Label("Restaurar", systemImage: "arrow.counterclockwise")
-                                .stageCapsule()
-                                .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(player.isMixerTouched ? 1 : 0)
-                        .disabled(!player.isMixerTouched)
-                        .accessibilityHidden(!player.isMixerTouched)
-                        // Popover, não parte do layout: uma dica entrando empurrava o player inteiro.
-                        .popoverTip(StageTip(), arrowEdge: .bottom)
-                    }
-                    .foregroundStyle(.primary)
-                }
-                .font(.caption)
-                .padding(.top, 8)
-                .animation(.easeInOut(duration: 0.2), value: player.isMixerTouched)
-            }
-
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(player.current?.title ?? "Nenhuma faixa")
-                        .font(.title3.weight(.bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    Text(player.current?.artist ?? "")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 24)
-
-            // Selo do formato + seletor de saída, no lugar de "Áudio Espacial" + Espacial | Estéreo.
-            HStack(spacing: 10) {
-                PlayerFormatBadge(icon: "hifispeaker.2.fill", title: "7.1.4", detail: "12 canais", accent: accent)
-                    .layoutPriority(1)
-                Spacer(minLength: 0)
-                GlassSegmented(
-                    options: [(Surround714Player.Mode.headphones3D, "3D"), (.system, "Sistema")],
-                    selection: $player.mode,
-                    tint: tint
-                )
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Saída")
-                .accessibilityHint(player.mode == .headphones3D
-                    ? "O app posiciona as 12 caixas em volta de você, com as 4 alturas por cima."
-                    : "Os 12 canais vão para o iOS como 7.1.4 e o sistema decide como tocar.")
-            }
-            .padding(.top, 12)
-
-            if player.fellBackFrom3D {
-                Label("O modo 3D falhou na última vez e foi trocado por Sistema.", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            }
-
-            if let error = player.errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            }
-
-            PlayerProgressSection(
-                clock: player.clock,
-                duration: player.duration,
-                accent: accent
-            ) { player.seek(to: $0) }
-            .padding(.top, 16)
-
-            PlayerTransportControls(
-                isPlaying: player.isPlaying,
-                onPrevious: { player.previous() },
-                onPlayPause: { player.togglePlayPause() },
-                onNext: { player.next() }
-            )
-            .padding(.top, 14)
-
-            Spacer(minLength: 16)
-
-            StudioPanelBar(
-                titles: Panel.allCases.map(\.title),
-                selected: Panel.allCases.firstIndex(of: panel) ?? 1,
-                tint: tint
-            ) { index in
+        FullPlayerLayout(
+            artwork: artwork,
+            title: player.current?.title ?? "Nenhuma faixa",
+            subtitle: player.current?.artist ?? "",
+            isPlaying: player.isPlaying,
+            showAlternatePanel: panel == .palco,
+            clock: player.clock,
+            duration: player.duration,
+            onSeek: { player.seek(to: $0) },
+            onPrevious: { player.previous() },
+            onPlayPause: { player.togglePlayPause() },
+            onNext: { player.next() },
+            panelTitles: Panel.allCases.map(\.title),
+            selectedPanelIndex: Panel.allCases.firstIndex(of: panel) ?? 1,
+            onSelectPanel: { index in
                 panelRaw = Panel.allCases[index].rawValue
+            },
+            alternatePanel: {
+                LiveChannelStage(
+                    meter: player.meter,
+                    labels: player.labels,
+                    muted: player.mutedChannels,
+                    isPlaying: player.isPlaying,
+                    onTap: { player.toggleMute(channel: $0); StageTip.done() },
+                    onLongPress: { player.solo(channel: $0); StageTip.done() }
+                )
+                .padding(6)
+            },
+            underStage: {
+                if panel == .palco {
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ChannelPresetButton(
+                                labels: player.labels,
+                                activeID: player.activePresetID,
+                                hasEdits: player.isMixerTouched,
+                                onApply: { player.applyPreset($0) },
+                                onClear: { player.resetMixer() }
+                            )
+
+                            Button {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                    player.resetMixer()
+                                }
+                            } label: {
+                                Label("Restaurar", systemImage: "arrow.counterclockwise")
+                                    .stageCapsule()
+                                    .fixedSize()
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(player.isMixerTouched ? 1 : 0)
+                            .disabled(!player.isMixerTouched)
+                            .accessibilityHidden(!player.isMixerTouched)
+                            .popoverTip(StageTip(), arrowEdge: .bottom)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    .font(.caption)
+                    .padding(.top, 8)
+                    .animation(.easeInOut(duration: 0.2), value: player.isMixerTouched)
+                }
+            },
+            formatRow: {
+                HStack(spacing: 10) {
+                    PlayerFormatBadge(icon: "hifispeaker.2.fill", title: "7.1.4", detail: "12 canais")
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Picker("Saída", selection: $player.mode) {
+                        Text("3D").tag(Surround714Player.Mode.headphones3D)
+                        Text("Sistema").tag(Surround714Player.Mode.system)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Saída")
+                    .accessibilityHint(player.mode == .headphones3D
+                        ? "O app posiciona as 12 caixas em volta de você, com as 4 alturas por cima."
+                        : "Os 12 canais vão para o iOS como 7.1.4 e o sistema decide como tocar.")
+                }
+            },
+            notices: {
+                if player.fellBackFrom3D {
+                    Label("O modo 3D falhou na última vez e foi trocado por Sistema.", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                }
+
+                if let error = player.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                }
+            },
+            secondaryControls: {
+                EmptyView()
+            },
+            barTrailing: {
+                EmptyView()
             }
-            .padding(.bottom, 10)
-        }
-        .padding(.horizontal, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            ArtworkBlurBackground(artwork: artwork, fallbackTint: tint, darker: true)
-        }
-        .task(id: player.current?.id) {
-            tint = offline.artworkTint(for: player.current?.base.artworkFilename).map { ArtworkTint.stableSRGB(Color($0)) }
-        }
+        )
         .onAppear {
             syncMetering(panel == .palco)
         }
@@ -761,9 +696,6 @@ struct Surround714PlayerView: View {
         .onChange(of: panelRaw) { _, _ in
             syncMetering(panel == .palco)
         }
-        // Sem barra do sistema: ver `PlayerGrabber`.
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func syncMetering(_ shouldMeter: Bool) {
