@@ -289,6 +289,11 @@ struct ArtworkBlurBackground: View {
         let activeBlur = blurred ?? ArtworkBlur.cachedBlurred(for: artwork)
         ZStack {
             darker ? StudioTheme.background : Color.black
+            // A cor da capa fica SEMPRE por baixo (já vem da memória no primeiro quadro). Como no
+            // app Música, o cartão do zoom nasce colorido e o desfoque só entra por cima, em
+            // fade: se a imagem atrasar, a lacuna aparece na cor do álbum, não preta.
+            ArtworkTintBackground(tint: fallbackTint)
+                .overlay(darker ? StudioTheme.background.opacity(0.45) : Color.clear)
             if let blurred = activeBlur {
                 // A imagem já vem desfocada pelo CoreImage (96 px). A escala 1,5 evita bordas
                 // transparentes e pega o miolo da capa sem empilhar um segundo blur em SwiftUI.
@@ -318,9 +323,6 @@ struct ArtworkBlurBackground: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-            } else {
-                ArtworkTintBackground(tint: fallbackTint)
-                    .overlay(darker ? StudioTheme.background.opacity(0.45) : Color.clear)
             }
         }
         .task(id: artworkID) {
