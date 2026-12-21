@@ -44,7 +44,11 @@ enum ArtworkTint {
             h /= 6
             if h < 0 { h += 1 }
             let bin = min(Int(h * CGFloat(bins)), bins - 1)
-            let w = s * s * v
+            // Pele, cabelo e madeira (laranja a amarelo-queimado) valem metade: em capas com foto eles
+            // ocupam muita área e ganhavam da cor que marca a capa (o roxo de "Speak Now" dava marrom).
+            // Capa toda laranja continua laranja, porque não há outra cor para passar na frente.
+            let isSkinTone = h >= 8.0 / 360 && h <= 48.0 / 360
+            let w = s * s * v * (isSkinTone ? 0.5 : 1)
             score[bin] += w
             sumR[bin] += r * w; sumG[bin] += g * w; sumB[bin] += b * w
             colorful += w
