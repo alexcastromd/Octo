@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      desempenho:
+        description: 'Só medir os tempos das capas (ignora as duas opções acima)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: xcode-tests-${{ github.ref }}
@@ -21,6 +26,7 @@ concurrency:
 jobs:
   # Fila, mixer, biblioteca e formatos: roda direto no Mac, sem ligar o simulador.
   logica:
+    if: ${{ !inputs.desempenho }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -31,13 +37,17 @@ jobs:
         run: swift test
 
   simulador:
-    if: inputs.players || inputs.run_ui_tests
+    if: inputs.players || inputs.run_ui_tests || inputs.desempenho
     runs-on: xcode-27
     timeout-minutes: 25
     env:
       # Vazio = alvo fora desta execução.
-      PLAYERS: ${{ inputs.players && '-only-testing:OctoTests' || '' }}
-      INTERFACE: ${{ inputs.run_ui_tests && '-only-testing:OctoUITests/AccessibilityAndEmptyStatesUITests' || '' }}
+      # Tempos só valem em Release, como no app instalado; os outros testes usam ganchos do Debug.
+      ESQUEMA: ${{ inputs.desempenho && 'OctoDesempenho' || 'Octo' }}
+      CONFIGURACAO: ${{ inputs.desempenho && 'Release' || 'Debug' }}
+      TESTAVEL: ${{ inputs.desempenho && 'ENABLE_TESTABILITY=YES' || '' }}
+      PLAYERS: ${{ inputs.players && !inputs.desempenho && '-only-testing:OctoTests' || '' }}
+      INTERFACE: ${{ inputs.run_ui_tests && !inputs.desempenho && '-only-testing:OctoUITests/AccessibilityAndEmptyStatesUITests' || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -89,7 +99,8 @@ jobs:
         run: |
           xcodebuild \
             -project Octo.xcodeproj \
-            -scheme Octo \
+            -scheme "$ESQUEMA" \
+            -configuration "$CONFIGURACAO" \
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build-test \
             ARCHS=arm64 \
@@ -99,6 +110,7 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
             $PLAYERS $INTERFACE \
+            $TESTAVEL \
             build-for-testing
 
       - name: Wait for Simulator
@@ -108,9 +120,11 @@ jobs:
       # Um teste travado é encerrado em 1 minuto em vez de segurar o job.
       - name: Run tests
         run: |
+          set -o pipefail
           xcodebuild \
             -project Octo.xcodeproj \
-            -scheme Octo \
+            -scheme "$ESQUEMA" \
+            -configuration "$CONFIGURACAO" \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-test \
             -resultBundlePath TestResults.xcresult \
@@ -120,7 +134,18 @@ jobs:
             -maximum-test-execution-time-allowance 60 \
             ARCHS=arm64 \
             $PLAYERS $INTERFACE \
-            test-without-building
+            test-without-building | tee testes.log
+
+      - name: Tabela de tempos
+        if: inputs.desempenho
+        run: |
+          {
+            echo "| Medida | Mediana (ms) | Pior (ms) |"
+            echo "|---|---:|---:|"
+            grep -o 'TEMPO|.*' testes.log | sed 's/^TEMPO//'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Sem nenhuma medida, a tabela vazia não pode passar por sucesso.
+          grep -q 'TEMPO|' testes.log
 
       - name: Upload test results on failure
         if: failure()

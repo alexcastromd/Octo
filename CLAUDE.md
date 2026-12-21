@@ -14,6 +14,7 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
 - Testes ("Xcode Tests", `tests.yml`, só manual): `Tests/Logica` roda no Mac com `swift test`, sem simulador
   (arquivo novo de `Sources/` testado ali precisa entrar no `Package.swift`); `Tests/Player` precisa do
   simulador e só roda marcando a opção. Preferir `Tests/Logica`; nada de `sleep` fixo nem teste de desempenho.
+  Exceção: `Tests/Desempenho` só mede tempos (sem reprovar) e só roda com a opção `desempenho`.
 - Projeto gerado pelo XcodeGen (`project.yml`): arquivo novo em `Sources/` entra sozinho.
 
 ## Código
