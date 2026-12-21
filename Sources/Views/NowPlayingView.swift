@@ -101,6 +101,19 @@ struct NowPlayingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Grabber: indica que a tela fecha puxando para baixo (o zoom do sistema já faz isso).
+            // Tocar nele também fecha, para quem usa VoiceOver ou prefere o toque.
+            Button { dismissNowPlaying() } label: {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.55))
+                    .frame(width: 38, height: 5)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Fechar")
+
             Spacer(minLength: 8)
 
             // Capa ou Palco, sempre no MESMO quadrado: o quadrado é medido sozinho
@@ -145,7 +158,6 @@ struct NowPlayingView: View {
                 // Linhas sempre do mesmo tamanho: antes elas sumiam e voltavam na troca de faixa
                 // (canais ainda não lidos), o Palco mudava de tamanho e parecia "remontar".
                 VStack(spacing: 8) {
-                    TipView(StageTip())
                     HStack(spacing: 8) {
                         ChannelPresetButton(
                             labels: stageLabels,
@@ -162,6 +174,8 @@ struct NowPlayingView: View {
                                 .fixedSize()
                         }
                         .buttonStyle(.plain)
+                        // Popover, não parte do layout: uma dica entrando empurrava o player inteiro.
+                        .popoverTip(StageTip(), arrowEdge: .bottom)
 
                         // Atalho visível (padrão "Reverter" da Apple); também está no menu.
                         Button {
@@ -274,6 +288,11 @@ struct NowPlayingView: View {
             )
             .padding(.top, 14)
 
+            // Aleatório, repetir e timer embaixo, no lugar do topo: a linha tem altura fixa e
+            // não depende da barra do sistema.
+            secondaryControls
+                .padding(.top, 10)
+
             Spacer(minLength: 16)
 
             // Barra de baixo: troca o painel do meio (Capa | Palco), com saída e fila nas pontas.
@@ -315,65 +334,10 @@ struct NowPlayingView: View {
             }
         }
         .tint(accent)
+        // Sem barra de navegação do sistema (como o app Música): a altura dela só ficava final no fim
+        // do zoom e o conteúdo "assentava" depois. O topo agora é o grabber, de altura fixa.
         .navigationBarBackButtonHidden(true)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // Seta para baixo, como no app Música: a tela fecha descendo (ou puxando).
-                Button {
-                    dismissNowPlaying()
-                } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .accessibilityLabel("Fechar")
-            }
-            // Aleatório, repetir e timer no topo: ao lado do título eles quebravam o nome em 2 linhas.
-            // Um grupo do sistema: o iOS junta os três numa cápsula de vidro só.
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    player.toggleShuffle()
-                } label: {
-                    Image(systemName: "shuffle")
-                        .foregroundStyle(player.isShuffled ? accent : .primary)
-                }
-                .accessibilityLabel("Aleatório")
-
-                Button {
-                    player.cycleRepeatMode()
-                } label: {
-                    Image(systemName: repeatIcon)
-                        .foregroundStyle(player.repeatMode == .off ? .primary : accent)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .accessibilityLabel("Repetir")
-
-                Menu {
-                    if sleepActive {
-                        Button(role: .destructive) {
-                            player.cancelSleepTimer()
-                        } label: {
-                            Label("Desligar timer", systemImage: "moon.zzz")
-                        }
-                    }
-                    Button {
-                        player.setSleepAtEndOfTrack()
-                    } label: {
-                        Label("No fim desta faixa", systemImage: "text.line.last.and.arrowtriangle.forward")
-                    }
-                    ForEach([5, 15, 30, 45, 60, 90], id: \.self) { minutes in
-                        Button("\(minutes) minutos") {
-                            player.setSleepTimer(minutes: minutes)
-                        }
-                    }
-                } label: {
-                    Image(systemName: sleepActive ? "moon.fill" : "moon")
-                        .foregroundStyle(sleepActive ? accent : .primary)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .accessibilityLabel("Timer para dormir")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         // Não fecha o Palco ao trocar de faixa: nesse instante os canais da faixa nova ainda
         // não foram lidos (lista vazia) e o Palco sempre voltava para a capa. Enquanto não há
         // canais (ou numa faixa mono) a capa aparece sozinha, e o Palco volta quando eles chegam.
@@ -442,6 +406,65 @@ struct NowPlayingView: View {
             return "\(base) · \(twin)"
         }
         return base
+    }
+
+    /// Aleatório, repetir e timer para dormir, igualmente espaçados.
+    private var secondaryControls: some View {
+        HStack {
+            Button {
+                player.toggleShuffle()
+            } label: {
+                Image(systemName: "shuffle")
+                    .foregroundStyle(player.isShuffled ? accent : .primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Aleatório")
+
+            Spacer()
+
+            Button {
+                player.cycleRepeatMode()
+            } label: {
+                Image(systemName: repeatIcon)
+                    .foregroundStyle(player.repeatMode == .off ? .primary : accent)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Repetir")
+
+            Spacer()
+
+            Menu {
+                if sleepActive {
+                    Button(role: .destructive) {
+                        player.cancelSleepTimer()
+                    } label: {
+                        Label("Desligar timer", systemImage: "moon.zzz")
+                    }
+                }
+                Button {
+                    player.setSleepAtEndOfTrack()
+                } label: {
+                    Label("No fim desta faixa", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+                ForEach([5, 15, 30, 45, 60, 90], id: \.self) { minutes in
+                    Button("\(minutes) minutos") {
+                        player.setSleepTimer(minutes: minutes)
+                    }
+                }
+            } label: {
+                Image(systemName: sleepActive ? "moon.fill" : "moon")
+                    .foregroundStyle(sleepActive ? accent : .primary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Timer para dormir")
+        }
+        .font(.body.weight(.medium))
+        .padding(.horizontal, 28)
     }
 
     private var repeatIcon: String {
