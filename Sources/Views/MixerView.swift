@@ -105,6 +105,7 @@ extension View {
                 MixerView()
             }
             .environment(player)
+            .preferredColorScheme(.dark)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))

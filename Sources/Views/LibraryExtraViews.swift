@@ -93,7 +93,9 @@ struct VersionsListView: View {
                 } description: {
                     Text("Faixas sem álbum aparecem aqui juntas pelo nome. Você também pode juntar faixas à mão.")
                 } actions: {
-                    Button("Juntar versões") { creating = true }
+                    Button { creating = true } label: {
+                        Text("Juntar versões").foregroundStyle(Color(.systemBackground))
+                    }
                         .buttonStyle(.borderedProminent)
                 }
             }

@@ -136,12 +136,7 @@ struct Surround714View: View {
         NavigationStack {
             Group {
                 if isEmpty {
-                    List {
-                        emptySection
-                            .listRowBackground(StudioTheme.surface)
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background { StudioBackground() }
+                    List { emptySection }
                 } else if grouping == .albums {
                     ScrollView {
                         LazyVGrid(columns: albumColumns, spacing: 20) {
@@ -150,7 +145,6 @@ struct Surround714View: View {
                                 NavigationLink {
                                     StudioAlbumDetailView(
                                         badge: .stems,
-                                        fallbackAccent: StudioTheme.stemsAccent,
                                         liveAlbum: { offline in
                                             let live = offline.stemsAlbums.first { $0.id == a.id }
                                             return StudioAlbumSnapshot(
@@ -185,34 +179,36 @@ struct Surround714View: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                     }
-                    .background { StudioBackground() }
                 } else {
                     let list = sortedStemsTracks
                     List {
                         Section {
                             ForEach(list) { track in
                                 stemsButton(track, in: list)
-                                    .listRowBackground(StudioTheme.surface)
                             }
                         } header: {
                             Text("Stems · \(list.count) faixa(s)")
                         }
                     }
-                    .scrollContentBackground(.hidden)
-                    .background { StudioBackground() }
                 }
             }
             .navigationTitle("Estúdio")
             .toolbar {
+                // O título segue no `navigationTitle` (botão voltar, VoiceOver); aqui só a letra dele.
+                ToolbarItem(placement: .largeTitle) {
+                    Text("Estúdio")
+                        .font(StudioTheme.titleFont)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ToolbarItem(placement: .title) {
+                    Text("Estúdio").font(StudioTheme.inlineTitleFont)
+                }
                 if !isEmpty {
                     ToolbarItem(placement: .topBarTrailing) { filterMenu }
                 }
             }
             .navigationSubtitle(isEmpty ? "" : subtitle)
-            .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
-            .tint(StudioTheme.accent)
         }
-        .environment(\.colorScheme, .dark)
         .onChange(of: studioListKey, initial: true) { _, _ in
             refreshStudioLists()
         }
@@ -272,7 +268,7 @@ struct Surround714View: View {
     }
 }
 
-/// Cartão de álbum do Estúdio, fiel ao iOS mas adaptado ao fundo grafite escuro.
+/// Cartão de álbum do Estúdio, no mesmo desenho da grade da Biblioteca.
 private struct AlbumCard: View {
     @Environment(OfflineManager.self) private var offline
     let title: String
@@ -285,21 +281,18 @@ private struct AlbumCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ArtworkView(
-                image: offline.artworkImage(for: artworkFilename, size: .medium),
+                filename: artworkFilename,
+                size: .medium,
                 cornerRadius: 10,
                 symbolName: "square.stack.fill"
             )
             .aspectRatio(1, contentMode: .fit)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(StudioTheme.hairline, lineWidth: 0.75)
-            )
             .matchedTransitionSource(id: zoomID, in: zoomNamespace)
+            .task { _ = await offline.loadArtworkTint(for: artworkFilename) }
             .overlay(alignment: .bottomTrailing) {
-                StudioBadge(style: badge, overArtwork: true)
-                    .padding(8)
+                ArtworkFormatBadge(text: badge.text)
             }
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
 
             Text(title)
                 .font(.subheadline.weight(.medium))
@@ -335,7 +328,6 @@ struct Surround714PlayerView: View {
     }
 
     var body: some View {
-        @Bindable var player = player
         FullPlayerLayout(
             artwork: artwork,
             title: player.current?.title ?? "Nenhuma faixa",
@@ -403,14 +395,9 @@ struct Surround714PlayerView: View {
                     PlayerFormatBadge(icon: "hifispeaker.2.fill", title: "7.1.4", detail: "12 canais")
                         .layoutPriority(1)
                     Spacer(minLength: 0)
-                    Picker("Saída", selection: $player.mode) {
-                        Text("3D").tag(Surround714Player.Mode.headphones3D)
-                        Text("Sistema").tag(Surround714Player.Mode.system)
+                    SoundModeButton(title: "3D", isOn: player.mode == .headphones3D) {
+                        player.mode = player.mode == .headphones3D ? .system : .headphones3D
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityLabel("Saída")
                     .accessibilityHint(player.mode == .headphones3D
                         ? "O app posiciona as 12 caixas em volta de você, com as 4 alturas por cima."
                         : "Os 12 canais vão para o iOS como 7.1.4 e o sistema decide como tocar.")

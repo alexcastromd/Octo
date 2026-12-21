@@ -110,6 +110,7 @@ struct StemsPlayerView: View {
         .sheet(item: $levelsGroup) { group in
             StemsLevelsSheet(group: group)
                 .environment(player)
+                .preferredColorScheme(.dark)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }

@@ -316,6 +316,16 @@ struct OfflineLibraryView: View {
         .toolbar {
             if fixedMode == nil {
                 ToolbarItemGroup(placement: .topBarTrailing) { homeToolbarButtons }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                // Pouco usados: ficam no topo da tela, como no app Música, e não numa aba.
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Ajustes")
+                }
             } else if fixedMode != .versions {
                 ToolbarItem(placement: .topBarTrailing) { sortMenu }
             }
@@ -379,7 +389,7 @@ struct OfflineLibraryView: View {
                         categoryRow(.versions, icon: "square.on.square", count: offline.versionGroups.count)
                     }
                     if offline.untaggedCount > 0 {
-                        categoryRow(.untagged, icon: "exclamationmark.circle", count: offline.untaggedCount, tint: .orange)
+                        categoryRow(.untagged, icon: "exclamationmark.circle", count: offline.untaggedCount)
                     }
                     if !offline.hiddenTrackIDs.isEmpty {
                         NavigationLink {
@@ -480,9 +490,8 @@ struct OfflineLibraryView: View {
         }
     }
 
-    /// Linha de categoria monocromática, sem contagem (como a Biblioteca do app Música);
-    /// "Sem informações" ganha só um ponto laranja.
-    private func categoryRow(_ m: LibraryMode, icon: String, count: Int, tint: Color = .accentColor) -> some View {
+    /// Linha de categoria monocromática, sem contagem (como a Biblioteca do app Música).
+    private func categoryRow(_ m: LibraryMode, icon: String, count: Int) -> some View {
         NavigationLink(value: m) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
@@ -493,9 +502,6 @@ struct OfflineLibraryView: View {
                     .font(.title3)
                     .foregroundStyle(.primary)
                 Spacer()
-                if tint == .orange {
-                    Circle().fill(Color.orange).frame(width: 8, height: 8)
-                }
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -547,6 +553,7 @@ struct OfflineLibraryView: View {
                     showWiFiSheet = true
                 } label: {
                     Label("Enviar via Wi-Fi", systemImage: "wifi")
+                        .foregroundStyle(Color(.systemBackground))
                 }
                 .buttonStyle(.borderedProminent)
 
@@ -584,15 +591,11 @@ struct OfflineLibraryView: View {
                 )
                 .aspectRatio(1, contentMode: .fit)
                 .matchedTransitionSource(id: album.id, in: albumZoom)
+                // A cor da página já fica pronta: calculada durante o zoom, a tela era refeita no meio dele.
+                .task { _ = await offline.loadArtworkTint(for: album.artworkFilename) }
                 .overlay(alignment: .bottomTrailing) {
                     if let badge = OctoFormat.albumBadge(for: album) {
-                        Text(badge)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .padding(8)
+                        ArtworkFormatBadge(text: badge)
                     }
                 }
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
@@ -811,6 +814,7 @@ struct OfflineLibraryView: View {
                 } label: {
                     Label(count == 1 ? "Editar 1 música" : "Editar \(count) músicas", systemImage: "pencil")
                         .font(.headline)
+                        .foregroundStyle(Color(.systemBackground))
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
                 }
@@ -1105,22 +1109,8 @@ struct AlbumDetailView: View {
             loadedTintFilename = filename
         }
         .environment(\.colorScheme, onTint ? .dark : colorScheme)
-        .background {
-            Group {
-                if let tint {
-                    ZStack {
-                        tint
-                        LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
-                    }
-                } else {
-                    Color(.systemBackground)
-                }
-            }
-            .ignoresSafeArea()
-        }
-        // Também na barra de baixo: sem isto o vidro dela só escurece quando o zoom do álbum termina.
-        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar, .tabBar)
-        .reportsDarkBackdrop(onTint)
+        .background { AlbumTintBackground(tint: tint) }
+        .darkScreen(onTint)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)

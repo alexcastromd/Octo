@@ -36,7 +36,7 @@ struct PlayerProgressSection: View {
                 Text("-\(DurationFormatter.clock(max(duration - displayedTime, 0)))")
             }
             .font(.caption2.monospacedDigit().weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.white.opacity(0.75))
         }
     }
 }
@@ -154,7 +154,7 @@ struct StudioPanelBar<Trailing: View>: View {
                     } label: {
                         Text(title)
                             .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .foregroundStyle(Color.white.opacity(isSelected ? 1 : 0.75))
                             .frame(maxWidth: .infinity)
                             .frame(height: 38)
                             .contentShape(Capsule())
@@ -331,7 +331,7 @@ struct FullPlayerLayout<
 
                 Text(subtitle)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.78))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }

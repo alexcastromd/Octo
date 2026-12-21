@@ -47,10 +47,9 @@ final class PerformanceUITests: XCTestCase {
 
         let palcoButton = app.buttons["Palco"].firstMatch
         let capaButton = app.buttons["Capa"].firstMatch
-        let estereoButton = app.buttons["Estéreo"].firstMatch
         let espacialButton = app.buttons["Espacial"].firstMatch
         XCTAssertTrue(palcoButton.waitForExistence(timeout: 3))
-        XCTAssertTrue(estereoButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(espacialButton.waitForExistence(timeout: 3))
 
         let options = XCTMeasureOptions()
         options.iterationCount = 3
@@ -58,7 +57,8 @@ final class PerformanceUITests: XCTestCase {
         measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()], options: options) {
             palcoButton.tap()
             capaButton.tap()
-            estereoButton.tap()
+            // Desliga (estéreo) e liga de novo.
+            espacialButton.tap()
             espacialButton.tap()
         }
     }

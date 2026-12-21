@@ -28,6 +28,40 @@ struct AlbumHeaderButton: View {
     }
 }
 
+/// Fundo da página de álbum: a cor da capa, escurecendo para baixo (ou o fundo do sistema sem capa).
+struct AlbumTintBackground: View {
+    let tint: Color?
+
+    var body: some View {
+        Group {
+            if let tint {
+                ZStack {
+                    tint
+                    LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
+                }
+            } else {
+                Color(.systemBackground)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio.
+struct ArtworkFormatBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .padding(8)
+    }
+}
+
 /// Formata o rodapé de contagem e duração total dos álbuns (ex.: "16 músicas, 47 minutos").
 /// Álbuns curtos com duração positiva abaixo de 30s exibem "1 minuto" em vez de "0 minutos".
 enum AlbumFooterFormatter {

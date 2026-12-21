@@ -17,7 +17,7 @@ struct ContentView: View {
     @State private var playerMorphing = false
     /// Identifica a última animação: o fim de uma que foi interrompida é ignorado.
     @State private var playerMotionID = 0
-    /// Aberto e parado: só aí as abas por baixo saem do VoiceOver e a barra de status fica clara.
+    /// Aberto e parado: só aí as abas por baixo saem do VoiceOver.
     @State private var playerSettled = false
     /// Onde o mini player está: o player cresce direto dele e encolhe de volta para ele.
     @State private var miniFrame: CGRect = .zero
@@ -27,6 +27,7 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     /// Telas abertas com fundo escuro (álbum pintado com a cor da capa), mesmo com o app no modo claro.
     @State private var backdrop = ScreenBackdrop()
+    @State private var statusBar = PlayerStatusBar()
     @State private var selectedTab = 0
     /// Aba pedida por um atalho ("Abrir o Estúdio"), lida ao abrir e quando muda.
     @AppStorage(PendingTab.key) private var pendingTab = -1
@@ -43,9 +44,6 @@ struct ContentView: View {
                     onOpenStemsPlayer: { presentPlayer(.stems) }
                 )
             }
-            Tab("Ajustes", systemImage: "gearshape", value: 2) {
-                SettingsView()
-            }
             // Fontes ao lado da Busca: as duas servem para achar música.
             Tab("Fontes", systemImage: "icloud", value: 1) {
                 DriveBrowserView()
@@ -58,10 +56,6 @@ struct ContentView: View {
         // recolhe junto com a barra ao rolar e some quando não há nada tocando.
         .modifier(PlayerTabAccessoryModifier(isEnabled: hasActiveTrack) { accessory })
         .tabBarMinimizeBehavior(.onScrollDown)
-        // A aba Estúdio é sempre escura (como entrar numa sala de mixagem); as outras seguem o sistema.
-        // Quando o player está aberto e parado (cobrindo 100% da tela), força modo escuro para a barra
-        // de status ficar branca sem alterar a aparência das abas durante a animação.
-        .preferredColorScheme(selectedTab == 3 || playerSettled ? .dark : nil)
         .accessibilityHidden(playerSettled)
     }
 
@@ -94,8 +88,14 @@ struct ContentView: View {
         playerSettled = false
         playerMotionID += 1
         let id = playerMotionID
+        // Hora e bateria ficam brancas quando o cartão chega ao topo da tela.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard id == playerMotionID, openPlayer != nil, !playerClosing else { return }
+            statusBar.setLight(true)
+        }
         // `.removed`: só quando o cartão para de verdade. O fim "lógico" da mola chega com ele ainda
-        // andando, e `playerSettled` muda a aparência da janela inteira: a abertura engasgava ali.
+        // andando, e trocar a capa e o vidro nessa hora aparecia como um engasgo.
         withAnimation(
             reduceMotion ? PlayerExpandMotion.reduced : PlayerExpandMotion.settle,
             completionCriteria: .removed
@@ -113,6 +113,7 @@ struct ContentView: View {
     private func closePlayer(velocity: CGFloat = 0) {
         playerSettled = false
         playerMorphing = true
+        statusBar.setLight(false)
         playerMotionID += 1
         let id = playerMotionID
         // `playerDrag` fica parado: é o ponto de onde o cartão começa a encolher.
@@ -343,7 +344,6 @@ private struct Surround714MiniBar: View {
             HStack(spacing: 5) {
                 if !pair.artist.isEmpty { Text(pair.artist).lineLimit(1) }
                 Text(pair.artist.isEmpty ? "7.1.4" : "• 7.1.4")
-                    .foregroundStyle(StudioTheme.surroundAccent)
                     .fontWeight(.semibold)
             }
         }
@@ -371,7 +371,6 @@ private struct StemsMiniBar: View {
             HStack(spacing: 5) {
                 if !track.artist.isEmpty { Text(track.artist).lineLimit(1) }
                 Text(track.artist.isEmpty ? "Stems" : "• Stems")
-                    .foregroundStyle(StudioTheme.stemsAccent)
                     .fontWeight(.semibold)
             }
         }
@@ -405,7 +404,6 @@ private struct MiniPlayerBar: View {
                 }
                 if showsBadge {
                     Text(track.metaArtist != nil ? "• \(player.streamInfo.shortChannelBadge)" : player.streamInfo.shortChannelBadge)
-                        .foregroundStyle(Color.accentColor)
                         .fontWeight(.semibold)
                 }
             }

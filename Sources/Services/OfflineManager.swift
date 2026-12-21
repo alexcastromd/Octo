@@ -406,6 +406,11 @@ final class OfflineManager {
         artworkStore.cachedImage(for: filename, size: size)
     }
 
+    /// Qualquer tamanho da capa que já esteja em memória (o maior deles).
+    func cachedArtworkPreview(for filename: String?) -> UIImage? {
+        artworkStore.cachedPreview(for: filename)
+    }
+
     /// Decodifica a capa em segundo plano com downsampling para a faixa de tamanho pedida.
     func loadArtworkImage(for filename: String?, size: ArtworkSize = .full) async -> UIImage? {
         await artworkStore.loadImage(for: filename, size: size)
