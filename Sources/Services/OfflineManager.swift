@@ -1326,18 +1326,154 @@ final class OfflineManager {
     /// Grava o índice fora da thread principal. Antes o JSON da biblioteca inteira era
     /// montado e gravado na thread principal a cada mudança (com milhares de faixas, um
     /// soluço na interface a cada download, edição ou exclusão).
+    #if DEBUG
+    /// Quando ativo (`-uiTestDemoLibrary`), impede que a biblioteca sintética seja gravada em disco.
+    private var isUITestDemoMode = false
+    #endif
+
     private func saveIndex() {
+        #if DEBUG
+        if isUITestDemoMode { return }
+        #endif
         indexWriter.save(downloadedTracks, to: metadataURL)
     }
 
     /// Espera a última gravação do índice terminar (antes de o app ir para o fundo).
     func flushIndex() {
+        #if DEBUG
+        if isUITestDemoMode { return }
+        #endif
         indexWriter.flush()
     }
 
     #if DEBUG
     func waitForShortcutSyncForTesting() async {
         await shortcutSyncTask?.value
+    }
+
+    /// Popula uma biblioteca sintética em memória com capas geradas por código (apenas para
+    /// screenshots e hierarquias no Simulador via `-uiTestDemoLibrary`).
+    func loadUITestDemoLibrary() {
+        isUITestDemoMode = true
+
+        let palette: [(String, UIColor, UIColor)] = [
+            ("ui-demo-art-1.png", UIColor(red: 0x3B / 255.0, green: 0x4C / 255.0, blue: 0xCA / 255.0, alpha: 1), UIColor(red: 0x7C / 255.0, green: 0x3A / 255.0, blue: 0xED / 255.0, alpha: 1)),
+            ("ui-demo-art-2.png", UIColor(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0, alpha: 1), UIColor(red: 0x9A / 255.0, green: 0x34 / 255.0, blue: 0x12 / 255.0, alpha: 1)),
+            ("ui-demo-art-3.png", UIColor(red: 0x0D / 255.0, green: 0x94 / 255.0, blue: 0x88 / 255.0, alpha: 1), UIColor(red: 0x06 / 255.0, green: 0x4E / 255.0, blue: 0x3B / 255.0, alpha: 1)),
+            ("ui-demo-art-4.png", UIColor(red: 0xDB / 255.0, green: 0x27 / 255.0, blue: 0x77 / 255.0, alpha: 1), UIColor(red: 0x4C / 255.0, green: 0x1D / 255.0, blue: 0x95 / 255.0, alpha: 1)),
+            ("ui-demo-art-5.png", UIColor(red: 0x02 / 255.0, green: 0x84 / 255.0, blue: 0xC7 / 255.0, alpha: 1), UIColor(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0, alpha: 1)),
+            ("ui-demo-art-6.png", UIColor(red: 0xCA / 255.0, green: 0x8A / 255.0, blue: 0x04 / 255.0, alpha: 1), UIColor(red: 0x1E / 255.0, green: 0x29 / 255.0, blue: 0x3B / 255.0, alpha: 1)),
+        ]
+
+        let artDir = artworkDir
+        try? fileManager.createDirectory(at: artDir, withIntermediateDirectories: true)
+        for (index, entry) in palette.enumerated() {
+            let (filename, topColor, bottomColor) = entry
+            let size = CGSize(width: 300, height: 300)
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let image = renderer.image { ctx in
+                let cg = ctx.cgContext
+                let space = CGColorSpaceCreateDeviceRGB()
+                if let gradient = CGGradient(
+                    colorsSpace: space,
+                    colors: [topColor.cgColor, bottomColor.cgColor] as CFArray,
+                    locations: [0, 1]
+                ) {
+                    cg.drawLinearGradient(
+                        gradient,
+                        start: .zero,
+                        end: CGPoint(x: size.width, y: size.height),
+                        options: []
+                    )
+                }
+                // Anéis e arcos sutis para diferenciar visualmente cada capa sem usar texto.
+                let ringCenter = CGPoint(
+                    x: 90 + CGFloat((index * 37) % 120),
+                    y: 90 + CGFloat((index * 53) % 120)
+                )
+                UIColor.white.withAlphaComponent(0.14).setFill()
+                UIBezierPath(arcCenter: ringCenter, radius: 92, startAngle: 0, endAngle: .pi * 2, clockwise: true).fill()
+                UIColor.white.withAlphaComponent(0.18).setStroke()
+                let ring = UIBezierPath(arcCenter: CGPoint(x: 150, y: 150), radius: 74 + CGFloat(index % 3) * 14, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+                ring.lineWidth = 3
+                ring.stroke()
+                let wave = UIBezierPath()
+                wave.move(to: CGPoint(x: 0, y: 220))
+                wave.addCurve(to: CGPoint(x: 300, y: 205), controlPoint1: CGPoint(x: 95, y: 170), controlPoint2: CGPoint(x: 205, y: 265))
+                wave.addLine(to: CGPoint(x: 300, y: 300))
+                wave.addLine(to: CGPoint(x: 0, y: 300))
+                wave.close()
+                UIColor.black.withAlphaComponent(0.16).setFill()
+                wave.fill()
+            }
+            if let data = image.pngData() {
+                try? data.write(to: artDir.appendingPathComponent(filename), options: .atomic)
+            }
+            forgetArtwork(filename)
+        }
+
+        let now = Date()
+        func track(
+            id: String,
+            name: String,
+            mimeType: String,
+            size: Int64,
+            folderName: String,
+            title: String,
+            artist: String,
+            album: String,
+            trackNumber: Int,
+            duration: Double,
+            artwork: String,
+            channels: Int,
+            isAtmos: Bool,
+            hoursAgo: Double
+        ) -> DriveItem {
+            var item = DriveItem(id: id, name: name, mimeType: mimeType, size: size, folderName: folderName)
+            item.metaTitle = title
+            item.metaArtist = artist
+            item.metaAlbum = album
+            item.metaAlbumArtist = artist
+            item.trackNumber = trackNumber
+            item.discNumber = 1
+            item.durationSeconds = duration
+            item.artworkFilename = artwork
+            item.channelCount = channels
+            item.isAtmos = isAtmos
+            item.isLocalImport = true
+            item.addedAt = now.addingTimeInterval(-hoursAgo * 3600)
+            return item
+        }
+
+        downloadedTracks = [
+            // Biblioteca: Horizonte Espacial (Octo Lab, Atmos)
+            track(id: "demo-h-1", name: "01 Abertura Espacial.m4a", mimeType: "audio/mp4", size: 28_000_000, folderName: "Horizonte Espacial", title: "Abertura Espacial", artist: "Octo Lab", album: "Horizonte Espacial", trackNumber: 1, duration: 214, artwork: "ui-demo-art-1.png", channels: 6, isAtmos: true, hoursAgo: 1),
+            track(id: "demo-h-2", name: "02 Horizonte Azul.m4a", mimeType: "audio/mp4", size: 26_500_000, folderName: "Horizonte Espacial", title: "Horizonte Azul", artist: "Octo Lab", album: "Horizonte Espacial", trackNumber: 2, duration: 198, artwork: "ui-demo-art-1.png", channels: 6, isAtmos: true, hoursAgo: 2),
+            track(id: "demo-h-3", name: "03 Pulso em Órbita.m4a", mimeType: "audio/mp4", size: 31_200_000, folderName: "Horizonte Espacial", title: "Pulso em Órbita", artist: "Octo Lab", album: "Horizonte Espacial", trackNumber: 3, duration: 246, artwork: "ui-demo-art-1.png", channels: 6, isAtmos: true, hoursAgo: 3),
+
+            // Biblioteca: Sala de Escuta (Coletivo Sul, 7.1)
+            track(id: "demo-s-1", name: "01 Sala Aberta.flac", mimeType: "audio/flac", size: 92_000_000, folderName: "Sala de Escuta", title: "Sala Aberta", artist: "Coletivo Sul", album: "Sala de Escuta", trackNumber: 1, duration: 230, artwork: "ui-demo-art-2.png", channels: 8, isAtmos: false, hoursAgo: 10),
+            track(id: "demo-s-2", name: "02 Oito Canais.flac", mimeType: "audio/flac", size: 84_500_000, folderName: "Sala de Escuta", title: "Oito Canais", artist: "Coletivo Sul", album: "Sala de Escuta", trackNumber: 2, duration: 185, artwork: "ui-demo-art-2.png", channels: 8, isAtmos: false, hoursAgo: 11),
+            track(id: "demo-s-3", name: "03 Eco da Madeira.flac", mimeType: "audio/flac", size: 98_400_000, folderName: "Sala de Escuta", title: "Eco da Madeira", artist: "Coletivo Sul", album: "Sala de Escuta", trackNumber: 3, duration: 260, artwork: "ui-demo-art-2.png", channels: 8, isAtmos: false, hoursAgo: 12),
+
+            // Biblioteca: Sessão Noturna (Marina Luz, 5.1)
+            track(id: "demo-n-1", name: "01 Meia-Noite.flac", mimeType: "audio/flac", size: 68_000_000, folderName: "Sessão Noturna", title: "Meia-Noite", artist: "Marina Luz", album: "Sessão Noturna", trackNumber: 1, duration: 205, artwork: "ui-demo-art-3.png", channels: 6, isAtmos: false, hoursAgo: 20),
+            track(id: "demo-n-2", name: "02 Vento Fino.flac", mimeType: "audio/flac", size: 73_200_000, folderName: "Sessão Noturna", title: "Vento Fino", artist: "Marina Luz", album: "Sessão Noturna", trackNumber: 2, duration: 242, artwork: "ui-demo-art-3.png", channels: 6, isAtmos: false, hoursAgo: 21),
+
+            // Biblioteca: Acústico no Estúdio (Trio Prisma, estéreo)
+            track(id: "demo-a-1", name: "01 Corda Solta.flac", mimeType: "audio/flac", size: 34_000_000, folderName: "Acústico no Estúdio", title: "Corda Solta", artist: "Trio Prisma", album: "Acústico no Estúdio", trackNumber: 1, duration: 190, artwork: "ui-demo-art-4.png", channels: 2, isAtmos: false, hoursAgo: 30),
+            track(id: "demo-a-2", name: "02 Final Claro.flac", mimeType: "audio/flac", size: 38_100_000, folderName: "Acústico no Estúdio", title: "Final Claro", artist: "Trio Prisma", album: "Acústico no Estúdio", trackNumber: 2, duration: 218, artwork: "ui-demo-art-4.png", channels: 2, isAtmos: false, hoursAgo: 31),
+
+            // Estúdio: Arquitetura 7.1.4 (Octo Lab, 2 pares)
+            track(id: "demo-714-1-base", name: "01 Abertura [7.1.4 base].flac", mimeType: "audio/flac", size: 112_000_000, folderName: "Arquitetura 7.1.4", title: "Abertura", artist: "Octo Lab", album: "Arquitetura 7.1.4", trackNumber: 1, duration: 224, artwork: "ui-demo-art-5.png", channels: 8, isAtmos: false, hoursAgo: 4),
+            track(id: "demo-714-1-alt", name: "01 Abertura [7.1.4 alturas].flac", mimeType: "audio/flac", size: 58_000_000, folderName: "Arquitetura 7.1.4", title: "Abertura", artist: "Octo Lab", album: "Arquitetura 7.1.4", trackNumber: 1, duration: 224, artwork: "ui-demo-art-5.png", channels: 4, isAtmos: false, hoursAgo: 4),
+            track(id: "demo-714-2-base", name: "02 Reflexões [7.1.4 base].flac", mimeType: "audio/flac", size: 124_000_000, folderName: "Arquitetura 7.1.4", title: "Reflexões", artist: "Octo Lab", album: "Arquitetura 7.1.4", trackNumber: 2, duration: 251, artwork: "ui-demo-art-5.png", channels: 8, isAtmos: false, hoursAgo: 5),
+            track(id: "demo-714-2-alt", name: "02 Reflexões [7.1.4 alturas].flac", mimeType: "audio/flac", size: 64_000_000, folderName: "Arquitetura 7.1.4", title: "Reflexões", artist: "Octo Lab", album: "Arquitetura 7.1.4", trackNumber: 2, duration: 251, artwork: "ui-demo-art-5.png", channels: 4, isAtmos: false, hoursAgo: 5),
+
+            // Estúdio: Sessão em Stems (Coletivo Sul, 2 faixas)
+            track(id: "demo-stems-1", name: "01 Pulso [stems].m4a", mimeType: "audio/mp4", size: 54_000_000, folderName: "Sessão em Stems", title: "Pulso", artist: "Coletivo Sul", album: "Sessão em Stems", trackNumber: 1, duration: 210, artwork: "ui-demo-art-6.png", channels: 2, isAtmos: false, hoursAgo: 6),
+            track(id: "demo-stems-2", name: "02 Brisa [stems].m4a", mimeType: "audio/mp4", size: 49_000_000, folderName: "Sessão em Stems", title: "Brisa", artist: "Coletivo Sul", album: "Sessão em Stems", trackNumber: 2, duration: 196, artwork: "ui-demo-art-6.png", channels: 2, isAtmos: false, hoursAgo: 7),
+        ]
     }
     #endif
 }

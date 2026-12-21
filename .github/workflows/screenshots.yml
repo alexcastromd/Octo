@@ -1,4 +1,4 @@
-name: Simulator Screenshots
+name: Design & Screenshots
 
 on:
   workflow_dispatch:
@@ -6,10 +6,17 @@ on:
     branches: [ main ]
     paths:
       - 'UITests/**'
+      - 'Sources/Views/**'
+      - 'Sources/Assets.xcassets/**'
+      - 'tools/extract-design.py'
       - '.github/workflows/screenshots.yml'
 
+concurrency:
+  group: design-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  screenshots:
+  design-bundle:
     runs-on: xcode-27
 
     steps:
@@ -19,35 +26,74 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen (fast)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Cache DerivedData
+        uses: actions/cache@v5
+        with:
+          path: build-sim
+          key: xcode-sim-derived-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'UITests/**/*.swift') }}
+          restore-keys: |
+            xcode-sim-derived-${{ runner.os }}-
 
       - name: Pick and boot iPhone Simulator
         id: sim
         run: |
           SIM_UDID=$(python3 - <<'PY'
-          import json, subprocess
+          import json, re, subprocess, sys
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          # Escolhe o runtime iOS mais recente disponível com algum iPhone.
           ios_runtimes = sorted(
               [k for k in data["devices"].keys() if "iOS" in k],
               reverse=True
           )
-          chosen = None
+
+          def version_key(rt):
+              m = re.search(r"iOS-(\d+)-(\d+)", rt)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+          def is_standard_runtime(rt):
+              return "-iPhone" not in rt
+
+          # Vasculha TODOS os runtimes iOS antes de escolher, para não parar em runtimes
+          # dedicados como `iOS-27-2-iPhone19-4` (que só contém `iPhone Duo`).
+          candidates = []
           for rt in ios_runtimes:
               iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
-              if not iphones:
-                  continue
-              # Prefere um modelo Pro (tela moderna), senão o primeiro iPhone disponível.
-              pros = [d for d in iphones if "Pro" in d["name"] and "Max" not in d["name"]]
-              chosen = (pros[0] if pros else iphones[0])
-              print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=__import__('sys').stderr)
-              break
-          if not chosen:
+              if iphones:
+                  print(f"Available iPhones on {rt}: {[d['name'] for d in iphones]}", file=sys.stderr)
+                  for d in iphones:
+                      candidates.append((rt, d))
+
+          if not candidates:
               raise SystemExit("No available iPhone simulator found")
+
+          excluded = ("Max", "Duo", "Fold", "Air", "Ultra")
+          standard_pros = [
+              (rt, d) for rt, d in candidates
+              if "Pro" in d["name"] and not any(x in d["name"] for x in excluded)
+          ]
+          fallback_iphones = [
+              (rt, d) for rt, d in candidates
+              if not any(x in d["name"] for x in ("Duo", "Fold"))
+          ]
+          pool = standard_pros or fallback_iphones or candidates
+          chosen_rt, chosen = sorted(
+              pool,
+              key=lambda pair: (version_key(pair[0]), is_standard_runtime(pair[0]), pair[1]["name"]),
+              reverse=True,
+          )[0]
+          print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {chosen_rt}", file=sys.stderr)
           print(chosen["udid"])
           PY
           )
@@ -60,42 +106,81 @@ jobs:
             --batteryLevel 100 \
             --wifiBars 3 || true
 
-      - name: Run UI screenshot tests
+      - name: Build UI test bundle
         run: |
-          rm -rf /tmp/octo-screenshots TestResults.xcresult
+          rm -rf /tmp/octo-screenshots TestResults-light.xcresult TestResults-dark.xcresult
           mkdir -p /tmp/octo-screenshots
           xcodebuild \
             -project Octo.xcodeproj \
             -scheme Octo \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-sim \
-            -resultBundlePath TestResults.xcresult \
+            -only-testing:OctoUITests/ScreenshotsUITests \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build-for-testing
+
+      - name: Run UI screenshots (Light mode)
+        run: |
+          xcrun simctl ui "${{ steps.sim.outputs.udid }}" appearance light || true
+          xcodebuild \
+            -project Octo.xcodeproj \
+            -scheme Octo \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            -resultBundlePath TestResults-light.xcresult \
             -only-testing:OctoUITests/ScreenshotsUITests/testCaptureMainScreens \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            test
+            test-without-building
 
-      - name: Collect screenshots
-        if: always()
+      - name: Run UI screenshots (Dark mode)
         run: |
-          mkdir -p screenshots
-          if ls /tmp/octo-screenshots/*.png >/dev/null 2>&1; then
-            cp /tmp/octo-screenshots/*.png screenshots/
-          fi
-          if [ -d TestResults.xcresult ] && [ -z "$(ls -A screenshots)" ]; then
-            xcrun xcresulttool export attachments \
-              --path TestResults.xcresult \
-              --output-path screenshots || true
-          fi
-          ls -la screenshots/
+          xcrun simctl ui "${{ steps.sim.outputs.udid }}" appearance dark || true
+          xcodebuild \
+            -project Octo.xcodeproj \
+            -scheme Octo \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            -resultBundlePath TestResults-dark.xcresult \
+            -only-testing:OctoUITests/ScreenshotsUITests/testCaptureDarkAdaptiveScreens \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            test-without-building
 
-      - name: Upload screenshots artifact
-        if: always()
+      - name: Collect captures and generate design bundle
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p /tmp/octo-screenshots
+          if ! ls /tmp/octo-screenshots/*.png >/dev/null 2>&1; then
+            for bundle in TestResults-light.xcresult TestResults-dark.xcresult; do
+              if [ -d "$bundle" ]; then
+                xcrun xcresulttool export attachments \
+                  --path "$bundle" \
+                  --output-path /tmp/octo-screenshots || true
+              fi
+            done
+          fi
+          rm -rf design-bundle
+          python3 tools/extract-design.py \
+            --output-dir design-bundle \
+            --screenshots-dir /tmp/octo-screenshots \
+            --copy-captures
+          ls -la design-bundle/
+          ls -la design-bundle/screenshots/ || true
+          ls -la design-bundle/hierarchy/ || true
+
+      - name: Upload design bundle artifact
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: Octo-Simulator-Screenshots
-          path: screenshots/
+          name: Octo-Design-Bundle
+          path: design-bundle/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30

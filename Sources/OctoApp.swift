@@ -22,7 +22,15 @@ struct OctoApp: App {
         // podem abrir o app em segundo plano, sem janela: o player precisa estar ligado à
         // biblioteca mesmo assim.
         let auth = GoogleAuthService()
+        #if DEBUG
+        let isDemoLibrary = ProcessInfo.processInfo.arguments.contains("-uiTestDemoLibrary")
+        let offline = OfflineManager(scanOnInit: !isDemoLibrary)
+        if isDemoLibrary {
+            offline.loadUITestDemoLibrary()
+        }
+        #else
         let offline = OfflineManager()
+        #endif
         let player = AudioPlayerManager()
         let surround = Surround714Player()
         let stemsPlayer = StemsPlayer()
