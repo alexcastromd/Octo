@@ -1,4 +1,4 @@
-name: Simulator Screenshots
+name: Design & Screenshots
 
 on:
   workflow_dispatch:
@@ -6,10 +6,17 @@ on:
     branches: [ main ]
     paths:
       - 'UITests/**'
+      - 'Sources/Views/**'
+      - 'Sources/Assets.xcassets/**'
+      - 'tools/extract-design.py'
       - '.github/workflows/screenshots.yml'
 
+concurrency:
+  group: design-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  screenshots:
+  design-bundle:
     runs-on: xcode-27
 
     steps:
@@ -19,11 +26,26 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen (fast)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Cache DerivedData
+        uses: actions/cache@v5
+        with:
+          path: build-sim
+          key: xcode-sim-derived-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'UITests/**/*.swift') }}
+          restore-keys: |
+            xcode-sim-derived-${{ runner.os }}-
 
       - name: Pick and boot iPhone Simulator
         id: sim
@@ -60,42 +82,81 @@ jobs:
             --batteryLevel 100 \
             --wifiBars 3 || true
 
-      - name: Run UI screenshot tests
+      - name: Build UI test bundle
         run: |
-          rm -rf /tmp/octo-screenshots TestResults.xcresult
+          rm -rf /tmp/octo-screenshots TestResults-light.xcresult TestResults-dark.xcresult
           mkdir -p /tmp/octo-screenshots
           xcodebuild \
             -project Octo.xcodeproj \
             -scheme Octo \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-sim \
-            -resultBundlePath TestResults.xcresult \
+            -only-testing:OctoUITests/ScreenshotsUITests \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build-for-testing
+
+      - name: Run UI screenshots (Light mode)
+        run: |
+          xcrun simctl ui "${{ steps.sim.outputs.udid }}" appearance light || true
+          xcodebuild \
+            -project Octo.xcodeproj \
+            -scheme Octo \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            -resultBundlePath TestResults-light.xcresult \
             -only-testing:OctoUITests/ScreenshotsUITests/testCaptureMainScreens \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            test
+            test-without-building
 
-      - name: Collect screenshots
+      - name: Run UI screenshots (Dark mode)
+        run: |
+          xcrun simctl ui "${{ steps.sim.outputs.udid }}" appearance dark || true
+          xcodebuild \
+            -project Octo.xcodeproj \
+            -scheme Octo \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            -resultBundlePath TestResults-dark.xcresult \
+            -only-testing:OctoUITests/ScreenshotsUITests/testCaptureDarkAdaptiveScreens \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            test-without-building
+
+      - name: Collect captures and generate design bundle
         if: always()
         run: |
-          mkdir -p screenshots
-          if ls /tmp/octo-screenshots/*.png >/dev/null 2>&1; then
-            cp /tmp/octo-screenshots/*.png screenshots/
+          mkdir -p /tmp/octo-screenshots
+          if ! ls /tmp/octo-screenshots/*.png >/dev/null 2>&1; then
+            for bundle in TestResults-light.xcresult TestResults-dark.xcresult; do
+              if [ -d "$bundle" ]; then
+                xcrun xcresulttool export attachments \
+                  --path "$bundle" \
+                  --output-path /tmp/octo-screenshots || true
+              fi
+            done
           fi
-          if [ -d TestResults.xcresult ] && [ -z "$(ls -A screenshots)" ]; then
-            xcrun xcresulttool export attachments \
-              --path TestResults.xcresult \
-              --output-path screenshots || true
-          fi
-          ls -la screenshots/
+          rm -rf design-bundle
+          python3 tools/extract-design.py \
+            --output-dir design-bundle \
+            --screenshots-dir /tmp/octo-screenshots \
+            --copy-captures
+          ls -la design-bundle/
+          ls -la design-bundle/screenshots/ || true
+          ls -la design-bundle/hierarchy/ || true
 
-      - name: Upload screenshots artifact
+      - name: Upload design bundle artifact
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: Octo-Simulator-Screenshots
-          path: screenshots/
+          name: Octo-Design-Bundle
+          path: design-bundle/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
