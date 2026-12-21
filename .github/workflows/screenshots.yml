@@ -2,14 +2,6 @@ name: Design & Screenshots
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - 'UITests/**'
-      - 'Sources/Views/**'
-      - 'Sources/Assets.xcassets/**'
-      - 'tools/extract-design.py'
-      - '.github/workflows/screenshots.yml'
 
 concurrency:
   group: design-screenshots-${{ github.ref }}
