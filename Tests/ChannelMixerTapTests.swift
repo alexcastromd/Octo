@@ -44,21 +44,51 @@ final class ChannelMixerTapTests: XCTestCase {
         XCTAssertFalse(ChannelMuteState.shouldSoftLimit(applied: 1.001, target: 1.001))
     }
 
-    func testBoostRampDownLimitsNonInterleavedBufferWithoutClipping() {
-        let applied = UnsafeMutablePointer<Float>.allocate(capacity: ChannelMuteState.maxChannels)
-        applied.initialize(repeating: 1, count: ChannelMuteState.maxChannels)
-        defer { applied.deallocate() }
+    private func makeRampState(initialApplied: Float = 1) -> (
+        applied: UnsafeMutablePointer<Float>,
+        rampRemaining: UnsafeMutablePointer<Int>,
+        rampTarget: UnsafeMutablePointer<Float>
+    ) {
+        let n = ChannelMuteState.maxChannels
+        let applied = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        applied.initialize(repeating: initialApplied, count: n)
+        let rampRemaining = UnsafeMutablePointer<Int>.allocate(capacity: n)
+        rampRemaining.initialize(repeating: 0, count: n)
+        let rampTarget = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        rampTarget.initialize(repeating: initialApplied, count: n)
+        return (applied, rampRemaining, rampTarget)
+    }
 
-        applied[0] = 2.0 // +6 dB boost ativo antes de desligar
+    private func deallocateRampState(
+        _ state: (
+            applied: UnsafeMutablePointer<Float>,
+            rampRemaining: UnsafeMutablePointer<Int>,
+            rampTarget: UnsafeMutablePointer<Float>
+        )
+    ) {
+        state.applied.deallocate()
+        state.rampRemaining.deallocate()
+        state.rampTarget.deallocate()
+    }
+
+    func testBoostRampDownLimitsNonInterleavedBufferWithoutClipping() {
+        let rampState = makeRampState()
+        defer { deallocateRampState(rampState) }
+
+        rampState.applied[0] = 2.0 // +6 dB boost ativo antes de desligar
+        rampState.rampTarget[0] = 2.0
         let target: Float = 1.0
         var samples = [Float](repeating: 0.9, count: 64)
 
-        let needsLimit = ChannelMuteState.shouldSoftLimit(applied: applied[0], target: target)
+        let needsLimit = ChannelMuteState.shouldSoftLimit(applied: rampState.applied[0], target: target)
         XCTAssertTrue(needsLimit)
 
         samples.withUnsafeMutableBufferPointer { buf in
             ChannelMuteState.applyGain(
-                applied: applied,
+                applied: rampState.applied,
+                rampRemaining: rampState.rampRemaining,
+                rampTarget: rampState.rampTarget,
+                rampFrames: buf.count,
                 channel: 0,
                 target: target,
                 samples: buf.baseAddress!,
@@ -71,20 +101,22 @@ final class ChannelMixerTapTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(applied[0], 1.0, accuracy: 0.0001)
+        XCTAssertEqual(rampState.applied[0], 1.0, accuracy: 0.0001)
+        XCTAssertEqual(rampState.rampRemaining[0], 0)
         for sample in samples {
             XCTAssertLessThanOrEqual(abs(sample), 1.0)
         }
     }
 
     func testBoostRampDownLimitsInterleavedPerChannel() {
-        let applied = UnsafeMutablePointer<Float>.allocate(capacity: ChannelMuteState.maxChannels)
-        applied.initialize(repeating: 1, count: ChannelMuteState.maxChannels)
-        defer { applied.deallocate() }
+        let rampState = makeRampState()
+        defer { deallocateRampState(rampState) }
 
         // Canal 0: rampa de descida de +6 dB (2.0 -> 1.0); Canal 1: ganho estável em 0.5.
-        applied[0] = 2.0
-        applied[1] = 0.5
+        rampState.applied[0] = 2.0
+        rampState.rampTarget[0] = 2.0
+        rampState.applied[1] = 0.5
+        rampState.rampTarget[1] = 0.5
         let targets: [Float] = [1.0, 0.5]
         let frames = 32
         let chCount = 2
@@ -94,10 +126,13 @@ final class ChannelMixerTapTests: XCTestCase {
             let base = buf.baseAddress!
             for ch in 0..<chCount {
                 let target = targets[ch]
-                let needsLimit = ChannelMuteState.shouldSoftLimit(applied: applied[ch], target: target)
+                let needsLimit = ChannelMuteState.shouldSoftLimit(applied: rampState.applied[ch], target: target)
                 XCTAssertEqual(needsLimit, ch == 0)
                 ChannelMuteState.applyGain(
-                    applied: applied,
+                    applied: rampState.applied,
+                    rampRemaining: rampState.rampRemaining,
+                    rampTarget: rampState.rampTarget,
+                    rampFrames: frames,
                     channel: ch,
                     target: target,
                     samples: base + ch,
@@ -114,6 +149,289 @@ final class ChannelMixerTapTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(interleaved[frame * chCount]), 1.0)
             XCTAssertEqual(interleaved[frame * chCount + 1], 0.45, accuracy: 0.0001)
         }
+    }
+
+    // MARK: - Fixed-duration sample gain ramp
+
+    func testRampFramesUses12msAndFallsBackForInvalidSampleRate() {
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: 48_000), 576)
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: 44_100), 529)
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: 96_000), 1152)
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: 1), 1)
+
+        // Fallback para 48 kHz (576 frames) quando a taxa de amostragem é inválida.
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: 0), 576)
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: -48_000), 576)
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: .nan), 576)
+        XCTAssertEqual(ChannelMuteState.rampFrames(sampleRate: .infinity), 576)
+    }
+
+    func testShortBuffersDistributeRampAcrossMultipleCallbacksAndKeepPendingRamp() {
+        let rampState = makeRampState()
+        defer { deallocateRampState(rampState) }
+
+        let rampFrames = ChannelMuteState.rampFrames(sampleRate: 48_000) // 576 frames
+        let blockSize = 64
+        let totalBlocks = rampFrames / blockSize // 9 blocos de 64 frames
+
+        // Canal 0 estava mudo (0.0) e desmuta para 1.0.
+        rampState.applied[0] = 0.0
+        rampState.rampTarget[0] = 0.0
+
+        var previousLastSample: Float = -1
+        for block in 0..<totalBlocks {
+            XCTAssertTrue(
+                ChannelMuteState.hasPendingRamp(applied: rampState.applied),
+                "hasPendingRamp deve continuar verdadeiro enquanto o canal está em ganho intermediário (bloco \(block))"
+            )
+
+            var samples = [Float](repeating: 1.0, count: blockSize)
+            samples.withUnsafeMutableBufferPointer { buf in
+                ChannelMuteState.applyGain(
+                    applied: rampState.applied,
+                    rampRemaining: rampState.rampRemaining,
+                    rampTarget: rampState.rampTarget,
+                    rampFrames: rampFrames,
+                    channel: 0,
+                    target: 1.0,
+                    samples: buf.baseAddress!,
+                    stride: 1,
+                    frames: blockSize
+                )
+            }
+
+            let expectedStart = Float(block * blockSize) / Float(rampFrames)
+            let expectedLast = Float((block + 1) * blockSize - 1) / Float(rampFrames)
+            XCTAssertEqual(samples[0], expectedStart, accuracy: 0.0002)
+            XCTAssertEqual(samples[blockSize - 1], expectedLast, accuracy: 0.0002)
+
+            if block > 0 {
+                let expectedStep = 1.0 / Float(rampFrames)
+                XCTAssertEqual(samples[0] - previousLastSample, expectedStep, accuracy: 0.0002)
+            }
+            previousLastSample = samples[blockSize - 1]
+
+            let expectedRemaining = rampFrames - (block + 1) * blockSize
+            XCTAssertEqual(rampState.rampRemaining[0], expectedRemaining)
+            let expectedApplied = expectedRemaining == 0 ? 1.0 : Float((block + 1) * blockSize) / Float(rampFrames)
+            XCTAssertEqual(rampState.applied[0], expectedApplied, accuracy: 0.0002)
+        }
+
+        XCTAssertEqual(rampState.applied[0], 1.0)
+        XCTAssertEqual(rampState.rampRemaining[0], 0)
+        XCTAssertFalse(ChannelMuteState.hasPendingRamp(applied: rampState.applied))
+
+        // Callback seguinte já aplica ganho estável (1.0).
+        var steady = [Float](repeating: 0.75, count: blockSize)
+        steady.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.applyGain(
+                applied: rampState.applied,
+                rampRemaining: rampState.rampRemaining,
+                rampTarget: rampState.rampTarget,
+                rampFrames: rampFrames,
+                channel: 0,
+                target: 1.0,
+                samples: buf.baseAddress!,
+                stride: 1,
+                frames: blockSize
+            )
+        }
+        XCTAssertEqual(steady[0], 0.75, accuracy: 0.0001)
+        XCTAssertEqual(steady[blockSize - 1], 0.75, accuracy: 0.0001)
+    }
+
+    func testLongBufferCompletesRampAtExactSampleAndAppliesSteadyTail() {
+        let rampFrames = ChannelMuteState.rampFrames(sampleRate: 48_000) // 576
+        let totalFrames = 4096
+
+        // Testa os 3 caminhos de ganho estável na cauda: target = 1.0 (bypass), 0.0 (vclr) e 0.5 (vsmul).
+        for (initial, target) in [(Float(0.0), Float(1.0)), (Float(1.0), Float(0.0)), (Float(1.0), Float(0.5))] {
+            let rampState = makeRampState(initialApplied: initial)
+            defer { deallocateRampState(rampState) }
+
+            var samples = [Float](repeating: 1.0, count: totalFrames)
+            samples.withUnsafeMutableBufferPointer { buf in
+                ChannelMuteState.applyGain(
+                    applied: rampState.applied,
+                    rampRemaining: rampState.rampRemaining,
+                    rampTarget: rampState.rampTarget,
+                    rampFrames: rampFrames,
+                    channel: 0,
+                    target: target,
+                    samples: buf.baseAddress!,
+                    stride: 1,
+                    frames: totalFrames
+                )
+            }
+
+            XCTAssertEqual(rampState.applied[0], target)
+            XCTAssertEqual(rampState.rampRemaining[0], 0)
+
+            let step = (target - initial) / Float(rampFrames)
+            XCTAssertEqual(samples[0], initial, accuracy: 0.0001)
+            XCTAssertEqual(samples[rampFrames - 1], initial + step * Float(rampFrames - 1), accuracy: 0.0005)
+            // Cauda [576..<4096] deve estar exatamente no ganho alvo.
+            XCTAssertEqual(samples[rampFrames], target, accuracy: 0.0001)
+            XCTAssertEqual(samples[totalFrames - 1], target, accuracy: 0.0001)
+        }
+    }
+
+    func testMidRampTargetReversalContinuesWithoutDiscontinuity() {
+        let rampState = makeRampState(initialApplied: 0.0)
+        defer { deallocateRampState(rampState) }
+
+        let rampFrames = 576
+        let blockSize = 64
+
+        // Bloco 1: inicia rampa de 0.0 para 1.0.
+        var firstBlock = [Float](repeating: 1.0, count: blockSize)
+        firstBlock.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.applyGain(
+                applied: rampState.applied,
+                rampRemaining: rampState.rampRemaining,
+                rampTarget: rampState.rampTarget,
+                rampFrames: rampFrames,
+                channel: 0,
+                target: 1.0,
+                samples: buf.baseAddress!,
+                stride: 1,
+                frames: blockSize
+            )
+        }
+        let midGain = rampState.applied[0]
+        XCTAssertEqual(midGain, Float(blockSize) / Float(rampFrames), accuracy: 0.0002)
+        XCTAssertEqual(rampState.rampRemaining[0], rampFrames - blockSize)
+
+        // Bloco 2: inverte o alvo para 0.0 no meio da rampa.
+        var secondBlock = [Float](repeating: 1.0, count: blockSize)
+        secondBlock.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.applyGain(
+                applied: rampState.applied,
+                rampRemaining: rampState.rampRemaining,
+                rampTarget: rampState.rampTarget,
+                rampFrames: rampFrames,
+                channel: 0,
+                target: 0.0,
+                samples: buf.baseAddress!,
+                stride: 1,
+                frames: blockSize
+            )
+        }
+
+        // Deve partir exatamente de `midGain` (sem salto) e reiniciar `rampRemaining` com `rampFrames`.
+        XCTAssertEqual(secondBlock[0], midGain, accuracy: 0.0002)
+        XCTAssertLessThan(secondBlock[blockSize - 1], secondBlock[0])
+        XCTAssertEqual(rampState.rampTarget[0], 0.0)
+        XCTAssertEqual(rampState.rampRemaining[0], rampFrames - blockSize)
+
+        // Bloco longo conclui a descida até 0.0 e zera a cauda.
+        var finishBlock = [Float](repeating: 1.0, count: 1024)
+        finishBlock.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.applyGain(
+                applied: rampState.applied,
+                rampRemaining: rampState.rampRemaining,
+                rampTarget: rampState.rampTarget,
+                rampFrames: rampFrames,
+                channel: 0,
+                target: 0.0,
+                samples: buf.baseAddress!,
+                stride: 1,
+                frames: finishBlock.count
+            )
+        }
+        XCTAssertEqual(rampState.applied[0], 0.0)
+        XCTAssertEqual(rampState.rampRemaining[0], 0)
+        XCTAssertEqual(finishBlock[rampFrames - blockSize], 0.0, accuracy: 0.0001)
+        XCTAssertEqual(finishBlock[1023], 0.0, accuracy: 0.0001)
+    }
+
+    func testInterleavedChannelsRampAndApplySteadyTailIndependently() {
+        let rampState = makeRampState(initialApplied: 1.0)
+        defer { deallocateRampState(rampState) }
+
+        let rampFrames = 128
+        let totalFrames = 512
+        let chCount = 3
+        // Canal 0: 1.0 -> 0.0 (cauda zerada via vDSP_vfill)
+        // Canal 1: 1.0 -> 0.5 (cauda multiplicada via vDSP_vsmul)
+        // Canal 2: 0.0 -> 1.0 (cauda inalterada em 1.0)
+        rampState.applied[2] = 0.0
+        rampState.rampTarget[2] = 0.0
+        let targets: [Float] = [0.0, 0.5, 1.0]
+
+        var interleaved = [Float](repeating: 1.0, count: totalFrames * chCount)
+        interleaved.withUnsafeMutableBufferPointer { buf in
+            let base = buf.baseAddress!
+            for ch in 0..<chCount {
+                ChannelMuteState.applyGain(
+                    applied: rampState.applied,
+                    rampRemaining: rampState.rampRemaining,
+                    rampTarget: rampState.rampTarget,
+                    rampFrames: rampFrames,
+                    channel: ch,
+                    target: targets[ch],
+                    samples: base + ch,
+                    stride: chCount,
+                    frames: totalFrames
+                )
+            }
+        }
+
+        // Início da rampa por canal
+        XCTAssertEqual(interleaved[0], 1.0, accuracy: 0.0001)
+        XCTAssertEqual(interleaved[1], 1.0, accuracy: 0.0001)
+        XCTAssertEqual(interleaved[2], 0.0, accuracy: 0.0001)
+
+        // Meio da rampa (frame 64)
+        XCTAssertEqual(interleaved[64 * chCount + 0], 0.5, accuracy: 0.001)
+        XCTAssertEqual(interleaved[64 * chCount + 1], 0.75, accuracy: 0.001)
+        XCTAssertEqual(interleaved[64 * chCount + 2], 0.5, accuracy: 0.001)
+
+        // Cauda estável após `rampFrames`
+        for frame in [rampFrames, totalFrames - 1] {
+            XCTAssertEqual(interleaved[frame * chCount + 0], 0.0, accuracy: 0.0001)
+            XCTAssertEqual(interleaved[frame * chCount + 1], 0.5, accuracy: 0.0001)
+            XCTAssertEqual(interleaved[frame * chCount + 2], 1.0, accuracy: 0.0001)
+        }
+    }
+
+    func testBoostRampDownKeepsSoftLimitActiveAcrossMultipleShortBuffers() {
+        let rampState = makeRampState(initialApplied: 2.0)
+        defer { deallocateRampState(rampState) }
+
+        let rampFrames = ChannelMuteState.rampFrames(sampleRate: 48_000) // 576
+        let blockSize = 64
+        let totalBlocks = rampFrames / blockSize // 9 blocos
+
+        for block in 0..<totalBlocks {
+            let needsLimit = ChannelMuteState.shouldSoftLimit(applied: rampState.applied[0], target: 1.0)
+            XCTAssertTrue(needsLimit, "shouldSoftLimit deve permanecer ativo durante toda a descida (bloco \(block))")
+
+            var samples = [Float](repeating: 0.9, count: blockSize)
+            samples.withUnsafeMutableBufferPointer { buf in
+                ChannelMuteState.applyGain(
+                    applied: rampState.applied,
+                    rampRemaining: rampState.rampRemaining,
+                    rampTarget: rampState.rampTarget,
+                    rampFrames: rampFrames,
+                    channel: 0,
+                    target: 1.0,
+                    samples: buf.baseAddress!,
+                    stride: 1,
+                    frames: blockSize
+                )
+                if needsLimit {
+                    ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: blockSize)
+                }
+            }
+
+            for sample in samples {
+                XCTAssertLessThanOrEqual(abs(sample), 1.0)
+            }
+        }
+
+        XCTAssertEqual(rampState.applied[0], 1.0)
+        XCTAssertFalse(ChannelMuteState.shouldSoftLimit(applied: rampState.applied[0], target: 1.0))
     }
 
     // MARK: - Per-tap prepareSnapshot (sem flag compartilhada)
