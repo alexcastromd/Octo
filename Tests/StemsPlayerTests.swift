@@ -46,9 +46,7 @@ final class StemsPlayerTests: XCTestCase {
             groups.append(StemsManifest.Group(nome: name, stems: [stem]))
         }
         let manifest = StemsManifest(versao: 1, grupos: groups, descartados: nil)
-        // Composição vazia falha de verdade no AVPlayer (sem mídia): o StemsPlayer agora trata
-        // essa falha, então o padrão é um item com status fixo `.readyToPlay`.
-        let item = customItem ?? StubPlayerItem(asset: composition, status: .readyToPlay)
+        let item = customItem ?? AVPlayerItem(asset: composition)
         return StemsPlayer.LoadedStems(
             track: track,
             manifest: manifest,
@@ -56,6 +54,13 @@ final class StemsPlayerTests: XCTestCase {
             duration: duration,
             item: item
         )
+    }
+
+    /// A composição vazia do fixture falha de verdade no AVPlayer; o StemsPlayer agora trata
+    /// essa falha (estado `.failed`). Testes que precisam do estado `.ready` por vários passos
+    /// usam um item com status fixo `.readyToPlay`.
+    private func makeNonFailingItem() -> AVPlayerItem {
+        StubPlayerItem(status: .readyToPlay)
     }
 
     private func resetNowPlayingOnTeardown() {
@@ -656,7 +661,7 @@ final class StemsPlayerTests: XCTestCase {
 
         player.play(trackA, in: [trackA, trackB])
         await yieldToMainActor()
-        pending[trackA.id]?.finish(with: makeLoadedStems(for: trackA, groupNames: ["Voz"], duration: 180))
+        pending[trackA.id]?.finish(with: makeLoadedStems(for: trackA, groupNames: ["Voz"], duration: 180, item: makeNonFailingItem()))
         await yieldToMainActor()
 
         // 1. Pausar durante o seek de reinício impede play() na conclusão.
@@ -717,7 +722,7 @@ final class StemsPlayerTests: XCTestCase {
 
         // 5. Esquecer a faixa atual durante o seek de reinício impede play() na conclusão antiga.
         simulatedTime = 0
-        pending[trackB.id]?.finish(with: makeLoadedStems(for: trackB, groupNames: ["Bateria"], duration: 180))
+        pending[trackB.id]?.finish(with: makeLoadedStems(for: trackB, groupNames: ["Bateria"], duration: 180, item: makeNonFailingItem()))
         await yieldToMainActor()
         player.pause()
         playCalls = 0
