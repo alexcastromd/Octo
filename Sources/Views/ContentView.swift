@@ -46,7 +46,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func fullPlayer(_ kind: FullPlayerKind) -> some View {
-        Group {
+        ZStack {
             switch kind {
             case .surround714:
                 Surround714PlayerView()
@@ -68,7 +68,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var accessory: some View {
-        Group {
+        ZStack {
             if surround714.isFrontmost, let pair = surround714.current {
                 Surround714MiniBar(pair: pair) { openPlayer = .surround714 }
             } else if stems.isFrontmost, let track = stems.current {
@@ -77,6 +77,7 @@ struct ContentView: View {
                 MiniPlayerBar(track: track) { openPlayer = .nowPlaying }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .playerZoomSource(playerZoomNS)
     }
 
@@ -137,6 +138,7 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
 
                     Spacer(minLength: 4)
                 }
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -173,6 +175,7 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
             }
         }
         .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Capsule())
     }
 }
