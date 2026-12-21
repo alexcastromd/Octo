@@ -14,22 +14,11 @@ extension Notification.Name {
 @Observable
 final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     private(set) var currentTrack: DriveItem?
-    private(set) var currentArtwork: UIImage? {
-        didSet {
-            if !suppressSyncTintUpdate {
-                updateCurrentArtworkTint()
-            }
-        }
-    }
-    /// Evita recalcular/decodificar cor de capa de forma síncrona durante `restoreSession()`.
-    @ObservationIgnored private var suppressSyncTintUpdate = false
-    /// Carregamento assíncrono da capa e da cor marcante da sessão restaurada.
+    private(set) var currentArtwork: UIImage?
+    /// Carregamento assíncrono da capa da sessão restaurada.
     @ObservationIgnored private var restoredArtworkTask: Task<Void, Never>?
     /// Validação pós-abertura dos arquivos locais restaurados na fila.
     @ObservationIgnored private var sessionValidationTask: Task<Void, Never>?
-    /// Cor marcante da capa atual, calculada uma única vez por troca de capa (reaproveita o
-    /// cache do OfflineManager quando disponível) para evitar recálculo em várias telas.
-    private(set) var currentArtworkTint: UIColor?
     /// O que diferencia a faixa atual de outra com as mesmas tags (nil = não tem gêmea).
     private(set) var currentTwinLabel: String?
     private(set) var queue: [DriveItem] = [] {
@@ -303,6 +292,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         sessionCoordinator.setActiveOwner(self)
     }
 
+    /// Motor 7.1.4 usado quando uma faixa 7.1.4 é tocada a partir da Biblioteca.
+    @ObservationIgnored weak var surround714Player: Surround714Player?
+
     func bind(auth: GoogleAuthService, offline: OfflineManager) {
         self.authService = auth
         self.driveService = GoogleDriveService(auth: auth)
@@ -330,6 +322,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     func play(track: DriveItem, in list: [DriveItem]) async {
+        if let pair = offlineManager?.surroundPair(for: track), let surround714Player {
+            let pairs = list.compactMap { offlineManager?.surroundPair(for: $0) }
+            surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)
+            return
+        }
         consecutiveLoadFailures = 0
         let audioItems = list.filter { !$0.isFolder }
         originalQueue = audioItems.isEmpty ? [track] : audioItems
@@ -354,10 +351,16 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func playShuffled(list: [DriveItem]) async {
         let audioItems = list.filter { !$0.isFolder }
         guard !audioItems.isEmpty else { return }
+        let shuffled = audioItems.shuffled()
+        if let first = shuffled.first, let pair = offlineManager?.surroundPair(for: first), let surround714Player {
+            let pairs = shuffled.compactMap { offlineManager?.surroundPair(for: $0) }
+            surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)
+            return
+        }
         consecutiveLoadFailures = 0
         isShuffled = true
         originalQueue = audioItems
-        queue = audioItems.shuffled()
+        queue = shuffled
         currentIndex = 0
         await loadAndPlayCurrent()
     }
@@ -630,7 +633,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// ao abrir o app pausaria o que estiver tocando em outro app. O play carrega e pula
     /// para o ponto salvo.
     /// Não faz checagens de disco nem decodificação de capa na thread principal: valida
-    /// importações locais e carrega capa/cor de forma assíncrona após o primeiro frame.
+    /// importações locais e carrega a capa de forma assíncrona após o primeiro frame.
     func restoreSession() {
         guard currentTrack == nil, queue.isEmpty,
               let data = UserDefaults.standard.data(forKey: Self.sessionKey),
@@ -652,42 +655,28 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         scheduleRestoredQueueValidation(expectedGeneration: loadGeneration)
     }
 
-    /// Aplica capa e cor já presentes no cache em memória e carrega o que faltar
-    /// em segundo plano, sem bloquear o primeiro frame.
+    /// Aplica capa já presente no cache em memória e carrega em segundo plano se faltar,
+    /// sem bloquear o primeiro frame.
     private func applyRestoredArtwork(for track: DriveItem) {
         restoredArtworkTask?.cancel()
         restoredArtworkTask = nil
 
         let filename = track.artworkFilename
         let cachedImage = offlineManager?.cachedArtworkImage(for: filename, size: .full)
-        let cachedTint = offlineManager?.cachedArtworkTint(for: filename)
-
-        suppressSyncTintUpdate = true
         currentArtwork = cachedImage
-        suppressSyncTintUpdate = false
-        if currentArtworkTint != cachedTint {
-            currentArtworkTint = cachedTint
-        }
 
         guard let filename, !filename.isEmpty, let offline = offlineManager else { return }
-        guard cachedImage == nil || cachedTint == nil else { return }
+        guard cachedImage == nil else { return }
 
         let expectedTrackID = track.id
         restoredArtworkTask = Task { @MainActor [weak self] in
-            async let loadedImage = offline.loadArtworkImage(for: filename, size: .full)
-            async let loadedTint = offline.loadArtworkTint(for: filename)
-            let (image, tint) = await (loadedImage, loadedTint)
+            let image = await offline.loadArtworkImage(for: filename, size: .full)
             guard let self, !Task.isCancelled,
                   self.currentTrack?.id == expectedTrackID,
                   self.currentTrack?.artworkFilename == filename else { return }
 
-            self.suppressSyncTintUpdate = true
             if self.currentArtwork !== image {
                 self.currentArtwork = image
-            }
-            self.suppressSyncTintUpdate = false
-            if self.currentArtworkTint != tint {
-                self.currentArtworkTint = tint
             }
             self.restoredArtworkTask = nil
         }
@@ -730,10 +719,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 self.restoredArtworkTask = nil
                 self.currentIndex = 0
                 self.currentTrack = nil
-                self.suppressSyncTintUpdate = true
                 self.currentArtwork = nil
-                self.suppressSyncTintUpdate = false
-                self.currentArtworkTint = nil
                 self.currentTwinLabel = nil
                 self.duration = 0
                 self.currentTime = 0
@@ -1073,19 +1059,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private func applySpatialSetting(to item: AVPlayerItem?) {
         guard let item else { return }
         item.allowedAudioSpatializationFormats = spatialAllowed ? .monoStereoAndMultichannel : []
-    }
-
-    private func updateCurrentArtworkTint() {
-        let next: UIColor?
-        if let filename = currentTrack?.artworkFilename, !filename.isEmpty,
-           let offlineManager {
-            next = offlineManager.artworkTint(for: filename)
-        } else {
-            next = ArtworkTint.color(from: currentArtwork)
-        }
-        if currentArtworkTint != next {
-            currentArtworkTint = next
-        }
     }
 
     // MARK: - Medidor por canal

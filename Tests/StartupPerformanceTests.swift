@@ -350,15 +350,10 @@ final class StartupPerformanceTests: XCTestCase {
             player.currentArtwork,
             "restoreSession() não deve decodificar capa do disco de forma síncrona"
         )
-        XCTAssertNil(
-            player.currentArtworkTint,
-            "restoreSession() não deve calcular cor da capa do disco de forma síncrona"
-        )
 
         await player.waitForRestoredSessionTasksForTesting()
 
         XCTAssertNotNil(player.currentArtwork, "Capa deve ser carregada de forma assíncrona após restoreSession()")
-        XCTAssertNotNil(player.currentArtworkTint, "Cor marcante deve ser calculada de forma assíncrona após restoreSession()")
     }
 
     @MainActor

@@ -17,35 +17,11 @@ enum StudioTheme {
     static let hairline = Color.white.opacity(0.09)
 }
 
-/// Fundo grafite do Estúdio. Com `tint`, aplica um véu suave da capa apenas no topo
-/// que desaparece no grafite antes da lista de faixas.
+/// Fundo grafite do Estúdio (neutro para não tingir o Liquid Glass das barras).
 struct StudioBackground: View {
-    var tint: Color? = nil
-
     var body: some View {
-        ZStack {
-            StudioTheme.background
-            if let tint {
-                let stable = ArtworkTint.stableSRGB(tint)
-                LinearGradient(
-                    stops: [
-                        .init(color: stable.opacity(0.42), location: 0),
-                        .init(color: stable.opacity(0.18), location: 0.30),
-                        .init(color: .clear, location: 0.58)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            } else {
-                RadialGradient(
-                    colors: [Color.white.opacity(0.055), .clear],
-                    center: .top,
-                    startRadius: 20,
-                    endRadius: 420
-                )
-            }
-        }
-        .ignoresSafeArea()
+        StudioTheme.background
+            .ignoresSafeArea()
     }
 }
 
@@ -116,9 +92,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
     var body: some View {
         let album = liveAlbum(offline)
         let artwork = offline.artworkImage(for: album.artworkFilename)
-        let rawTint = offline.artworkTint(for: album.artworkFilename)
-        let tintColor = rawTint.map { Color(uiColor: $0) }
-        let accent = ArtworkTint.readable(tintColor, dark: true) ?? fallbackAccent
+        let accent = fallbackAccent
         List {
             Section {
                 VStack(spacing: 12) {
@@ -220,7 +194,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.colorScheme, .dark)
-        .background { StudioBackground(tint: tintColor) }
+        .background { StudioBackground() }
         .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
         .navigationBarTitleDisplayMode(.inline)
     }

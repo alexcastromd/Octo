@@ -123,39 +123,33 @@ struct PlayerTransportControls: View {
 struct StudioPanelBar<Trailing: View>: View {
     let titles: [String]
     let selected: Int
-    let tint: Color?
     let onSelect: (Int) -> Void
     private let trailing: Trailing
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.self) private var environment
     @Namespace private var selectionNS
 
     init(
         titles: [String],
         selected: Int,
-        tint: Color?,
         onSelect: @escaping (Int) -> Void,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.titles = titles
         self.selected = selected
-        self.tint = tint
         self.onSelect = onSelect
         self.trailing = trailing()
     }
 
     var body: some View {
-        let activeTint = ArtworkTint.resolvedSRGB(tint ?? Color.accentColor, in: environment)
         HStack(spacing: 6) {
-            AirPlayRoutePicker(isDark: colorScheme == .dark)
+            AirPlayRoutePicker(isDark: true)
                 .frame(width: 44, height: 44)
 
             HStack(spacing: 2) {
                 ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
                     let isSelected = index == selected
                     Button {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { onSelect(index) }
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { onSelect(index) }
                     } label: {
                         Text(title)
                             .font(.subheadline.weight(isSelected ? .semibold : .medium))
@@ -170,11 +164,9 @@ struct StudioPanelBar<Trailing: View>: View {
                 }
             }
             .background {
-                // Cápsula única deslizante sem `glassEffect` aninhado (evita flash de cor).
                 if titles.indices.contains(selected) {
                     Capsule()
-                        .fill(activeTint.opacity(0.48))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.75))
+                        .fill(Color.white.opacity(0.20))
                         .matchedGeometryEffect(id: selected, in: selectionNS, properties: .frame, isSource: false)
                         .allowsHitTesting(false)
                 }
@@ -197,11 +189,175 @@ extension StudioPanelBar where Trailing == EmptyView {
     init(
         titles: [String],
         selected: Int,
-        tint: Color?,
         onSelect: @escaping (Int) -> Void
     ) {
-        self.init(titles: titles, selected: selected, tint: tint, onSelect: onSelect) {
+        self.init(titles: titles, selected: selected, onSelect: onSelect) {
             EmptyView()
         }
+    }
+}
+
+
+/// Grabber do topo dos players de tela cheia (como no app Música). Fechar é puxar para baixo ou tocar nele.
+struct PlayerGrabber: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button {
+            dismiss()
+        } label: {
+            Capsule()
+                .fill(Color.secondary.opacity(0.55))
+                .frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Fechar")
+    }
+}
+
+/// Molde único dos 3 players em tela cheia (Biblioteca, Stems e 7.1.4).
+/// Mantém espaçamentos, fundo desfocado, animação da capa, progresso, transporte e barra inferior
+/// idênticos entre eles; cada player injeta só suas particularidades.
+struct FullPlayerLayout<
+    AlternatePanel: View,
+    UnderStage: View,
+    FormatRow: View,
+    Notices: View,
+    SecondaryControls: View,
+    BarTrailing: View
+>: View {
+    let artwork: UIImage?
+    let title: String
+    let subtitle: String
+    let isPlaying: Bool
+    var isLoading: Bool = false
+    var isPlayPauseDisabled: Bool = false
+    var isProgressDisabled: Bool = false
+    var loadingAccessibilityLabel: String? = nil
+    let showAlternatePanel: Bool
+    let clock: PlaybackClock
+    let duration: Double
+    let onSeek: (Double) -> Void
+    let onPrevious: () -> Void
+    let onPlayPause: () -> Void
+    let onNext: () -> Void
+    let panelTitles: [String]
+    let selectedPanelIndex: Int
+    let onSelectPanel: (Int) -> Void
+    @ViewBuilder let alternatePanel: () -> AlternatePanel
+    @ViewBuilder let underStage: () -> UnderStage
+    @ViewBuilder let formatRow: () -> FormatRow
+    @ViewBuilder let notices: () -> Notices
+    @ViewBuilder let secondaryControls: () -> SecondaryControls
+    @ViewBuilder let barTrailing: () -> BarTrailing
+
+    private static var paneTransition: AnyTransition {
+        .asymmetric(
+            insertion: .scale(scale: 0.92).combined(with: .opacity)
+                .animation(.spring(response: 0.4, dampingFraction: 0.85).delay(0.1)),
+            removal: .opacity.animation(.easeOut(duration: 0.1))
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PlayerGrabber()
+
+            Spacer(minLength: 8)
+
+            // Capa ou painel alternativo sempre no mesmo quadrado, para título e controles não pularem.
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: 400, maxHeight: 400)
+                .overlay {
+                    ZStack {
+                        if showAlternatePanel {
+                            alternatePanel()
+                                .transition(Self.paneTransition)
+                        } else {
+                            ArtworkView(image: artwork, cornerRadius: 14)
+                                .aspectRatio(1, contentMode: .fit)
+                                .scaleEffect(isPlaying ? 1.0 : 0.9)
+                                .shadow(
+                                    color: Color.black.opacity(isPlaying ? 0.45 : 0.22),
+                                    radius: isPlaying ? 32 : 12,
+                                    y: isPlaying ? 16 : 6
+                                )
+                                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: isPlaying)
+                                .transition(Self.paneTransition)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showAlternatePanel)
+
+            underStage()
+
+            // Título e subtítulo
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text(subtitle)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 24)
+
+            formatRow()
+                .padding(.top, 12)
+
+            notices()
+
+            PlayerProgressSection(
+                clock: clock,
+                duration: duration,
+                isDisabled: isProgressDisabled,
+                onSeek: onSeek
+            )
+            .padding(.top, 20)
+
+            PlayerTransportControls(
+                isPlaying: isPlaying,
+                isLoading: isLoading,
+                isPlayPauseDisabled: isPlayPauseDisabled,
+                loadingAccessibilityLabel: loadingAccessibilityLabel,
+                enableSkipWiggle: true,
+                onPrevious: onPrevious,
+                onPlayPause: onPlayPause,
+                onNext: onNext
+            )
+            .padding(.top, 14)
+
+            if SecondaryControls.self != EmptyView.self {
+                secondaryControls()
+                    .padding(.top, 10)
+            }
+
+            Spacer(minLength: 16)
+
+            StudioPanelBar(
+                titles: panelTitles,
+                selected: selectedPanelIndex,
+                onSelect: onSelectPanel,
+                trailing: barTrailing
+            )
+            .padding(.bottom, 10)
+        }
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ArtworkBlurBackground(artwork: artwork)
+        }
+        .tint(.white)
     }
 }
