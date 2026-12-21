@@ -9,17 +9,18 @@ import UIKit
 @MainActor
 @Observable
 final class AlbumPageBackdrop {
-    static let space = "albumPage"
-
     private(set) var image: UIImage?
-    /// Fim do cabeçalho, contado a partir da barra de navegação. Só o fundo observa: muda a cada
-    /// quadro da rolagem.
-    private(set) var headerBottom: CGFloat = 460
+    /// Fim do cabeçalho na tela. Só o fundo observa: muda a cada quadro da rolagem.
+    ///
+    /// Medido na tela inteira (`.global`), como o fundo. Num espaço com nome, o cabeçalho (dentro da
+    /// lista) e o fundo (fora da área segura) partiam de origens diferentes: a altura da barra era
+    /// somada duas vezes e a cor descia até a segunda música.
+    private(set) var headerBottom: CGFloat = 576
     /// A barra de navegação está sobre a cor (e não sobre a lista). Muda só ao cruzar o limite.
     private(set) var isUnderBar = true
 
     @ObservationIgnored private var filename: String?
-    @ObservationIgnored private var measured: CGFloat = 460
+    @ObservationIgnored private var measured: CGFloat = 576
     @ObservationIgnored private var isHeaderVisible = true
 
     /// Cor do texto e do vidro do cabeçalho: claros sobre a cor da capa.
@@ -51,7 +52,7 @@ final class AlbumPageBackdrop {
     private func refresh() {
         let bottom = isHeaderVisible ? measured : -200
         if headerBottom != bottom { headerBottom = bottom }
-        let underBar = bottom > 40
+        let underBar = bottom > 150
         if isUnderBar != underBar { isUnderBar = underBar }
     }
 }
@@ -66,10 +67,10 @@ private struct AlbumPageBackground: View {
 
             if let image = backdrop.image {
                 GeometryReader { geo in
-                    let top = geo.frame(in: .named(AlbumPageBackdrop.space)).minY
+                    let top = geo.frame(in: .global).minY
                     // Firme até os botões; some no espaço entre eles e a primeira música.
-                    let height = max(backdrop.headerBottom - top + 36, 0)
-                    let fade = min(90 / max(height, 1), 1)
+                    let height = max(backdrop.headerBottom - top + 10, 0)
+                    let fade = min(66 / max(height, 1), 1)
                     Image(uiImage: image)
                         .resizable()
                         .interpolation(.high)
@@ -105,7 +106,7 @@ extension View {
     func albumPageHeader(_ backdrop: AlbumPageBackdrop, scheme: ColorScheme) -> some View {
         environment(\.colorScheme, backdrop.headerScheme(scheme))
             .onGeometryChange(for: CGFloat.self) {
-                $0.frame(in: .named(AlbumPageBackdrop.space)).maxY
+                $0.frame(in: .global).maxY
             } action: { backdrop.headerMoved(to: $0) }
             .onAppear { backdrop.headerVisible(true) }
             .onDisappear { backdrop.headerVisible(false) }
@@ -118,7 +119,6 @@ extension View {
         offline: OfflineManager
     ) -> some View {
         background { AlbumPageBackground(backdrop: backdrop) }
-            .coordinateSpace(.named(AlbumPageBackdrop.space))
             // Hora, bateria e botões de cima claros só enquanto a cor está atrás deles.
             .toolbarColorScheme(backdrop.image != nil && backdrop.isUnderBar ? .dark : nil, for: .navigationBar)
             .task(id: filename) { await backdrop.load(filename, from: offline) }

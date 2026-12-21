@@ -998,7 +998,8 @@ struct AlbumDetailView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
-                .padding(.bottom, 22)
+                // Espaço para a cor sumir entre os botões e a primeira música.
+                .padding(.bottom, 44)
                 .albumPageHeader(backdrop, scheme: colorScheme)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
