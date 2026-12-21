@@ -10,6 +10,11 @@ struct ContentView: View {
     @State private var openPlayer: FullPlayerKind?
     /// 0 = do tamanho do mini player, 1 = tela cheia. Animado pela mola e seguido pelo dedo.
     @State private var playerProgress: CGFloat = 0
+    /// Quanto o dedo puxou o cartão para baixo: o cartão desliza inteiro, sem encolher, até soltar.
+    @State private var playerDragOffset: CGFloat = 0
+    /// Posições da miniatura e da capa grande, para a capa voar de uma à outra.
+    @State private var hero = PlayerHeroModel()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Aberto e parado: só aí as abas por baixo saem do VoiceOver e a barra de status fica clara.
     @State private var playerSettled = false
     /// Onde o mini player está: o player cresce direto dele e encolhe de volta para ele.
@@ -59,6 +64,7 @@ struct ContentView: View {
         }
         playerSettled = false
         playerProgress = 0
+        playerDragOffset = 0
         openPlayer = kind
         // Um ciclo depois: a camada entra no tamanho exato do mini player e só então a mola expande.
         Task { @MainActor in
@@ -70,13 +76,30 @@ struct ContentView: View {
         animatePlayer(to: 0)
     }
 
-    private func animatePlayer(to target: CGFloat) {
+    /// Soltou o cartão: volta para cima ou se recolhe no mini player, continuando na velocidade do dedo.
+    private func endPlayerDrag(close: Bool, velocity: CGFloat) {
+        // A mola anima tudo junto numa curva só; a velocidade é a do topo do cartão,
+        // dividida pela distância que o topo ainda vai percorrer.
+        let miniTop = miniFrame.height > 1 ? miniFrame.minY : 0
+        let currentTop = (1 - playerProgress) * miniTop + playerDragOffset
+        let targetTop = close ? miniTop : 0
+        let remaining = targetTop - currentTop
+        let normalized = abs(remaining) > 1 ? Double(velocity / remaining) : 0
+        animatePlayer(to: close ? 0 : 1, initialVelocity: min(max(normalized, -12), 12))
+    }
+
+    /// `initialVelocity` já vem normalizada pela distância que falta (0 = parte parado).
+    private func animatePlayer(to target: CGFloat, initialVelocity: Double = 0) {
         playerSettled = false
-        withAnimation(PlayerExpandMotion.spring) {
+        let animation = initialVelocity == 0
+            ? PlayerExpandMotion.spring
+            : PlayerExpandMotion.spring(initialVelocity: initialVelocity)
+        withAnimation(animation) {
             playerProgress = target
+            playerDragOffset = 0
         } completion: {
             // Outro toque ou arrasto pode ter mudado o destino no meio do caminho.
-            guard playerProgress == target else { return }
+            guard playerProgress == target, playerDragOffset == 0 else { return }
             if target == 0 {
                 openPlayer = nil
             } else {
@@ -115,6 +138,11 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Com o player aberto, título e botões do mini player somem logo no começo e voltam só
+        // no fim do fechar; a miniatura fica escondida porque a capa voadora está no lugar dela.
+        .opacity(openPlayer == nil ? 1 : Double(max(0, 1 - playerProgress * 5)))
+        .environment(\.playerHidesMiniArtwork, openPlayer != nil && !reduceMotion)
+        .environment(hero)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { miniFrame = $0 }
     }
 
@@ -131,22 +159,29 @@ struct ContentView: View {
             // Player de tela cheia por cima das abas: expande direto do mini player sem dar zoom out no fundo.
             .overlay {
                 if let kind = openPlayer {
+                    // Em movimento (abrindo, fechando ou arrastando) a capa voadora substitui a real.
+                    let flying = !playerSettled && !reduceMotion
                     ExpandingPlayerOverlay(
                         progress: playerProgress,
+                        dragOffset: playerDragOffset,
                         miniFrame: miniFrame,
+                        showsFlyingArtwork: flying,
+                        reduceMotion: reduceMotion,
                         onDragBegan: { playerSettled = false },
-                        onDrag: { value in
-                            // Segue o dedo sem mola; pega o player até no meio da animação.
+                        onDrag: { translation in
+                            // Segue o dedo 1:1 sem mola; pega o cartão até no meio da animação.
                             var instant = Transaction()
                             instant.disablesAnimations = true
-                            withTransaction(instant) { playerProgress = min(max(value, 0), 1) }
+                            withTransaction(instant) { playerDragOffset = max(translation, 0) }
                         },
-                        onDragEnded: { close in animatePlayer(to: close ? 0 : 1) }
+                        onDragEnded: { close, velocity in endPlayerDrag(close: close, velocity: velocity) }
                     ) {
                         fullPlayer(kind)
                             .environment(\.colorScheme, .dark)
                             .environment(\.closeFullPlayer, closePlayer)
+                            .environment(\.playerHidesFullArtwork, flying)
                     }
+                    .environment(hero)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { closePlayer() }
                 }
@@ -160,6 +195,8 @@ struct ContentView: View {
 /// Recolhido (`.inline`, ao rolar), esconde subtítulo e avançar para o título não truncar.
 private struct PlayerAccessoryBar<Subtitle: View>: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.playerHidesMiniArtwork) private var hidesArtwork
+    @Environment(PlayerHeroModel.self) private var hero: PlayerHeroModel?
     let artwork: UIImage?
     let title: String
     let isPlaying: Bool
@@ -178,6 +215,10 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
                 HStack(spacing: isCompact ? 8 : 12) {
                     ArtworkView(image: artwork, cornerRadius: 7)
                         .frame(width: 32, height: 32)
+                        // Ponto de partida (e de chegada, ao fechar) da capa voadora.
+                        .opacity(hidesArtwork ? 0 : 1)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { hero?.miniArtwork = $0 }
+                        .onChange(of: artwork, initial: true) { _, image in hero?.miniImage = image }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)

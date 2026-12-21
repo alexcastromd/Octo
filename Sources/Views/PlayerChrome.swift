@@ -259,6 +259,10 @@ struct FullPlayerLayout<
     @ViewBuilder let secondaryControls: () -> SecondaryControls
     @ViewBuilder let barTrailing: () -> BarTrailing
 
+    /// Capa voadora da abertura (ver `PlayerPresentation.swift`): ela pousa onde esta capa está.
+    @Environment(PlayerHeroModel.self) private var hero: PlayerHeroModel?
+    @Environment(\.playerHidesFullArtwork) private var hidesArtwork
+
     private static var paneTransition: AnyTransition {
         .asymmetric(
             insertion: .scale(scale: 0.92).combined(with: .opacity)
@@ -292,12 +296,21 @@ struct FullPlayerLayout<
                                     y: isPlaying ? 16 : 6
                                 )
                                 .animation(.spring(response: 0.4, dampingFraction: 0.85), value: isPlaying)
+                                // Enquanto o cartão se move, a capa voadora ocupa este lugar.
+                                .opacity(hidesArtwork ? 0 : 1)
                                 .transition(Self.paneTransition)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showAlternatePanel)
+                // Medido no espaço do conteúdo, que não muda enquanto o cartão cresce ou é arrastado.
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .named(PlayerHeroModel.contentSpace))
+                } action: { hero?.fullSquare = $0 }
+                .onChange(of: artwork, initial: true) { _, image in hero?.fullImage = image }
+                .onChange(of: isPlaying, initial: true) { _, playing in hero?.fullArtworkScale = playing ? 1 : 0.9 }
+                .onChange(of: showAlternatePanel, initial: true) { _, panel in hero?.fullShowsArtwork = !panel }
 
             underStage()
 
