@@ -2666,12 +2666,5 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     func promoteGaplessNextForTesting() async {
         await promoteGaplessNext()
     }
-
-    func replaceCurrentItemAndAttachObserversForTesting(with item: AVPlayerItem) {
-        guard let player else { return }
-        removeItemObservers()
-        player.replaceCurrentItem(with: item)
-        attachItemObservers(to: item, generation: loadGeneration)
-    }
     #endif
 }

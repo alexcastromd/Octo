@@ -85,7 +85,11 @@ jobs:
         run: |
           TEST_ARGS=()
           if [ -n "$ONLY_TESTING" ]; then
-            TEST_ARGS+=("-only-testing:${ONLY_TESTING}")
+            IFS=',' read -ra TARGETS <<< "$ONLY_TESTING"
+            for t in "${TARGETS[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && TEST_ARGS+=("-only-testing:${t}")
+            done
           elif [ "$RUN_UI_TESTS" != "true" ]; then
             TEST_ARGS+=("-only-testing:OctoTests")
           fi
