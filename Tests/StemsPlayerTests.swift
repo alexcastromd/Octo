@@ -56,6 +56,13 @@ final class StemsPlayerTests: XCTestCase {
         )
     }
 
+    /// A composição vazia do fixture falha de verdade no AVPlayer; o StemsPlayer agora trata
+    /// essa falha (estado `.failed`). Testes que precisam do estado `.ready` por vários passos
+    /// usam um item com status fixo `.readyToPlay`.
+    private func makeNonFailingItem() -> AVPlayerItem {
+        StubPlayerItem(status: .readyToPlay)
+    }
+
     private func resetNowPlayingOnTeardown() {
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
@@ -153,9 +160,12 @@ final class StemsPlayerTests: XCTestCase {
         }
     }
 
+    /// Dois `Task.yield()` não bastavam no simulador do CI: carga concluída → commit e
+    /// KVO → Task @MainActor às vezes levavam mais saltos, e os testes falhavam ao acaso.
     private func yieldToMainActor() async {
-        await Task.yield()
-        await Task.yield()
+        for _ in 0..<20 {
+            await Task.yield()
+        }
     }
 
     // MARK: - Rapid track switching
@@ -651,7 +661,7 @@ final class StemsPlayerTests: XCTestCase {
 
         player.play(trackA, in: [trackA, trackB])
         await yieldToMainActor()
-        pending[trackA.id]?.finish(with: makeLoadedStems(for: trackA, groupNames: ["Voz"], duration: 180))
+        pending[trackA.id]?.finish(with: makeLoadedStems(for: trackA, groupNames: ["Voz"], duration: 180, item: makeNonFailingItem()))
         await yieldToMainActor()
 
         // 1. Pausar durante o seek de reinício impede play() na conclusão.
@@ -712,7 +722,7 @@ final class StemsPlayerTests: XCTestCase {
 
         // 5. Esquecer a faixa atual durante o seek de reinício impede play() na conclusão antiga.
         simulatedTime = 0
-        pending[trackB.id]?.finish(with: makeLoadedStems(for: trackB, groupNames: ["Bateria"], duration: 180))
+        pending[trackB.id]?.finish(with: makeLoadedStems(for: trackB, groupNames: ["Bateria"], duration: 180, item: makeNonFailingItem()))
         await yieldToMainActor()
         player.pause()
         playCalls = 0
