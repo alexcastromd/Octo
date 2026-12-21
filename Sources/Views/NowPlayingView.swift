@@ -5,7 +5,6 @@ import TipKit
 struct NowPlayingView: View {
     @Environment(AudioPlayerManager.self) private var player
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismissNowPlaying
 
     @State private var showSignalInspector = false
     /// Painel do meio, trocado pela barra de baixo. Lembrado entre faixas e ao reabrir.
@@ -101,18 +100,7 @@ struct NowPlayingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Grabber: indica que a tela fecha puxando para baixo (o zoom do sistema já faz isso).
-            // Tocar nele também fecha, para quem usa VoiceOver ou prefere o toque.
-            Button { dismissNowPlaying() } label: {
-                Capsule()
-                    .fill(Color.secondary.opacity(0.55))
-                    .frame(width: 38, height: 5)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Fechar")
+            PlayerGrabber()
 
             Spacer(minLength: 8)
 

@@ -205,3 +205,24 @@ extension StudioPanelBar where Trailing == EmptyView {
         }
     }
 }
+
+
+/// Grabber do topo dos players de tela cheia (como no app Música). Substitui a barra de
+/// navegação do sistema: a altura dela só ficava final no fim do zoom e o conteúdo "assentava"
+/// depois. Aqui a altura é fixa. Fechar é puxar para baixo (zoom do sistema) ou tocar nele.
+struct PlayerGrabber: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button { dismiss() } label: {
+            Capsule()
+                .fill(Color.secondary.opacity(0.55))
+                .frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Fechar")
+    }
+}

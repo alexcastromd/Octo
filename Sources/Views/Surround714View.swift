@@ -566,7 +566,6 @@ struct Surround714PlayerView: View {
     @Environment(Surround714Player.self) private var player
     @Environment(OfflineManager.self) private var offline
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
     @State private var tint: Color?
     @State private var isMetering = false
     /// Capa ou Palco no quadrado do meio, como no player principal. Lembrado entre aberturas.
@@ -599,6 +598,8 @@ struct Surround714PlayerView: View {
     var body: some View {
         @Bindable var player = player
         VStack(spacing: 0) {
+            PlayerGrabber()
+
             Spacer(minLength: 8)
 
             Color.clear
@@ -636,7 +637,6 @@ struct Surround714PlayerView: View {
 
             if panel == .palco {
                 VStack(spacing: 8) {
-                    TipView(StageTip())
                     HStack(spacing: 8) {
                         ChannelPresetButton(
                             labels: player.labels,
@@ -659,6 +659,8 @@ struct Surround714PlayerView: View {
                         .opacity(player.isMixerTouched ? 1 : 0)
                         .disabled(!player.isMixerTouched)
                         .accessibilityHidden(!player.isMixerTouched)
+                        // Popover, não parte do layout: uma dica entrando empurrava o player inteiro.
+                        .popoverTip(StageTip(), arrowEdge: .bottom)
                     }
                     .foregroundStyle(.primary)
                 }
@@ -759,18 +761,9 @@ struct Surround714PlayerView: View {
         .onChange(of: panelRaw) { _, _ in
             syncMetering(panel == .palco)
         }
+        // Sem barra do sistema: ver `PlayerGrabber`.
         .navigationBarBackButtonHidden(true)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // Seta para baixo, como no app Música: a tela fecha descendo (ou puxando).
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .accessibilityLabel("Fechar")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func syncMetering(_ shouldMeter: Bool) {

@@ -9,7 +9,6 @@ struct StemsPlayerView: View {
     @Environment(StemsPlayer.self) private var player
     @Environment(OfflineManager.self) private var offline
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("stems.panel") private var panelRaw = Panel.stems.rawValue
     @State private var tint: Color?
     @State private var levelsGroup: StemsManifest.Group?
@@ -38,6 +37,8 @@ struct StemsPlayerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            PlayerGrabber()
+
             // O painel do meio ocupa o que sobra: a lista dos grupos usa a altura toda.
             ZStack {
                 if panel == .capa {
@@ -149,18 +150,9 @@ struct StemsPlayerView: View {
         .onChange(of: player.isLoading) { _, isLoading in
             if isLoading { levelsGroup = nil }
         }
+        // Sem barra do sistema: ver `PlayerGrabber`.
         .navigationBarBackButtonHidden(true)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // Seta para baixo, como no app Música: a tela fecha descendo (ou puxando).
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .accessibilityLabel("Fechar")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $levelsGroup) { group in
             StemsLevelsSheet(group: group, accent: accent)
                 .environment(player)
