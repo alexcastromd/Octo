@@ -265,7 +265,7 @@ struct FullPlayerLayout<
 
     @Environment(\.playerArtworkInFlight) private var artworkInFlight
 
-    private static let artworkRadius: CGFloat = 14
+    private let artworkRadius: CGFloat = 14
     private var artworkScale: CGFloat { isPlaying ? 1.0 : 0.9 }
 
     private static var paneTransition: AnyTransition {
@@ -292,7 +292,7 @@ struct FullPlayerLayout<
                             alternatePanel()
                                 .transition(Self.paneTransition)
                         } else {
-                            ArtworkView(image: artwork, cornerRadius: Self.artworkRadius)
+                            ArtworkView(image: artwork, cornerRadius: artworkRadius)
                                 .aspectRatio(1, contentMode: .fit)
                                 .scaleEffect(artworkScale)
                                 .shadow(
@@ -314,7 +314,7 @@ struct FullPlayerLayout<
                         bounds: bounds,
                         image: artwork,
                         scale: artworkScale,
-                        radius: Self.artworkRadius,
+                        radius: artworkRadius,
                         showsArtwork: !showAlternatePanel
                     )
                 }
