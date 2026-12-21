@@ -1147,7 +1147,9 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         }
         // Se a próxima já está preparada na fila do AVQueuePlayer, avança direto sem
         // recriar o player (troca instantânea, sem atraso no botão de play).
-        if let next = gaplessNext, next.trackID == queue[nextIdx].id,
+        // `gaplessAllowed` de novo aqui: mutar um canal e avançar em seguida chegava antes da
+        // conferência da preparada, e a faixa nova entrava com o canal mudo soando.
+        if gaplessAllowed, let next = gaplessNext, next.trackID == queue[nextIdx].id,
            next.item.status != .failed,
            let player, player.items().contains(next.item) {
             takeOverPlayback()

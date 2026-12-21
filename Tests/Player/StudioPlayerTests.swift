@@ -27,6 +27,8 @@ final class StudioPlayerTests: PlayerTestCase {
         var errorDescription: String? { "Arquivo quebrado" }
     }
 
+    /// A faixa não segura o arquivo de onde veio: sem guardar os dois, copiar o som dela falha (-11800).
+    private var silenceAsset: AVURLAsset!
     private var silence: AVAssetTrack!
     private var loads: Loads!
     private var player: StemsPlayer!
@@ -36,7 +38,8 @@ final class StudioPlayerTests: PlayerTestCase {
         // Composição vazia falha no AVPlayer real: cada stem leva silêncio de verdade.
         let url = dir.appendingPathComponent("silencio.wav")
         try Self.silentWAV(seconds: 30).write(to: url)
-        silence = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first
+        silenceAsset = AVURLAsset(url: url)
+        silence = try await silenceAsset.loadTracks(withMediaType: .audio).first
         let loads = Loads()
         self.loads = loads
         player = StemsPlayer(sessionCoordinator: coordinator) { try await loads.start($0) }
