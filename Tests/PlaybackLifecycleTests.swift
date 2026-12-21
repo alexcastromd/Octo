@@ -130,6 +130,19 @@ final class PlaybackLifecycleTests: XCTestCase {
         )
     }
 
+    @MainActor
+    private func waitUntil(
+        timeoutMilliseconds: Int = 1500,
+        condition: () -> Bool
+    ) async throws -> Bool {
+        let steps = max(1, timeoutMilliseconds / 20)
+        for _ in 0..<steps {
+            if condition() { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
     // MARK: - PlaybackLifecycleCoordinator
 
     @MainActor
@@ -322,6 +335,161 @@ final class PlaybackLifecycleTests: XCTestCase {
         XCTAssertTrue(manager.isMeteringEnabledForTesting)
         XCTAssertTrue(manager.hasActiveMeterTimerForTesting)
         XCTAssertGreaterThan(try XCTUnwrap(manager.meterTimerToleranceForTesting), 0)
+    }
+
+    @MainActor
+    func testAudioPlayerManagerPreviousTrackInBackgroundRestartsCurrentTrackUsingLiveTime() async throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 240_000)
+        let track1 = DriveItem(id: "track-lc-prev-1", name: "Track1.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let track2 = DriveItem(id: "track-lc-prev-2", name: "Track2.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let avPlayer = AVQueuePlayer(items: [AVPlayerItem(url: url)])
+
+        manager.attachPlayerForTesting(avPlayer, track: track2, duration: 5.0, queue: [track1, track2], currentIndex: 1)
+        XCTAssertFalse(manager.hasActiveTimeObserverForTesting)
+
+        _ = await avPlayer.seek(to: CMTime(seconds: 4.0, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        manager.setCurrentTimeForTesting(0.0)
+
+        await manager.previousTrack()
+
+        XCTAssertEqual(manager.currentIndex, 1)
+        XCTAssertEqual(manager.currentTrack?.id, track2.id)
+        XCTAssertEqual(manager.currentTime, 0.0, accuracy: 0.1)
+        XCTAssertFalse(manager.hasActiveTimeObserverForTesting)
+    }
+
+    @MainActor
+    func testAudioPlayerManagerProactiveTokenRefreshInBackgroundUsesLiveTime() async throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 240_000)
+        let track = DriveItem(id: "track-lc-token", name: "Token.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let avPlayer = AVQueuePlayer(items: [AVPlayerItem(url: url)])
+
+        manager.attachPlayerForTesting(avPlayer, track: track, duration: 5.0)
+        manager.setIsPlayingForTesting(true)
+        XCTAssertFalse(manager.hasActiveTimeObserverForTesting)
+
+        _ = await avPlayer.seek(to: CMTime(seconds: 3.5, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        manager.setCurrentTimeForTesting(0.0)
+        manager.proactiveTokenRefreshMarginForTesting = 180
+
+        var capturedResumeAt: Double?
+        manager.reloadStreamOverrideForTesting = { resumeAt, _, _ in
+            capturedResumeAt = resumeAt
+            manager.setStreamTokenExpiryForTesting(Date().addingTimeInterval(3600))
+            return true
+        }
+
+        manager.setStreamTokenExpiryForTesting(Date().addingTimeInterval(180.05))
+        let refreshed = try await waitUntil { capturedResumeAt != nil }
+
+        XCTAssertTrue(refreshed)
+        XCTAssertEqual(capturedResumeAt ?? -1, 3.5, accuracy: 0.15)
+        XCTAssertEqual(manager.currentTime, 3.5, accuracy: 0.15)
+        XCTAssertFalse(manager.hasActiveTimeObserverForTesting)
+    }
+
+    @MainActor
+    func testAudioPlayerManagerStallWatchdogInBackgroundUsesLiveTimeAndUpdatesRecoveryPositions() async throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 240_000)
+        let track = DriveItem(id: "track-lc-stall", name: "Stall.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let avPlayer = AVQueuePlayer(items: [AVPlayerItem(url: url)])
+
+        manager.attachPlayerForTesting(avPlayer, track: track, duration: 5.0)
+        manager.setIsPlayingForTesting(true)
+        manager.stallWatchdogTimeoutForTesting = .milliseconds(40)
+        manager.forceStallWatchdogTimeoutExecutionForTesting = true
+        manager.setStreamTokenExpiryForTesting(Date().addingTimeInterval(1800))
+
+        _ = await avPlayer.seek(to: CMTime(seconds: 3.25, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        manager.setCurrentTimeForTesting(0.0)
+
+        var capturedResumeAt: Double?
+        manager.reloadStreamOverrideForTesting = { resumeAt, _, _ in
+            capturedResumeAt = resumeAt
+            return true
+        }
+
+        manager.triggerStallWatchdogForTesting()
+        let reloaded = try await waitUntil { capturedResumeAt != nil }
+
+        XCTAssertTrue(reloaded)
+        XCTAssertEqual(capturedResumeAt ?? -1, 3.25, accuracy: 0.15)
+        XCTAssertEqual(manager.lastStallRecoveryPositionForTesting ?? -1, 3.25, accuracy: 0.15)
+        XCTAssertEqual(manager.streamRecoveryPositionForTesting ?? -1, 3.25, accuracy: 0.15)
+        XCTAssertFalse(manager.hasActiveTimeObserverForTesting)
+    }
+
+    @MainActor
+    func testAudioPlayerManagerPlaybackFailureInBackgroundUsesLiveTimeForGuardAndReload() async throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 144_000)
+        let track = DriveItem(id: "track-lc-fail", name: "Fail.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let avPlayer = AVQueuePlayer(items: [AVPlayerItem(url: url)])
+
+        manager.attachPlayerForTesting(avPlayer, track: track, duration: 3.0)
+        manager.setIsPlayingForTesting(true)
+        manager.setStreamTokenExpiryForTesting(Date().addingTimeInterval(1800))
+        // Guarda de 30 s: 0.0 <= -29 + 30 (1.0), mas o tempo real 2.0 > 1.0 permite recuperação.
+        manager.setStreamRecoveryPositionForTesting(-29.0)
+
+        _ = await avPlayer.seek(to: CMTime(seconds: 2.0, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        manager.setCurrentTimeForTesting(0.0)
+
+        var reloadCalls = 0
+        var capturedResumeAt: Double?
+        manager.reloadStreamOverrideForTesting = { resumeAt, _, _ in
+            reloadCalls += 1
+            capturedResumeAt = resumeAt
+            return true
+        }
+
+        await manager.triggerPlaybackFailureForTesting("Erro transitório")
+
+        XCTAssertEqual(reloadCalls, 1)
+        XCTAssertEqual(capturedResumeAt ?? -1, 2.0, accuracy: 0.15)
+        XCTAssertEqual(manager.streamRecoveryPositionForTesting ?? -1, 2.0, accuracy: 0.15)
+
+        // Com tempo em cache artificialmente alto mas tempo real ainda em 2.0 s, a guarda de 30 s bloqueia novo reload.
+        manager.setCurrentTimeForTesting(50.0)
+        await manager.triggerPlaybackFailureForTesting("Erro repetido")
+
+        XCTAssertEqual(reloadCalls, 1)
+        XCTAssertFalse(manager.isPlaying)
+        XCTAssertEqual(manager.errorMessage, "Erro repetido")
+    }
+
+    @MainActor
+    func testAudioPlayerManagerMediaServicesResetInBackgroundSavesLiveTimeAndPreservesCachedWithoutPlayer() async throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 144_000)
+        let track = DriveItem(id: "track-lc-reset", name: "Reset.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let avPlayer = AVQueuePlayer(items: [AVPlayerItem(url: url)])
+
+        manager.attachPlayerForTesting(avPlayer, track: track, duration: 3.0)
+        _ = await avPlayer.seek(to: CMTime(seconds: 1.75, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        manager.setCurrentTimeForTesting(0.0)
+
+        manager.audioSessionMediaServicesWereReset()
+
+        XCTAssertFalse(manager.hasActivePlayerForTesting)
+        XCTAssertEqual(manager.pendingResumeTimeForTesting ?? -1, 1.75, accuracy: 0.15)
+        XCTAssertEqual(manager.currentTime, 1.75, accuracy: 0.15)
+        XCTAssertEqual(manager.livePlaybackTime(), 1.75, accuracy: 0.15)
+
+        struct DecodedSession: Decodable {
+            let time: Double
+        }
+        let data = try XCTUnwrap(UserDefaults.standard.data(forKey: "playerSession.v1"))
+        let saved = try JSONDecoder().decode(DecodedSession.self, from: data)
+        XCTAssertEqual(saved.time, 1.75, accuracy: 0.15)
     }
 
     // MARK: - Surround714Player & Surround714Decoder
@@ -529,5 +697,37 @@ final class PlaybackLifecycleTests: XCTestCase {
         XCTAssertFalse(compare.hasActiveClockObserverForTesting)
         XCTAssertFalse(compare.hasActiveBoundaryObserverForTesting)
         XCTAssertEqual(compare.endObserverCountForTesting, 0)
+    }
+
+    @MainActor
+    func testComparePlayerTogglePlayAndMediaServicesResetInBackgroundUseLiveTime() async throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let compare = ComparePlayer(lifecycle: coordinator)
+        defer { compare.stop() }
+        let urlA = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 96_000)
+        let urlB = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 96_000)
+
+        await compare.load(urls: [urlA, urlB])
+        XCTAssertFalse(compare.hasActiveClockObserverForTesting)
+
+        let audible = try XCTUnwrap(compare.audiblePlayerForTesting)
+        _ = await audible.seek(to: CMTime(seconds: 1.8, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        compare.setCurrentTimeForTesting(0.0)
+
+        compare.togglePlay()
+        XCTAssertTrue(compare.isPlaying)
+        XCTAssertEqual(compare.currentTime, 0.0, accuracy: 0.05)
+        XCTAssertFalse(compare.hasActiveClockObserverForTesting)
+
+        compare.togglePlay()
+        XCTAssertFalse(compare.isPlaying)
+        _ = await audible.seek(to: CMTime(seconds: 1.25, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        compare.setCurrentTimeForTesting(0.0)
+
+        compare.audioSessionMediaServicesWereReset()
+        XCTAssertFalse(compare.isPlaying)
+        XCTAssertTrue(compare.playerObjectIDsForTesting.isEmpty)
+        XCTAssertEqual(compare.currentTime, 1.25, accuracy: 0.15)
+        XCTAssertEqual(compare.livePlaybackTime(), 1.25, accuracy: 0.15)
     }
 }

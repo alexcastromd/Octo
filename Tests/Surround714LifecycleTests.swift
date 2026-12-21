@@ -328,4 +328,57 @@ final class Surround714LifecycleTests: XCTestCase {
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
         XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .stopped)
     }
+
+    @MainActor
+    func testBackgroundPreviousSkipAndNowPlayingUseLiveDecoderPosition() throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let mainPlayer = AudioPlayerManager(lifecycle: coordinator)
+        let player = Surround714Player(lifecycle: coordinator)
+        let reader = try makeValidReader(sampleRate: 48_000, frames: 240_000)
+        let pair1 = makePair()
+        let pair2 = Surround714Pair(
+            key: "Track 2",
+            base: DriveItem(id: "base-2", name: "Track 2 [7.1.4 base].flac", mimeType: "audio/flac", size: 1024, folderName: nil),
+            heights: DriveItem(id: "heights-2", name: "Track 2 [7.1.4 alturas].flac", mimeType: "audio/flac", size: 512, folderName: nil)
+        )
+        player.mainPlayer = mainPlayer
+        player.engineStarter = { _ in }
+        defer {
+            let center = MPNowPlayingInfoCenter.default()
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+        }
+
+        player.setQueueForTesting([pair1, pair2], index: 1)
+        player.finishLoading(pair2, reader: reader, autoplay: true)
+
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertFalse(player.hasActiveTimerForTesting)
+
+        var simulatedFrame: AVAudioFramePosition? = AVAudioFramePosition(4.0 * 48_000)
+        player.decoderForTesting.currentFrameOverrideForTesting = { simulatedFrame }
+        player.decoderForTesting.onStartInvoked = { simulatedFrame = nil }
+
+        // updateNowPlaying() sincroniza via updateClock() e publica o tempo real do decoder.
+        player.setPositionForTesting(0.0)
+        player.refreshNowPlayingForTesting()
+        let publishedElapsed = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double
+        XCTAssertEqual(publishedElapsed ?? -1, 4.0, accuracy: 0.05)
+        XCTAssertEqual(player.positionForTesting, 4.0, accuracy: 0.05)
+
+        // skip(by:) calcula o destino a partir da posição real em vez do cache congelado.
+        simulatedFrame = AVAudioFramePosition(2.0 * 48_000)
+        player.setPositionForTesting(0.0)
+        player.skip(by: 1.5)
+        XCTAssertEqual(player.positionForTesting, 3.5, accuracy: 0.05)
+        XCTAssertEqual(player.clock.time, 3.5, accuracy: 0.05)
+
+        // previous() reinicia a faixa atual quando o tempo real excede 3 s em vez de voltar na fila.
+        simulatedFrame = AVAudioFramePosition(4.0 * 48_000)
+        player.setPositionForTesting(0.0)
+        player.previous()
+        XCTAssertEqual(player.currentIndexForTesting, 1)
+        XCTAssertEqual(player.positionForTesting, 0.0, accuracy: 0.05)
+        XCTAssertFalse(player.hasActiveTimerForTesting)
+    }
 }
