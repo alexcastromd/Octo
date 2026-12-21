@@ -13,8 +13,13 @@ on:
         required: false
         type: boolean
         default: false
+      somente:
+        description: 'Só estes testes dos players, separados por vírgula (ex.: MainPlayerTests/testX, StudioPlayerTests)'
+        required: false
+        type: string
+        default: ''
       desempenho:
-        description: 'Só medir os tempos das capas (ignora as duas opções acima)'
+        description: 'Só medir os tempos das capas (ignora as opções acima)'
         required: false
         type: boolean
         default: false
@@ -26,7 +31,7 @@ concurrency:
 jobs:
   # Fila, mixer, biblioteca e formatos: roda direto no Mac, sem ligar o simulador.
   logica:
-    if: ${{ !inputs.desempenho }}
+    if: ${{ !inputs.desempenho && inputs.somente == '' }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -37,7 +42,7 @@ jobs:
         run: swift test
 
   simulador:
-    if: inputs.players || inputs.run_ui_tests || inputs.desempenho
+    if: inputs.players || inputs.run_ui_tests || inputs.desempenho || inputs.somente != ''
     runs-on: xcode-27
     timeout-minutes: 25
     env:
@@ -46,11 +51,32 @@ jobs:
       ESQUEMA: ${{ inputs.desempenho && 'OctoDesempenho' || 'Octo' }}
       CONFIGURACAO: ${{ inputs.desempenho && 'Release' || 'Debug' }}
       TESTAVEL: ${{ inputs.desempenho && 'ENABLE_TESTABILITY=YES' || '' }}
-      PLAYERS: ${{ inputs.players && !inputs.desempenho && '-only-testing:OctoTests' || '' }}
-      INTERFACE: ${{ inputs.run_ui_tests && !inputs.desempenho && '-only-testing:OctoUITests/AccessibilityAndEmptyStatesUITests' || '' }}
+      PLAYERS: ${{ (inputs.players || inputs.somente != '') && !inputs.desempenho && '-only-testing:OctoTests' || '' }}
+      INTERFACE: ${{ inputs.run_ui_tests && !inputs.desempenho && inputs.somente == '' && '-only-testing:OctoUITests/AccessibilityAndEmptyStatesUITests' || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      # Antes de compilar: um nome malformado falha em segundos, e não depois de minutos.
+      - name: Escolher testes
+        id: escolha
+        env:
+          SOMENTE: ${{ !inputs.desempenho && inputs.somente || '' }}
+        run: |
+          FILTRO="$PLAYERS"
+          if [ -n "$SOMENTE" ]; then
+            FILTRO=""
+            for teste in $(echo "$SOMENTE" | tr ',' ' '); do
+              ARQUIVO="Tests/Player/${teste%%/*}.swift"
+              if ! [[ "$teste" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] || [ ! -f "$ARQUIVO" ] \
+                || { [[ "$teste" == */* ]] && ! grep -q "func ${teste#*/}(" "$ARQUIVO"; }; then
+                echo "::error::Teste não encontrado: $teste"
+                exit 1
+              fi
+              FILTRO="$FILTRO -only-testing:OctoTests/$teste"
+            done
+          fi
+          echo "filtro=$FILTRO" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen (fast)
         env:
@@ -65,7 +91,7 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Pick iPhone 18 Pro Simulator (boot in background)
+      - name: Pick iPhone 18 Pro Simulator
         id: sim
         run: |
           SIM_UDID=$(python3 - <<'PY'
@@ -88,13 +114,18 @@ jobs:
           PY
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
-          # Ligar leva minutos no runner: vai em paralelo com a compilação.
-          xcrun simctl boot "$SIM_UDID" || true
 
-      # Destino genérico: compilar para o simulador escolhido fazia o xcodebuild ficar
-      # de 3 a 7 minutos parado esperando ele ligar.
+      # O simulador só liga depois que o xcodebuild arranca: ligando antes, o xcodebuild ficava de 3 a
+      # 5 minutos parado, sem compilar nada. Daí em diante os dois seguem em paralelo.
+      # Destino genérico: apontar para o simulador escolhido também fazia esperar por ele.
       - name: Build tests
         run: |
+          set -o pipefail
+          touch build.log
+          (
+            until grep -q "Command line invocation" build.log; do sleep 1; done
+            xcrun simctl boot "${{ steps.sim.outputs.udid }}"
+          ) >/dev/null 2>&1 &
           xcodebuild \
             -project Octo.xcodeproj \
             -scheme "$ESQUEMA" \
@@ -109,7 +140,7 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
             $PLAYERS $INTERFACE \
             $TESTAVEL \
-            build-for-testing
+            build-for-testing 2>&1 | tee build.log
 
       - name: Wait for Simulator
         run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
@@ -117,6 +148,8 @@ jobs:
       # Sem diagnóstico do sistema: coletá-lo depois de uma falha custa minutos.
       # Um teste travado é encerrado em 1 minuto em vez de segurar o job.
       - name: Run tests
+        env:
+          FILTRO: ${{ steps.escolha.outputs.filtro }}
         run: |
           set -o pipefail
           xcodebuild \
@@ -131,7 +164,7 @@ jobs:
             -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 60 \
             ARCHS=arm64 \
-            $PLAYERS $INTERFACE \
+            $FILTRO $INTERFACE \
             test-without-building | tee testes.log
 
       - name: Tabela de tempos
