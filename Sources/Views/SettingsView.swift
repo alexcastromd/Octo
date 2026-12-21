@@ -7,9 +7,6 @@ struct SettingsView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
-    @AppStorage(AppAccent.storageKey) private var accentRaw = AppAccent.system.rawValue
-    @AppStorage(PlayerBackgroundStyle.storageKey) private var playerBackgroundRaw = PlayerBackgroundStyle.blur.rawValue
-    @AppStorage("nowPlaying.albumColors") private var playerAlbumColors = true
     @AppStorage("libraryShowFileNames") private var showFileNames = false
 
     var body: some View {
@@ -26,33 +23,6 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                }
-
-                Section {
-                    AccentSwatchPicker(selection: $accentRaw)
-                } header: {
-                    Text("Cor de destaque")
-                } footer: {
-                    Text("Vale para o app inteiro. A cor de cada disco fica só no player, em “Cores do álbum” logo abaixo.")
-                }
-
-                // MARK: Tocando agora
-                Section {
-                    Picker(selection: $playerBackgroundRaw) {
-                        ForEach(PlayerBackgroundStyle.allCases) { style in
-                            Text(style.label).tag(style.rawValue)
-                        }
-                    } label: {
-                        SettingsRow(title: "Fundo", icon: "photo.fill", color: .indigo)
-                    }
-
-                    Toggle(isOn: $playerAlbumColors) {
-                        SettingsRow(title: "Cores do álbum", icon: "paintpalette.fill", color: .pink)
-                    }
-                } header: {
-                    Text("Tocando agora")
-                } footer: {
-                    Text("Com “Cores do álbum”, o player (barra de progresso, botões ativos, fila e brilho da capa) usa a cor de cada disco. O resto do app fica na cor de destaque.")
                 }
 
                 // MARK: Som

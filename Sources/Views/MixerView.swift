@@ -206,7 +206,7 @@ struct ChannelPresetButton: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 14)
                 .frame(height: 34)
-                .octoGlassTinted(hasEdits ? Color.accentColor : nil, in: Capsule())
+                .octoGlass(in: Capsule(), interactive: true)
         }
         .accessibilityLabel("Predefinições de canais")
         .accessibilityValue(active?.name ?? (hasEdits ? "Ajuste manual" : "Nenhuma"))

@@ -2,6 +2,7 @@ import AppIntents
 import CryptoKit
 import Foundation
 import Observation
+import os
 import UIKit
 
 @MainActor
@@ -17,7 +18,9 @@ final class OfflineManager {
     private(set) var albums: [AlbumGroup] = []
     /// Últimos álbuns (id → título) enviados para os atalhos da Siri; evita chamar
     /// `updateAppShortcutParameters()` quando nada na lista de álbuns mudou.
-    private var lastShortcutAlbumSignature: [String: String] = [:]
+    /// `nil` indica que os parâmetros ainda não foram enviados nesta sessão.
+    private var lastShortcutAlbumSignature: [String: String]?
+    @ObservationIgnored private var shortcutSyncTask: Task<Void, Never>?
     /// Faixas da biblioteca principal: sem as metades dos pares 7.1.4 do Cavernize, que só
     /// tocam juntas na aba 7.1.4 (aqui apareceriam em dobro, uma delas só com as alturas).
     private(set) var libraryTracks: [DriveItem] = []
@@ -30,6 +33,12 @@ final class OfflineManager {
     private(set) var surroundPairs: [Surround714Pair] = []
     private(set) var surroundAlbums: [Surround714Album] = []
     private(set) var surroundOrphans: [DriveItem] = []
+    private(set) var surroundPairByBaseID: [String: Surround714Pair] = [:]
+
+    /// Retorna o par 7.1.4 associado a uma faixa da Biblioteca, se houver.
+    func surroundPair(for track: DriveItem) -> Surround714Pair? {
+        surroundPairByBaseID[track.id]
+    }
     /// Músicas em stems ("[stems]" no nome) e seus álbuns: só no Estúdio, fora da Biblioteca.
     private(set) var stemsTracks: [StemsTrack] = []
     private(set) var stemsAlbums: [StemsAlbum] = []
@@ -160,7 +169,8 @@ final class OfflineManager {
     var duplicateGroups: [DuplicateGroup] {
         _ = libraryRevision
         if let duplicateCache { return duplicateCache }
-        let groups = DuplicateFinder.find(tracks: libraryTracks, pairs: surroundPairs)
+        let regularTracks = libraryTracks.filter { surroundPairByBaseID[$0.id] == nil }
+        let groups = DuplicateFinder.find(tracks: regularTracks, pairs: surroundPairs)
         duplicateCache = groups
         return groups
     }
@@ -191,7 +201,8 @@ final class OfflineManager {
     /// Aviso da última importação (Compartilhar → Octo, AirDrop, "+"): mostrado no topo da tela.
     var importNotice: ImportNotice?
 
-    private let fileManager = FileManager.default
+    private let fileManager: FileManager
+    private let shortcutUpdater: @MainActor () -> Void
     @ObservationIgnored private var activeTasks: [String: URLSessionDownloadTask] = [:]
     /// Ficha de cada download em andamento. Cancelar e baixar de novo rápido fazia a
     /// limpeza do download antigo apagar o progresso do novo, e um aviso de progresso
@@ -212,7 +223,7 @@ final class OfflineManager {
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
     /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
     /// e limpeza automática em avisos de memória.
-    @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDir)
+    @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDirURL)
     /// Varreduras em fila: duas varreduras ao mesmo tempo (ex.: vários envios Wi-Fi
     /// terminando juntos) liam a mesma lista antiga e a última apagava o que a outra achou.
     @ObservationIgnored private var scanChain: Task<Void, Never>?
@@ -268,22 +279,30 @@ final class OfflineManager {
         try? url.setResourceValues(values)
     }
 
+    /// Só o caminho, sem tocar no disco (para quem apenas lê, como o cache de capas).
+    private var appSupportDirURL: URL {
+        if let customAppSupportDir { return customAppSupportDir }
+        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Drive71Library", isDirectory: true)
+    }
+
     private var appSupportDir: URL {
-        let dir: URL
-        if let customAppSupportDir {
-            dir = customAppSupportDir
-        } else {
-            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            dir = base.appendingPathComponent("Drive71Library", isDirectory: true)
-        }
+        let dir = appSupportDirURL
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
     }
 
+    /// Caminho da pasta de capas sem `fileExists`/criação: o `ArtworkStore` só lê dela e
+    /// quem grava usa `artworkDir`, que cria a pasta. Assim a primeira consulta ao cache
+    /// (ex.: `restoreSession()` na abertura) não faz I/O síncrono na thread principal.
+    private var artworkDirURL: URL {
+        appSupportDirURL.appendingPathComponent("Artwork", isDirectory: true)
+    }
+
     private var artworkDir: URL {
-        let dir = appSupportDir.appendingPathComponent("Artwork", isDirectory: true)
+        let dir = artworkDirURL
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -300,6 +319,8 @@ final class OfflineManager {
         appSupportDir: URL? = nil,
         scanOnInit: Bool = true,
         accessTokenProvider: (@MainActor () async throws -> String)? = nil,
+        fileManager: FileManager = .default,
+        shortcutUpdater: @escaping @MainActor () -> Void = { OctoShortcuts.updateAppShortcutParameters() },
         fileCopier: @escaping @Sendable (URL, URL) throws -> Void = { src, dst in
             try LinkedFoldersManager.coordinatedCopy(from: src, to: dst)
         }
@@ -308,11 +329,12 @@ final class OfflineManager {
         self.customDocumentsDir = documentsDir
         self.customAppSupportDir = appSupportDir
         self.accessTokenProvider = accessTokenProvider
+        self.fileManager = fileManager
+        self.shortcutUpdater = shortcutUpdater
         self.fileCopier = fileCopier
         // Instalações antigas já têm a pasta: marca aqui também.
         Self.excludeFromBackup(driveDownloadsDir)
         loadIndex()
-        rebuildDerivedData()
         if scanOnInit {
             Task {
                 await scanDocumentsFolder()
@@ -327,15 +349,28 @@ final class OfflineManager {
             downloadedTracks.compactMap { t in t.localRelativePath.map { (t.id, $0) } },
             uniquingKeysWith: { a, _ in a }
         )
-        libraryTracks = downloadedTracks.filter {
-            !Surround714Library.isPairFile($0) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
-        }
         stemsTracks = StemsLibrary.tracks(from: downloadedTracks)
         stemsAlbums = StemsLibrary.albums(from: stemsTracks)
         let surround = Surround714Library.pairs(from: downloadedTracks)
         surroundPairs = surround.pairs
         surroundOrphans = surround.orphans
         surroundAlbums = Surround714Library.albums(from: surround.pairs)
+        surroundPairByBaseID = Dictionary(uniqueKeysWithValues: surround.pairs.map { ($0.base.id, $0) })
+        // Pares 7.1.4 entram naturalmente na Biblioteca usando o arquivo base como faixa de 12 canais;
+        // só Stems ficam no Estúdio.
+        let regularTracks = downloadedTracks.filter {
+            !Surround714Library.isPairFile($0) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
+        }
+        let surroundLibraryTracks: [DriveItem] = surround.pairs.compactMap { pair in
+            guard !hiddenTrackIDs.contains(pair.base.id) else { return nil }
+            var item = pair.base
+            item.channelCount = 12
+            if item.metaTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                item.metaTitle = pair.key
+            }
+            return item
+        }
+        libraryTracks = regularTracks + surroundLibraryTracks
         duplicateCache = nil
         albumArtistByTrackID = LibraryGrouping.albumArtists(for: libraryTracks)
         albums = LibraryGrouping.buildAlbums(from: libraryTracks, albumArtists: albumArtistByTrackID)
@@ -346,20 +381,34 @@ final class OfflineManager {
         libraryRevision &+= 1
         // Uma gêmea pode ter chegado (ou saído) com a faixa atual tocando.
         player?.refreshTwinLabel()
-        // Usa o tamanho já conhecido (Drive/varredura); só consulta o disco se faltar.
+        // Usa apenas o tamanho já conhecido em memória (sem I/O síncrono no disco);
+        // faixas sem tamanho preenchido são atualizadas na varredura em segundo plano.
         totalStorageBytes = downloadedTracks.reduce(0) { sum, item in
-            if let size = item.size, size > 0 { return sum + size }
-            guard let url = localURL(for: item),
-                  let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-                  let size = (attrs[.size] as? NSNumber)?.int64Value else { return sum }
-            return sum + size
+            sum + max(item.size ?? 0, 0)
         }
-        // Atualiza os parâmetros da Siri quando álbuns entram, saem ou mudam de nome.
-        let shortcutAlbums = Dictionary(albums.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
-        if shortcutAlbums != lastShortcutAlbumSignature {
-            lastShortcutAlbumSignature = shortcutAlbums
-            OctoShortcuts.updateAppShortcutParameters()
+        // Agenda a atualização dos parâmetros da Siri fora do caminho crítico de abertura.
+        syncAppShortcutsIfNeeded()
+    }
+
+    /// Atualiza os parâmetros da Siri de forma assíncrona apenas quando a lista de álbuns
+    /// mudou ou ainda não foi enviada nesta sessão. Chamadas repetidas antes da execução
+    /// (ex.: `OfflineManager.init` + `OctoApp.onAppear`) são coalescidas em uma única chamada.
+    func syncAppShortcutsIfNeeded() {
+        let signature = currentShortcutAlbumSignature()
+        guard signature != lastShortcutAlbumSignature else { return }
+        guard shortcutSyncTask == nil else { return }
+        shortcutSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.shortcutSyncTask = nil
+            let latest = self.currentShortcutAlbumSignature()
+            guard latest != self.lastShortcutAlbumSignature else { return }
+            self.lastShortcutAlbumSignature = latest
+            self.shortcutUpdater()
         }
+    }
+
+    private func currentShortcutAlbumSignature() -> [String: String] {
+        Dictionary(albums.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: - Artwork Lookup
@@ -396,17 +445,7 @@ final class OfflineManager {
         return color
     }
 
-    /// Cor de fundo da capa (média da imagem), calculada uma vez por arquivo de capa.
-    /// Antes a tela do álbum refazia a conta a cada redesenho (a cada play/pause).
-    func artworkTint(for filename: String?) -> UIColor? {
-        guard let filename, !filename.isEmpty else { return nil }
-        if let cached = artworkTintCache[filename] { return cached.color }
-        let color = ArtworkTint.color(from: artworkImage(for: filename, size: .thumb))
-        artworkTintCache[filename] = TintEntry(color: color)
-        return color
-    }
-
-    /// Tira do cache todas as versões (tamanhos e cor) de uma capa apagada ou regravada.
+    /// Tira do cache todas as versões de uma capa apagada ou regravada.
     private func forgetArtwork(_ filename: String) {
         artworkStore.remove(filename: filename)
         artworkTintCache[filename] = nil
@@ -441,6 +480,44 @@ final class OfflineManager {
 
     /// Pasta da v1.0: verificada uma vez (antes, cada linha da lista do Drive consultava o disco).
     @ObservationIgnored private lazy var hasLegacyFolder: Bool = fileManager.fileExists(atPath: legacyFolder.path)
+
+    private struct LocalImportCandidate: Sendable {
+        let id: String
+        let relativePath: String?
+        let fileExtension: String
+    }
+
+    /// Verifica fora da thread principal quais importações locais ainda existem no disco.
+    /// Devolve os IDs cujos arquivos sumiram (usado para limpar a fila restaurada após o launch).
+    func missingLocalImportIDs(in items: [DriveItem]) async -> Set<String> {
+        var seen = Set<String>()
+        var candidates: [LocalImportCandidate] = []
+        for item in items where item.isLocalImport && seen.insert(item.id).inserted {
+            let rel = item.localRelativePath ?? relativePathByDriveID[item.id]
+            let ext = item.fileExtension.isEmpty ? "flac" : item.fileExtension
+            candidates.append(LocalImportCandidate(id: item.id, relativePath: rel, fileExtension: ext))
+        }
+        guard !candidates.isEmpty else { return [] }
+        let docsDir = documentsDir
+        let legacyDir = legacyFolder
+        return await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let checkLegacy = fm.fileExists(atPath: legacyDir.path)
+            var missing = Set<String>()
+            for entry in candidates {
+                if let rel = entry.relativePath {
+                    let url = docsDir.appendingPathComponent(rel)
+                    if fm.fileExists(atPath: url.path) { continue }
+                }
+                if checkLegacy {
+                    let legacy = legacyDir.appendingPathComponent("\(entry.id).\(entry.fileExtension)")
+                    if fm.fileExists(atPath: legacy.path) { continue }
+                }
+                missing.insert(entry.id)
+            }
+            return missing
+        }.value
+    }
 
     /// Consulta o índice em memória (sem disco). Chamado para cada linha da lista do Drive
     /// a cada redesenho; o índice é conferido com o disco ao abrir o app e em cada varredura.
@@ -586,6 +663,9 @@ final class OfflineManager {
         for idx in updated.indices {
             let stored = updated[idx].size ?? 0
             let onDisk = updated[idx].localRelativePath.flatMap { sizeByPath[$0] } ?? 0
+            if stored <= 0, onDisk > 0 {
+                updated[idx].size = onDisk
+            }
             let replaced = stored > 0 && onDisk > 0 && stored != onDisk
             if (updated[idx].metadataVersion ?? 0) < Self.currentMetadataVersion || replaced,
                let url = localURL(for: updated[idx]) {
@@ -1179,7 +1259,14 @@ final class OfflineManager {
     func delete(_ requested: [DriveItem]) {
         guard !requested.isEmpty else { return }
         // A lista do Drive passa o item "cru" (sem capa/caminho): usa o registro da biblioteca.
-        let items = requested.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
+        // Se for a faixa base de um par 7.1.4, apaga também o arquivo de alturas.
+        var expanded = requested
+        for r in requested {
+            if let pair = surroundPairByBaseID[r.id], !expanded.contains(where: { $0.id == pair.heights.id }) {
+                expanded.append(pair.heights)
+            }
+        }
+        let items = expanded.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
         let ids = Set(items.map(\.id))
         for item in items {
             if let url = localURL(for: item) {
@@ -1425,7 +1512,9 @@ final class OfflineManager {
             downloadedTracks = []
             return
         }
-        downloadedTracks = items.filter { localURL(for: $0) != nil }.map { item in
+        // Não checa `fileExists` por faixa na abertura: a reconciliação assíncrona em
+        // `scanDocumentsFolder()` remove arquivos apagados fora do app após o primeiro frame.
+        downloadedTracks = items.map { item in
             // Reaplica as edições: corrige faixas gravadas antes com número "0".
             var fixed = item
             fixed.applyUserEdits()
@@ -1457,6 +1546,10 @@ final class OfflineManager {
     }
 
     #if DEBUG
+    func waitForShortcutSyncForTesting() async {
+        await shortcutSyncTask?.value
+    }
+
     /// Popula uma biblioteca sintética em memória com capas geradas por código (apenas para
     /// screenshots e hierarquias no Simulador via `-uiTestDemoLibrary`).
     func loadUITestDemoLibrary() {
@@ -1602,8 +1695,15 @@ private final class LibraryIndexWriter: @unchecked Sendable {
             let job = pending
             pending = nil
             lock.unlock()
-            guard let job, let data = try? JSONEncoder().encode(job.tracks) else { return }
-            try? data.write(to: job.url, options: .atomic)
+            guard let job else { return }
+            // Sem o índice a biblioteca reabre sem as edições e faixas novas: falha
+            // (ex.: disco cheio) precisa ficar registrada, não sumir num `try?`.
+            do {
+                let data = try JSONEncoder().encode(job.tracks)
+                try data.write(to: job.url, options: .atomic)
+            } catch {
+                Logger.storage.error("Falha ao gravar o índice da biblioteca: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

@@ -5,12 +5,15 @@ struct ContentView: View {
     @Environment(AudioPlayerManager.self) private var player
     @Environment(Surround714Player.self) private var surround714
     @Environment(StemsPlayer.self) private var stems
-    @AppStorage(PlayerBackgroundStyle.storageKey) private var playerBackgroundRaw = PlayerBackgroundStyle.blur.rawValue
-    /// Liga o mini player à tela cheia: ela abre crescendo dele e fecha puxando para baixo.
-    @Namespace private var playerZoom
-    @State private var showNowPlaying = false
-    @State private var show714Player = false
-    @State private var showStemsPlayer = false
+    @Environment(OfflineManager.self) private var offline
+    /// Player de tela cheia aberto (nil = só o mini player). Ver `PlayerPresentation.swift`.
+    @State private var openPlayer: FullPlayerKind?
+    /// 0 = do tamanho do mini player, 1 = tela cheia. Animado pela mola e seguido pelo dedo.
+    @State private var playerProgress: CGFloat = 0
+    /// Aberto e parado: só aí as abas por baixo saem do VoiceOver e a barra de status fica clara.
+    @State private var playerSettled = false
+    /// Onde o mini player está: o player cresce direto dele e encolhe de volta para ele.
+    @State private var miniFrame: CGRect = .zero
     @State private var selectedTab = 0
     /// Aba pedida por um atalho ("Abrir o Estúdio"), lida ao abrir e quando muda.
     @AppStorage(PendingTab.key) private var pendingTab = -1
@@ -24,8 +27,7 @@ struct ContentView: View {
             }
             Tab("Estúdio", systemImage: "slider.horizontal.3", value: 3) {
                 Surround714View(
-                    onOpen714Player: { show714Player = true },
-                    onOpenStemsPlayer: { showStemsPlayer = true }
+                    onOpenStemsPlayer: { presentPlayer(.stems) }
                 )
             }
             Tab("Ajustes", systemImage: "gearshape", value: 2) {
@@ -44,7 +46,55 @@ struct ContentView: View {
         .modifier(PlayerTabAccessoryModifier(isEnabled: hasActiveTrack) { accessory })
         .tabBarMinimizeBehavior(.onScrollDown)
         // A aba Estúdio é sempre escura (como entrar numa sala de mixagem); as outras seguem o sistema.
-        .preferredColorScheme(selectedTab == 3 ? .dark : nil)
+        // Quando o player está aberto e parado (cobrindo 100% da tela), força modo escuro para a barra
+        // de status ficar branca sem alterar a aparência das abas durante a animação.
+        .preferredColorScheme(selectedTab == 3 || playerSettled ? .dark : nil)
+        .accessibilityHidden(playerSettled)
+    }
+
+    private func presentPlayer(_ kind: FullPlayerKind) {
+        guard openPlayer == nil else {
+            openPlayer = kind
+            return
+        }
+        playerSettled = false
+        playerProgress = 0
+        openPlayer = kind
+        // Um ciclo depois: a camada entra no tamanho exato do mini player e só então a mola expande.
+        Task { @MainActor in
+            animatePlayer(to: 1)
+        }
+    }
+
+    private func closePlayer() {
+        animatePlayer(to: 0)
+    }
+
+    private func animatePlayer(to target: CGFloat) {
+        playerSettled = false
+        withAnimation(PlayerExpandMotion.spring) {
+            playerProgress = target
+        } completion: {
+            // Outro toque ou arrasto pode ter mudado o destino no meio do caminho.
+            guard playerProgress == target else { return }
+            if target == 0 {
+                openPlayer = nil
+            } else {
+                playerSettled = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fullPlayer(_ kind: FullPlayerKind) -> some View {
+        switch kind {
+        case .surround714:
+            Surround714PlayerView()
+        case .stems:
+            StemsPlayerView()
+        case .nowPlaying:
+            NowPlayingView()
+        }
     }
 
     private var hasActiveTrack: Bool {
@@ -55,16 +105,17 @@ struct ContentView: View {
 
     @ViewBuilder
     private var accessory: some View {
-        if surround714.isFrontmost, let pair = surround714.current {
-            Surround714MiniBar(pair: pair) { show714Player = true }
-                .playerZoomSource(playerZoom)
-        } else if stems.isFrontmost, let track = stems.current {
-            StemsMiniBar(track: track) { showStemsPlayer = true }
-                .playerZoomSource(playerZoom)
-        } else if let track = player.currentTrack {
-            MiniPlayerBar(track: track) { showNowPlaying = true }
-                .playerZoomSource(playerZoom)
+        ZStack {
+            if surround714.isFrontmost, let pair = surround714.current {
+                Surround714MiniBar(pair: pair) { presentPlayer(.surround714) }
+            } else if stems.isFrontmost, let track = stems.current {
+                StemsMiniBar(track: track) { presentPlayer(.stems) }
+            } else if let track = player.currentTrack {
+                MiniPlayerBar(track: track) { presentPlayer(.nowPlaying) }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { miniFrame = $0 }
     }
 
     private func openPendingTab() {
@@ -75,34 +126,33 @@ struct ContentView: View {
 
     var body: some View {
         tabs
-        .onAppear(perform: openPendingTab)
-        .onChange(of: pendingTab) { _, _ in openPendingTab() }
-        // Aviso de importação (Compartilhar → Octo, AirDrop, "+"): antes não havia retorno nenhum.
-        .overlay(alignment: .top) { ImportNoticeBanner() }
-        .fullScreenCover(isPresented: $show714Player) {
-            NavigationStack {
-                Surround714PlayerView()
+            .onAppear(perform: openPendingTab)
+            .onChange(of: pendingTab) { _, _ in openPendingTab() }
+            // Player de tela cheia por cima das abas: expande direto do mini player sem dar zoom out no fundo.
+            .overlay {
+                if let kind = openPlayer {
+                    ExpandingPlayerOverlay(
+                        progress: playerProgress,
+                        miniFrame: miniFrame,
+                        onDragBegan: { playerSettled = false },
+                        onDrag: { value in
+                            // Segue o dedo sem mola; pega o player até no meio da animação.
+                            var instant = Transaction()
+                            instant.disablesAnimations = true
+                            withTransaction(instant) { playerProgress = min(max(value, 0), 1) }
+                        },
+                        onDragEnded: { close in animatePlayer(to: close ? 0 : 1) }
+                    ) {
+                        fullPlayer(kind)
+                            .environment(\.colorScheme, .dark)
+                            .environment(\.closeFullPlayer, closePlayer)
+                    }
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { closePlayer() }
+                }
             }
-            .playerZoomCover(playerZoom)
-            .octoDarkPlayer()
-        }
-        .fullScreenCover(isPresented: $showStemsPlayer) {
-            NavigationStack {
-                StemsPlayerView()
-            }
-            .playerZoomCover(playerZoom)
-            .octoDarkPlayer()
-        }
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NavigationStack {
-                NowPlayingView()
-            }
-            .playerZoomCover(playerZoom)
-            // "Capa desfocada" e "Cor do álbum" são fundos escuros; só o "Simples" segue o modo do sistema.
-            .octoDarkPlayer((PlayerBackgroundStyle(rawValue: playerBackgroundRaw) ?? .blur) != .plain)
-            // Com o player aberto o aviso de importação ficaria escondido atrás dele.
+            // Aviso de importação (Compartilhar → Octo, AirDrop, "+"): antes não havia retorno nenhum.
             .overlay(alignment: .top) { ImportNoticeBanner() }
-        }
     }
 }
 
@@ -145,6 +195,7 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
 
                     Spacer(minLength: 4)
                 }
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -181,6 +232,7 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
             }
         }
         .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Capsule())
     }
 }

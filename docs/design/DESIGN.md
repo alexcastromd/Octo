@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-21T00:23:53+00:00`
+- **Gerado em:** `2026-12-21T01:03:54+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -78,9 +78,9 @@ Cor personalizada padrão: `#FF2D55`.
 | `.caption.weight(.semibold)` | 11 |
 | `.subheadline` | 10 |
 | `.headline` | 9 |
+| `.body.weight(.medium)` | 7 |
 | `.title3.weight(.bold)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
-| `.body.weight(.medium)` | 6 |
 | `.caption2.weight(.bold)` | 6 |
 | `.body` | 5 |
 | `.caption2.weight(.semibold)` | 5 |
@@ -97,7 +97,7 @@ Cor personalizada padrão: `#FF2D55`.
 | `.title` | 2 |
 | `.system(size: 14, weight: .semibold)` | 2 |
 
-Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **104** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **103** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -156,11 +156,11 @@ Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **
 | `ChannelPresetButton` | View | `Sources/Views/MixerView.swift:118` | Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição, |
 | `ChannelStripRow` | View | `Sources/Views/MixerView.swift:244` | — |
 | `NowPlayingView` | View | `Sources/Views/NowPlayingView.swift:5` | — |
-| `ListeningModeBadge` | View | `Sources/Views/NowPlayingView.swift:460` | Selo do modo de escuta abaixo do título: preenchido na cor do álbum quando o som é |
-| `SleekScrubBar` | View | `Sources/Views/NowPlayingView.swift:472` | — |
-| `AudioSignalInspectorSheet` | View | `Sources/Views/NowPlayingView.swift:565` | "Sinal de áudio": o que você está ouvindo, em linguagem simples primeiro, e o técnico |
-| `SignalHero` | View | `Sources/Views/NowPlayingView.swift:766` | O que está tocando agora, em uma palavra grande e uma frase (topo do "Sinal de áudio"). |
-| `SpatialModePicker` | View | `Sources/Views/NowPlayingView.swift:882` | Seletor Espacial \| Estéreo: mostra qual está valendo (o botão antigo mostrava só um nome |
+| `ListeningModeBadge` | View | `Sources/Views/NowPlayingView.swift:471` | Selo do modo de escuta abaixo do título: preenchido na cor do álbum quando o som é |
+| `SleekScrubBar` | View | `Sources/Views/NowPlayingView.swift:483` | — |
+| `AudioSignalInspectorSheet` | View | `Sources/Views/NowPlayingView.swift:576` | "Sinal de áudio": o que você está ouvindo, em linguagem simples primeiro, e o técnico |
+| `SignalHero` | View | `Sources/Views/NowPlayingView.swift:777` | O que está tocando agora, em uma palavra grande e uma frase (topo do "Sinal de áudio"). |
+| `SpatialModePicker` | View | `Sources/Views/NowPlayingView.swift:893` | Seletor Espacial \| Estéreo: mostra qual está valendo (o botão antigo mostrava só um nome |
 | `OctoTintedGlassModifier` | ViewModifier | `Sources/Views/OctoStyle.swift:19` | Aplica um único `.glassEffect` sem ramificações estruturais, preservando a identidade |
 | `OctoGlassContainer` | View | `Sources/Views/OctoStyle.swift:43` | Agrupa elementos de vidro vizinhos: as bordas se fundem e a troca de estado anima. |
 | `ChannelStageView` | View | `Sources/Views/OctoStyle.swift:77` | — |
@@ -179,6 +179,7 @@ Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **
 | `PlayerProgressSection` | View | `Sources/Views/PlayerChrome.swift:5` | Barra de progresso compartilhada pelos players em tela cheia. |
 | `PlayerTransportControls` | View | `Sources/Views/PlayerChrome.swift:45` | Linha de transporte compartilhada pelos players em tela cheia (anterior, play/pausa, próxima). |
 | `StudioPanelBar` | View | `Sources/Views/PlayerChrome.swift:123` | Barra de vidro de baixo dos players em tela cheia: saída (AirPlay) à esquerda e o seletor |
+| `PlayerGrabber` | View | `Sources/Views/PlayerChrome.swift:213` | Grabber do topo dos players de tela cheia (como no app Música). Substitui a barra de |
 | `PlayerFormatBadge` | View | `Sources/Views/PlayerFormatBadge.swift:5` | Selo do formato embaixo do título nos players do Estúdio ("7.1.4 · 12 canais", "Stems"). |
 | `GlassBadgeLabel` | View | `Sources/Views/PlayerFormatBadge.swift:18` | Conteúdo dos selos de vidro: ícone na cor de destaque, título e um detalhe mais apagado. |
 | `GlassSegmented` | View | `Sources/Views/PlayerFormatBadge.swift:56` | Seletor de duas (ou mais) opções em vidro, igual ao "Capa \| Palco" da barra de baixo: |
@@ -200,10 +201,10 @@ Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:168` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:204` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |
 | `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:8` | Player dos stems com a mesma cara do "Tocando agora": capa desfocada no fundo, título, |
-| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:175` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
-| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:209` | — |
-| `StemsLevelsSheet` | View | `Sources/Stems/StemsViews.swift:309` | Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…). |
-| `StemLevelRow` | View | `Sources/Stems/StemsViews.swift:373` | Linha de volume de um stem: ícone, nome e porcentagem em cima; slider nativo com |
+| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:167` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
+| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:201` | — |
+| `StemsLevelsSheet` | View | `Sources/Stems/StemsViews.swift:301` | Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…). |
+| `StemLevelRow` | View | `Sources/Stems/StemsViews.swift:365` | Linha de volume de um stem: ícone, nome e porcentagem em cima; slider nativo com |
 
 ## 7. Capturas e árvores de acessibilidade
 

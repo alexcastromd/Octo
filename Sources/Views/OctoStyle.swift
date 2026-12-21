@@ -7,36 +7,6 @@ extension View {
     func octoGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     }
-
-    /// Vidro tingido quando há cor; vidro normal quando não há.
-    func octoGlassTinted<S: Shape>(_ tint: Color?, in shape: S, interactive: Bool = true) -> some View {
-        modifier(OctoTintedGlassModifier(tint: tint, shape: shape, interactive: interactive))
-    }
-}
-
-/// Aplica um único `.glassEffect` sem ramificações estruturais, preservando a identidade
-/// da view quando a cor de destaque muda e resolvendo cores dinâmicas pelo ambiente.
-private struct OctoTintedGlassModifier<S: Shape>: ViewModifier {
-    let tint: Color?
-    let shape: S
-    let interactive: Bool
-    @Environment(\.self) private var environment
-
-    private var glass: Glass {
-        var style: Glass = .regular
-        if let tint {
-            let resolved = ArtworkTint.resolvedSRGB(tint, in: environment)
-            style = style.tint(resolved.opacity(0.45))
-        }
-        if interactive {
-            style = style.interactive()
-        }
-        return style
-    }
-
-    func body(content: Content) -> some View {
-        content.glassEffect(glass, in: shape)
-    }
 }
 
 /// Agrupa elementos de vidro vizinhos: as bordas se fundem e a troca de estado anima.
