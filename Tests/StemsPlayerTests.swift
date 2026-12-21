@@ -1374,4 +1374,214 @@ final class StemsPlayerTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(volume(for: compTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
         }
     }
+
+    // MARK: - Metadata pre-filtering & off-main stems loading
+
+    private func makeManifestText(groupNames: [String]) throws -> (StemsManifest, String) {
+        let groups = groupNames.enumerated().map { i, name in
+            StemsManifest.Group(
+                nome: name,
+                stems: [StemsManifest.Stem(id: "stem-\(i)", nome: name, faixa: i, db: nil)]
+            )
+        }
+        let manifest = StemsManifest(versao: 1, grupos: groups, descartados: nil)
+        let encoded = try JSONEncoder().encode(manifest)
+        return (manifest, StemsManifest.prefix + String(decoding: encoded, as: UTF8.self))
+    }
+
+    private func makeMetadataItem(
+        identifier: AVMetadataIdentifier? = nil,
+        keySpace: AVMetadataKeySpace? = nil,
+        key: AVMetadataKey? = nil,
+        value: String
+    ) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        if let identifier {
+            item.identifier = identifier
+        }
+        if let keySpace {
+            item.keySpace = keySpace
+        }
+        if let key {
+            item.key = key.rawValue as NSString
+        }
+        item.value = value as NSString
+        return item
+    }
+
+    private func makeTemporarySilentWAV() throws -> URL {
+        let sampleRate: UInt32 = 8_000
+        let channels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let sampleCount: UInt32 = 800
+        let blockAlign = channels * (bitsPerSample / 8)
+        let byteRate = sampleRate * UInt32(blockAlign)
+        let dataSize = sampleCount * UInt32(blockAlign)
+        let riffChunkSize = 36 + dataSize
+
+        var data = Data()
+        data.reserveCapacity(44 + Int(dataSize))
+        func appendLE<T: FixedWidthInteger>(_ value: T) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+
+        data.append(contentsOf: "RIFF".utf8)
+        appendLE(riffChunkSize)
+        data.append(contentsOf: "WAVE".utf8)
+        data.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(channels)
+        appendLE(sampleRate)
+        appendLE(byteRate)
+        appendLE(blockAlign)
+        appendLE(bitsPerSample)
+        data.append(contentsOf: "data".utf8)
+        appendLE(dataSize)
+        data.append(Data(count: Int(dataSize)))
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("octo-stems-test-\(UUID().uuidString).wav")
+        try data.write(to: url)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return url
+    }
+
+    func testManifestLoadPrioritizesDescriptionTagsOverEarlierNonDescriptionTags() async throws {
+        let (_, otherText) = try makeManifestText(groupNames: ["Outro A", "Outro B"])
+        let (descriptionManifest, descriptionText) = try makeManifestText(groupNames: ["Voz", "Bateria"])
+
+        let nonDescriptionItem = makeMetadataItem(
+            identifier: .commonIdentifierTitle,
+            value: otherText
+        )
+
+        let descriptionCandidates: [AVMetadataItem] = [
+            makeMetadataItem(identifier: .iTunesMetadataDescription, value: descriptionText),
+            makeMetadataItem(identifier: .commonIdentifierDescription, value: descriptionText),
+            makeMetadataItem(identifier: .quickTimeMetadataDescription, value: descriptionText),
+            makeMetadataItem(keySpace: .common, key: .commonKeyDescription, value: descriptionText)
+        ]
+
+        for descriptionItem in descriptionCandidates {
+            let loaded = await StemsManifest.load(
+                fromMetadataItems: [nonDescriptionItem, descriptionItem],
+                audioTrackCount: 2
+            )
+            XCTAssertEqual(loaded, descriptionManifest)
+        }
+    }
+
+    func testManifestLoadSkipsArtworkItems() async throws {
+        let (_, manifestText) = try makeManifestText(groupNames: ["Voz", "Baixo"])
+
+        let artworkItems: [AVMetadataItem] = [
+            makeMetadataItem(identifier: .commonIdentifierArtwork, value: manifestText),
+            makeMetadataItem(identifier: .iTunesMetadataCoverArt, value: manifestText),
+            makeMetadataItem(keySpace: .common, key: .commonKeyArtwork, value: manifestText)
+        ]
+
+        let loaded = await StemsManifest.load(fromMetadataItems: artworkItems, audioTrackCount: 2)
+        XCTAssertEqual(loaded, StemsManifest.fallback(audioTrackCount: 2))
+    }
+
+    func testManifestLoadFallsBackToNonDescriptionTagWhenDescriptionHasNoManifest() async throws {
+        let (_, artworkText) = try makeManifestText(groupNames: ["Capa A", "Capa B"])
+        let (fallbackTagManifest, fallbackTagText) = try makeManifestText(groupNames: ["Guitarras", "Teclado"])
+
+        let items: [AVMetadataItem] = [
+            makeMetadataItem(identifier: .iTunesMetadataCoverArt, value: artworkText),
+            makeMetadataItem(identifier: .iTunesMetadataDescription, value: "Descrição comum sem manifesto"),
+            makeMetadataItem(identifier: .iTunesMetadataUserComment, value: fallbackTagText)
+        ]
+
+        let loaded = await StemsManifest.load(fromMetadataItems: items, audioTrackCount: 2)
+        XCTAssertEqual(loaded, fallbackTagManifest)
+    }
+
+    func testLoadStemsRunsOffMainActorAndBuildsComposition() async throws {
+        let wavURL = try makeTemporarySilentWAV()
+        let track = makeTrack(title: "Faixa Off-Main")
+
+        let observedMainThread = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        let loaded = try await StemsPlayer.loadStems(for: track, from: wavURL) { _ in
+            observedMainThread.withLock { $0 = Thread.isMainThread }
+        }
+
+        XCTAssertEqual(observedMainThread.withLock { $0 }, false)
+        XCTAssertEqual(loaded.track.id, track.id)
+        XCTAssertEqual(loaded.compositionTracks.count, 1)
+        XCTAssertEqual(loaded.manifest, StemsManifest.fallback(audioTrackCount: 1))
+        XCTAssertGreaterThan(loaded.duration, 0)
+        XCTAssertNil(loaded.warning)
+    }
+
+    func testLoadStemsCancelsDuringOffMainCompositionLoading() async throws {
+        let wavURL = try makeTemporarySilentWAV()
+        let track = makeTrack(title: "Faixa Cancelada")
+
+        // 1. Tarefa já cancelada antes de iniciar.
+        let preCancelledTask = Task<StemsPlayer.LoadedStems, Error> {
+            try await StemsPlayer.loadStems(for: track, from: wavURL)
+        }
+        preCancelledTask.cancel()
+        do {
+            _ = try await preCancelledTask.value
+            XCTFail("Esperava CancellationError para tarefa pré-cancelada.")
+        } catch is CancellationError {
+            // Esperado.
+        }
+
+        // 2. Cancelamento durante a inserção de faixas fora da main actor.
+        let (readyStream, readyContinuation) = AsyncStream<Void>.makeStream()
+        let taskBox = OSAllocatedUnfairLock<Task<StemsPlayer.LoadedStems, Error>?>(initialState: nil)
+        defer { taskBox.withLock { $0 = nil } }
+        let invokedBeforeInsert = OSAllocatedUnfairLock(initialState: false)
+
+        let task = Task<StemsPlayer.LoadedStems, Error> {
+            for await _ in readyStream { break }
+            return try await StemsPlayer.loadStems(for: track, from: wavURL) { _ in
+                invokedBeforeInsert.withLock { $0 = true }
+                taskBox.withLock { $0?.cancel() }
+            }
+        }
+        taskBox.withLock { $0 = task }
+        readyContinuation.yield()
+        readyContinuation.finish()
+
+        do {
+            _ = try await task.value
+            XCTFail("Esperava CancellationError ao cancelar durante a montagem da composição.")
+        } catch is CancellationError {
+            XCTAssertTrue(invokedBeforeInsert.withLock { $0 })
+        }
+    }
+
+    func testPartialLoadWarningMessagesAndNonisolatedAccess() async {
+        let stem1 = StemsManifest.Stem(id: "s1", nome: "Voz", faixa: 0, db: nil)
+        let stem2 = StemsManifest.Stem(id: "s2", nome: "Bateria", faixa: 1, db: nil)
+        let stem3 = StemsManifest.Stem(id: "s3", nome: "Baixo", faixa: 2, db: nil)
+        let stem4 = StemsManifest.Stem(id: "s4", nome: "Guitarra", faixa: 3, db: nil)
+
+        let results = await Task.detached {
+            (
+                none: StemsPlayer.partialLoadWarning(for: [], failedTrackCount: 0),
+                oneStem: StemsPlayer.partialLoadWarning(for: [stem1], failedTrackCount: 1),
+                twoStems: StemsPlayer.partialLoadWarning(for: [stem1, stem2], failedTrackCount: 2),
+                fourStems: StemsPlayer.partialLoadWarning(for: [stem1, stem2, stem3, stem4], failedTrackCount: 4),
+                oneTrack: StemsPlayer.partialLoadWarning(for: [], failedTrackCount: 1),
+                threeTracks: StemsPlayer.partialLoadWarning(for: [], failedTrackCount: 3)
+            )
+        }.value
+
+        XCTAssertNil(results.none)
+        XCTAssertEqual(results.oneStem, "1 stem não pôde ser carregado e foi ocultado (Voz).")
+        XCTAssertEqual(results.twoStems, "2 stems não puderam ser carregados e foram ocultados (Voz, Bateria).")
+        XCTAssertEqual(results.fourStems, "4 stems não puderam ser carregados e foram ocultados (Voz, Bateria, Baixo…).")
+        XCTAssertEqual(results.oneTrack, "1 faixa de áudio não pôde ser carregada.")
+        XCTAssertEqual(results.threeTracks, "3 faixas de áudio não puderam ser carregadas.")
+    }
 }

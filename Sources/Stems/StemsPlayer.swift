@@ -764,7 +764,10 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             if let customAssetLoader {
                 loaded = try await customAssetLoader(track)
             } else {
-                loaded = try await defaultLoad(track)
+                guard let url = offline?.localURL(for: track.item) else {
+                    throw LoadError.message("O arquivo desta música não está no iPhone.")
+                }
+                loaded = try await Self.loadStems(for: track, from: url)
             }
             guard !Task.isCancelled else { return }
             commitReady(loaded, autoplay: autoplay, resumeAt: resumeAt)
@@ -776,17 +779,25 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         }
     }
 
-    private func defaultLoad(_ track: StemsTrack) async throws -> LoadedStems {
-        guard let url = offline?.localURL(for: track.item) else {
-            throw LoadError.message("O arquivo desta música não está no iPhone.")
-        }
+    /// Carrega faixas, duração e metadados em paralelo e monta a AVMutableComposition fora da
+    /// main actor para não travar a interface ao abrir músicas com 20–30 stems.
+    nonisolated static func loadStems(
+        for track: StemsTrack,
+        from url: URL,
+        onBeforeInsertTrack: (@Sendable (Int) -> Void)? = nil
+    ) async throws -> LoadedStems {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: url)
+        async let audioTracksTask = asset.loadTracks(withMediaType: .audio)
+        async let assetDurationTask = asset.load(.duration)
+        async let metadataTask = asset.load(.metadata)
+
         let audioTracks: [AVAssetTrack]
         let assetDuration: CMTime
         do {
-            audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            audioTracks = try await audioTracksTask
             try Task.checkCancellation()
-            assetDuration = try await asset.load(.duration)
+            assetDuration = try await assetDurationTask
             try Task.checkCancellation()
         } catch is CancellationError {
             throw CancellationError()
@@ -797,7 +808,18 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         guard !audioTracks.isEmpty else {
             throw LoadError.message("Este arquivo não tem faixas de áudio.")
         }
-        let manifest = await StemsManifest.load(from: asset, audioTrackCount: audioTracks.count)
+
+        let manifest: StemsManifest
+        do {
+            let metadataItems = try await metadataTask
+            try Task.checkCancellation()
+            manifest = await StemsManifest.load(fromMetadataItems: metadataItems, audioTrackCount: audioTracks.count)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            manifest = StemsManifest.fallback(audioTrackCount: audioTracks.count)
+        }
         try Task.checkCancellation()
 
         // Insere na composição apenas as faixas de áudio referenciadas pelo manifesto validado,
@@ -807,6 +829,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         var failedTrackCount = 0
         let range = CMTimeRange(start: .zero, duration: assetDuration)
         for i in manifest.referencedTrackIndices(audioTrackCount: audioTracks.count) {
+            onBeforeInsertTrack?(i)
+            try Task.checkCancellation()
             let source = audioTracks[i]
             guard let target = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
                 failedTrackCount += 1
@@ -820,6 +844,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
                 failedTrackCount += 1
             }
         }
+        try Task.checkCancellation()
         let (prunedManifest, failedStems) = manifest.pruning(toAvailableTrackIndices: Set(tracks.keys))
         guard !tracks.isEmpty, !prunedManifest.grupos.isEmpty else {
             throw LoadError.message("Não foi possível montar os stems desta música.")
@@ -838,7 +863,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         )
     }
 
-    static func partialLoadWarning(for failedStems: [StemsManifest.Stem], failedTrackCount: Int) -> String? {
+    nonisolated static func partialLoadWarning(for failedStems: [StemsManifest.Stem], failedTrackCount: Int) -> String? {
         if !failedStems.isEmpty {
             let count = failedStems.count
             let names = failedStems.prefix(3).map(\.nome).joined(separator: ", ")

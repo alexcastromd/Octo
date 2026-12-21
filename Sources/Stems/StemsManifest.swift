@@ -30,17 +30,74 @@ struct StemsManifest: Codable, Equatable {
 
     static let prefix = "OCTO-STEMS "
 
+    private static let descriptionIdentifiers: Set<AVMetadataIdentifier> = [
+        .iTunesMetadataDescription,
+        .commonIdentifierDescription,
+        .quickTimeMetadataDescription
+    ]
+
+    private static let artworkIdentifiers: Set<AVMetadataIdentifier> = [
+        .commonIdentifierArtwork,
+        .iTunesMetadataCoverArt
+    ]
+
+    private static func isDescriptionItem(_ item: AVMetadataItem) -> Bool {
+        if let identifier = item.identifier, descriptionIdentifiers.contains(identifier) {
+            return true
+        }
+        return item.commonKey == .commonKeyDescription
+    }
+
+    private static func isArtworkItem(_ item: AVMetadataItem) -> Bool {
+        if let identifier = item.identifier, artworkIdentifiers.contains(identifier) {
+            return true
+        }
+        return item.commonKey == .commonKeyArtwork
+    }
+
     /// Lê o manifesto do arquivo. Sem manifesto (arquivo feito por outra ferramenta),
     /// cada faixa de áudio vira um grupo próprio, para a música ainda poder ser mixada.
     static func load(from asset: AVAsset, audioTrackCount: Int) async -> StemsManifest {
-        if let items = try? await asset.load(.metadata) {
-            for item in items {
-                guard let text = try? await item.load(.stringValue) else { continue }
-                if let manifest = decode(from: text, audioTrackCount: audioTrackCount) {
-                    return manifest
-                }
+        guard let items = try? await asset.load(.metadata) else {
+            return fallback(audioTrackCount: audioTrackCount)
+        }
+        return await load(fromMetadataItems: items, audioTrackCount: audioTrackCount)
+    }
+
+    /// Lê o manifesto a partir dos metadados já carregados: prioriza tags de descrição
+    /// (onde o `octo-stems.py` grava o JSON), ignora capas e só varre as demais tags
+    /// se nenhuma descrição contiver um manifesto válido.
+    static func load(fromMetadataItems items: [AVMetadataItem], audioTrackCount: Int) async -> StemsManifest {
+        var descriptionItems: [AVMetadataItem] = []
+        var otherItems: [AVMetadataItem] = []
+
+        for item in items {
+            if isArtworkItem(item) {
+                continue
+            }
+            if isDescriptionItem(item) {
+                descriptionItems.append(item)
+            } else {
+                otherItems.append(item)
             }
         }
+
+        for item in descriptionItems {
+            if Task.isCancelled { return fallback(audioTrackCount: audioTrackCount) }
+            guard let text = try? await item.load(.stringValue) else { continue }
+            if let manifest = decode(from: text, audioTrackCount: audioTrackCount) {
+                return manifest
+            }
+        }
+
+        for item in otherItems {
+            if Task.isCancelled { return fallback(audioTrackCount: audioTrackCount) }
+            guard let text = try? await item.load(.stringValue) else { continue }
+            if let manifest = decode(from: text, audioTrackCount: audioTrackCount) {
+                return manifest
+            }
+        }
+
         return fallback(audioTrackCount: audioTrackCount)
     }
 
