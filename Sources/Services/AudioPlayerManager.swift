@@ -12,7 +12,7 @@ extension Notification.Name {
 
 @MainActor
 @Observable
-final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     private(set) var currentTrack: DriveItem?
     private(set) var currentArtwork: UIImage?
     /// Carregamento assíncrono da capa da sessão restaurada.
@@ -24,7 +24,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// Fila, aleatório e repetir: as regras ficam em `PlaybackQueue` (testadas à parte);
     /// aqui só se decide quando carregar e tocar.
     private(set) var playback = PlaybackQueue() {
-        didSet { scheduleGaplessRevalidation() }
+        didSet {
+            scheduleGaplessRevalidation()
+            // Próxima/anterior, aleatório e repetir da tela bloqueada seguem a fila.
+            router.refreshCommandAvailability()
+        }
     }
     var queue: [DriveItem] { playback.items }
     var currentIndex: Int { playback.currentIndex }
@@ -215,17 +219,22 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     @ObservationIgnored private weak var offlineManager: OfflineManager?
     @ObservationIgnored weak var presetStore: ChannelPresetStore?
     @ObservationIgnored private let sessionCoordinator: AudioSessionCoordinator
+    /// Quem decide qual player do app tem a vez e recebe a tela bloqueada.
+    /// Os outros players o acham por aqui (`mainPlayer.router`).
+    @ObservationIgnored let router = PlaybackRouter()
+
     /// Área 7.1.4/Stems/Comparar tocando: os comandos da tela bloqueada vão para ela, e este
     /// player não mexe no "Tocando agora" do sistema nem responde a interrupções em nome dela.
-    @ObservationIgnored weak var remoteOverride: RemoteCommandTarget? {
-        didSet {
-            if remoteOverride != nil {
-                sessionCoordinator.relinquishOwnership(for: self)
-            }
-        }
+    /// Guardado no `router`; gravar aqui troca a vez sem parar ninguém.
+    var remoteOverride: (any PlaybackEngine)? {
+        get { router.override }
+        set { router.setOverride(newValue) }
     }
-    private var surroundObserver: NSObjectProtocol?
-    private var stemsObserver: NSObjectProtocol?
+
+    /// O `router` passou a vez para outro player: solta a sessão de áudio.
+    func playbackDidMove(to engine: (any PlaybackEngine)?) {
+        sessionCoordinator.relinquishOwnership(for: self)
+    }
 
     init(
         sessionCoordinator: AudioSessionCoordinator = .shared,
@@ -237,33 +246,19 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         // Lê a rota atual sem ativar a AVAudioSession: ativar ao abrir o app (ou ao acordar
         // em segundo plano para AlbumQuery / OpenStudioIntent) pausaria outros apps.
         refreshRouteInfo()
-        configureRemoteCommands()
+        router.attachMain(self)
+        router.configureRemoteCommands()
         sessionCoordinator.register(self)
         if sessionCoordinator.activeOwner == nil {
             sessionCoordinator.setActiveOwner(self)
         }
         lifecycle.register(self)
-        surroundObserver = NotificationCenter.default.addObserver(
-            forName: .surround714WillPlay, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.handleExternalPlayerWillPlay()
-            }
-        }
-        // O player de stems (Estúdio) também tem a vez sozinho.
-        stemsObserver = NotificationCenter.default.addObserver(
-            forName: .stemsWillPlay, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.handleExternalPlayerWillPlay()
-            }
-        }
     }
 
-    /// Outro player do app (7.1.4 ou Stems) vai assumir o áudio: cancela qualquer
+    /// Outro player do app (7.1.4, Stems ou Comparar) vai assumir o áudio: cancela qualquer
     /// carregamento ou troca espacial pendente (mesmo antes de `isPlaying` virar true)
     /// para evitar que um `await` em andamento retome e tome a reprodução de volta.
-    private func handleExternalPlayerWillPlay() {
+    func yieldPlayback() {
         loadTask?.cancel()
         loadTask = nil
         loadGeneration += 1
@@ -276,10 +271,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         isPlaying = false
     }
 
-    /// Este player vai tocar: a área 7.1.4 pausa e devolve a tela bloqueada.
+    /// Este player vai tocar: os outros param e a tela bloqueada volta para cá.
     private func takeOverPlayback() {
-        NotificationCenter.default.post(name: .mainPlayerWillPlay, object: nil)
-        remoteOverride = nil
+        router.activate(self)
         isAudioSessionInterrupted = false
         sessionCoordinator.setActiveOwner(self)
     }
@@ -1031,7 +1025,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     /// Ponto único para comandos externos de tocar/pausar (App Intents, Botão de Ação, Atalhos):
-    /// respeita o `remoteOverride` ativo (7.1.4, Stems, Comparar) sem disparar `.mainPlayerWillPlay`,
+    /// respeita o `remoteOverride` ativo (7.1.4, Stems, Comparar) sem tirar a vez dele,
     /// restaura a sessão no arranque a frio e só retorna depois que o áudio realmente começa.
     func handleExternalTogglePlayPause() async {
         if let other = remoteOverride {
@@ -2372,94 +2366,37 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         updateNowPlayingInfo()
     }
 
-    private func configureRemoteCommands() {
-        UIApplication.shared.beginReceivingRemoteControlEvents()
-        let center = MPRemoteCommandCenter.shared()
-        center.playCommand.isEnabled = true
-        center.pauseCommand.isEnabled = true
-        center.togglePlayPauseCommand.isEnabled = true
-        center.nextTrackCommand.isEnabled = true
-        center.previousTrackCommand.isEnabled = true
-        center.changePlaybackPositionCommand.isEnabled = true
+    // MARK: - PlaybackEngine (tela bloqueada, via PlaybackRouter)
 
-        // Na main thread executa de forma síncrona ANTES de responder `.success` (o MediaRemote
-        // precisa da AVAudioSession ativa e do play() iniciado para não cair no Apple Music).
-        // Fora da main thread despacha sem `DispatchQueue.main.sync` para evitar deadlock.
-        func runOnMain(_ body: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) -> MPRemoteCommandHandlerStatus {
-            if Thread.isMainThread {
-                return MainActor.assumeIsolated(body)
-            }
-            Task { @MainActor in _ = body() }
-            return .success
-        }
-
-        center.playCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remotePlay(); return .success }
-                self.restoreSessionIfNeeded()
-                guard self.currentTrack != nil else { return .noActionableNowPlayingItem }
-                if !self.isPlaying { self.togglePlayPause() }
-                return .success
-            }
-        }
-
-        center.pauseCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remotePause(); return .success }
-                if self.isPlaying { self.togglePlayPause() }
-                return .success
-            }
-        }
-
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remoteToggle(); return .success }
-                self.restoreSessionIfNeeded()
-                guard self.currentTrack != nil else { return .noActionableNowPlayingItem }
-                self.togglePlayPause()
-                return .success
-            }
-        }
-
-        // Responde o status real: com a fila vazia, `.success` fazia o iOS achar que o Octo
-        // ainda tinha o que tocar (o MediaRemote usa o status para decidir quem é o "Tocando agora").
-        // A troca de faixa em si é assíncrona (carregar/renovar token), então só ela vai para o Task.
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
-                Task { await self.handleExternalNextTrack() }
-                return .success
-            }
-        }
-
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
-                Task { await self.handleExternalPreviousTrack() }
-                return .success
-            }
-        }
-
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            return runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remoteSeek(to: posEvent.positionTime); return .success }
-                self.seek(to: posEvent.positionTime)
-                return .success
-            }
+    func canHandleRemote(_ command: RemoteCommand) -> Bool {
+        switch command {
+        case .play, .toggle:
+            // App acordado a frio pela tela bloqueada: volta a última sessão antes de tocar.
+            restoreSessionIfNeeded()
+            return currentTrack != nil
+        case .next, .previous:
+            restoreSessionIfNeeded()
+            return !queue.isEmpty
+        case .pause, .seek:
+            return true
         }
     }
 
-    /// Há para onde mandar um próxima/anterior da tela bloqueada: outro player do app no comando
-    /// ou uma fila (restaurada da última sessão, se o app acordou a frio).
-    private func canHandleRemoteTrackChange() -> Bool {
-        if remoteOverride != nil { return true }
-        restoreSessionIfNeeded()
-        return !queue.isEmpty
+    func remotePlay() { if !isPlaying { togglePlayPause() } }
+    func remotePause() { if isPlaying { togglePlayPause() } }
+    func remoteToggle() { togglePlayPause() }
+    func remoteNext() { Task { await handleExternalNextTrack() } }
+    func remotePrevious() { Task { await handleExternalPreviousTrack() } }
+    func remoteSeek(to seconds: Double) { seek(to: seconds) }
+
+    /// Aleatório pela tela bloqueada/CarPlay (que dizem o estado desejado, não "alternar").
+    func setShuffle(_ on: Bool) {
+        if isShuffled != on { toggleShuffle() }
+    }
+
+    /// Repetir pela tela bloqueada/CarPlay.
+    func setRepeatMode(_ mode: RepeatMode) {
+        playback.repeatMode = mode
     }
 
     func refreshTwinLabel() {
@@ -2492,7 +2429,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             elapsed: elapsed,
             duration: duration > 0 ? duration : nil,
             isPlaying: isPlaying,
-            artwork: currentArtwork
+            artwork: currentArtwork,
+            queueIndex: queue.indices.contains(currentIndex) ? currentIndex : nil,
+            queueCount: queue.count
         )
     }
 
