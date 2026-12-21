@@ -3,7 +3,7 @@ import CoreMedia
 import Foundation
 import UIKit
 
-struct ExtractedTrackMetadata {
+struct ExtractedTrackMetadata: Sendable {
     var title: String?
     var artist: String?
     var album: String?
@@ -24,20 +24,16 @@ enum MetadataExtractor {
         let asset = AVURLAsset(url: url)
         var result = ExtractedTrackMetadata()
 
-        let format = await formatSummary(of: asset)
-        result.channelCount = format.channels
-        result.isAtmos = format.isAtmos
-
-        if let duration = try? await asset.load(.duration) {
-            let secs = CMTimeGetSeconds(duration)
-            if secs.isFinite && secs > 0 {
-                result.durationSeconds = secs
-            }
-        }
+        // Carrega canais/Atmos e duração em paralelo com a leitura das tags.
+        async let formatTask = formatSummary(of: asset)
+        async let durationTask = try? asset.load(.duration)
 
         // FLAC: o AVFoundation não lê as tags; lê os Vorbis comments direto do arquivo
         // antes de carregar commonMetadata/availableMetadataFormats à toa.
-        if url.pathExtension.lowercased() == "flac", let flac = FLACTagReader.read(url: url) {
+        let isFLAC = url.pathExtension.lowercased() == "flac"
+        if isFLAC, let flac = await Task.detached(priority: .userInitiated, operation: {
+            FLACTagReader.read(url: url)
+        }).value {
             result.title = flac.title
             result.artist = flac.artist
             result.album = flac.album
@@ -46,12 +42,21 @@ enum MetadataExtractor {
             result.discNumber = flac.discNumber
             result.artworkData = flac.picture
         } else {
-            if let common = try? await asset.load(.commonMetadata) {
+            async let commonTask = try? asset.load(.commonMetadata)
+            async let formatsTask = try? asset.load(.availableMetadataFormats)
+
+            if let common = await commonTask {
                 for item in common {
+                    if result.title != nil,
+                       result.artist != nil,
+                       result.album != nil,
+                       result.artworkData != nil {
+                        break
+                    }
                     guard let key = item.commonKey else { continue }
                     switch key {
                     case .commonKeyTitle:
-                        if let val = try? await item.load(.stringValue), !val.isEmpty {
+                        if result.title == nil, let val = try? await item.load(.stringValue), !val.isEmpty {
                             result.title = val
                         }
                     case .commonKeyArtist, .commonKeyCreator, .commonKeyAuthor:
@@ -59,7 +64,7 @@ enum MetadataExtractor {
                             result.artist = val
                         }
                     case .commonKeyAlbumName:
-                        if let val = try? await item.load(.stringValue), !val.isEmpty {
+                        if result.album == nil, let val = try? await item.load(.stringValue), !val.isEmpty {
                             result.album = val
                         }
                     case .commonKeyArtwork:
@@ -72,11 +77,23 @@ enum MetadataExtractor {
                 }
             }
 
-            // Try reading track number from extended metadata (iTunes/ID3/Vorbs)
-            if let formats = try? await asset.load(.availableMetadataFormats) {
+            // Try reading track number from extended metadata (iTunes/ID3/Vorbis)
+            if let formats = await formatsTask {
                 for format in formats {
+                    if result.albumArtist != nil,
+                       result.discNumber != nil,
+                       result.trackNumber != nil,
+                       result.artworkData != nil {
+                        break
+                    }
                     guard let items = try? await asset.loadMetadata(for: format) else { continue }
                     for item in items {
+                        if result.albumArtist != nil,
+                           result.discNumber != nil,
+                           result.trackNumber != nil,
+                           result.artworkData != nil {
+                            break
+                        }
                         if let id = item.identifier {
                             let rawId = id.rawValue.lowercased()
                             if result.albumArtist == nil,
@@ -95,10 +112,8 @@ enum MetadataExtractor {
                                     result.discNumber = Self.mp4IndexValue(data)
                                 }
                             }
-                        }
-                        if result.trackNumber == nil, let id = item.identifier {
-                            let rawId = id.rawValue.lowercased()
-                            if rawId.contains("trkn") || rawId.contains("trck") || rawId.contains("tracknumber") {
+                            if result.trackNumber == nil,
+                               rawId.contains("trkn") || rawId.contains("trck") || rawId.contains("tracknumber") {
                                 if let num = try? await item.load(.numberValue), num.intValue > 0 {
                                     result.trackNumber = num.intValue
                                 } else if let str = try? await item.load(.stringValue) {
@@ -118,6 +133,17 @@ enum MetadataExtractor {
                         }
                     }
                 }
+            }
+        }
+
+        let format = await formatTask
+        result.channelCount = format.channels
+        result.isAtmos = format.isAtmos
+
+        if let duration = await durationTask {
+            let secs = CMTimeGetSeconds(duration)
+            if secs.isFinite && secs > 0 {
+                result.durationSeconds = secs
             }
         }
 

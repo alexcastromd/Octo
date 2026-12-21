@@ -203,6 +203,9 @@ final class OfflineManager {
     @ObservationIgnored private var reservedPaths: Set<String> = []
     private let delegateProxy = DownloadDelegateProxy()
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
+    /// Escritas de capa em andamento: faixas paralelas do mesmo álbum esperam a
+    /// primeira compressão terminar em vez de recomprimir a mesma capa ao mesmo tempo.
+    @ObservationIgnored private var inFlightArtworkWrites: [String: Task<Bool, Never>] = [:]
     /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
     /// e limpeza automática em avisos de memória.
     @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDir)
@@ -210,10 +213,16 @@ final class OfflineManager {
     /// terminando juntos) liam a mesma lista antiga e a última apagava o que a outra achou.
     @ObservationIgnored private var scanChain: Task<Void, Never>?
     @ObservationIgnored private var pendingScan: Task<Void, Never>?
+    /// Remoções em disco enfileiradas fora da main thread (mantém a ordem entre apagar e varrer).
+    @ObservationIgnored private var cleanupChain: Task<Void, Never>?
 
     /// Limite de transferências simultâneas ao baixar uma pasta inteira: acelera o sync sem
     /// saturar a rede ou a memória do aparelho.
     static let maxConcurrentFolderDownloads = 3
+    /// Limite de leituras de metadados simultâneas em varreduras e restaurações de tags.
+    static let maxConcurrentScanTasks = 4
+    /// Limite de cópias simultâneas ao importar arquivos ou pastas externas.
+    static let maxConcurrentImportTasks = 4
 
     private let sessionConfiguration: URLSessionConfiguration?
     private let customDocumentsDir: URL?
@@ -260,22 +269,28 @@ final class OfflineManager {
         try? url.setResourceValues(values)
     }
 
-    private var appSupportDir: URL {
-        let dir: URL
+    private var appSupportDirURL: URL {
         if let customAppSupportDir {
-            dir = customAppSupportDir
-        } else {
-            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            dir = base.appendingPathComponent("Drive71Library", isDirectory: true)
+            return customAppSupportDir
         }
+        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Drive71Library", isDirectory: true)
+    }
+
+    private var appSupportDir: URL {
+        let dir = appSupportDirURL
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
     }
 
+    private var artworkDirURL: URL {
+        appSupportDirURL.appendingPathComponent("Artwork", isDirectory: true)
+    }
+
     private var artworkDir: URL {
-        let dir = appSupportDir.appendingPathComponent("Artwork", isDirectory: true)
+        let dir = artworkDirURL
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -422,6 +437,34 @@ final class OfflineManager {
         return nil
     }
 
+    /// Caminhos candidatos no disco sem consultar `FileManager` na thread principal.
+    private func candidateLocalURLs(for item: DriveItem) -> [URL] {
+        var urls: [URL] = []
+        if let rel = item.localRelativePath ?? relativePathByDriveID[item.id] {
+            urls.append(documentsDir.appendingPathComponent(rel))
+        }
+        if hasLegacyFolder {
+            let ext = item.fileExtension.isEmpty ? "flac" : item.fileExtension
+            urls.append(legacyFolder.appendingPathComponent("\(item.id).\(ext)"))
+        }
+        return urls
+    }
+
+    /// Executa remoções de arquivos em segundo plano, mantendo a ordem entre chamadas.
+    private func enqueueDiskCleanup(_ operation: @escaping @Sendable () -> Void) {
+        let previous = cleanupChain
+        let task = Task.detached(priority: .utility) {
+            await previous?.value
+            operation()
+        }
+        cleanupChain = task
+    }
+
+    /// Aguarda limpezas em disco já agendadas (usado antes de varrer e em testes).
+    func waitForBackgroundCleanup() async {
+        await cleanupChain?.value
+    }
+
     private var legacyFolder: URL {
         fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("OfflineMusic", isDirectory: true)
@@ -528,6 +571,9 @@ final class OfflineManager {
         isScanningLocal = true
         defer { isScanningLocal = false }
 
+        // Espera remoções em segundo plano terminarem para a varredura não ressuscitar arquivos apagados.
+        await cleanupChain?.value
+
         let docsDir = documentsDir
         let filesToIndex = await Task.detached(priority: .userInitiated) {
             Self.enumerateAudioFiles(in: docsDir)
@@ -544,22 +590,40 @@ final class OfflineManager {
         }
 
         let existingRelPaths = Set(updated.compactMap(\.localRelativePath))
+        let maxConcurrent = Self.maxConcurrentScanTasks
 
-        for entry in filesToIndex where !existingRelPaths.contains(entry.relativePath) {
-            // hashValue muda a cada abertura do app: usa um hash estável.
-            let itemId = "local-\(Self.stableHash(entry.relativePath))"
-            var item = DriveItem(
-                id: itemId,
-                name: entry.url.lastPathComponent,
-                mimeType: "audio/\(entry.url.pathExtension.lowercased())",
-                size: entry.size,
-                folderName: entry.parentFolder.isEmpty ? nil : entry.parentFolder,
-                localRelativePath: entry.relativePath,
-                isLocalImport: true
-            )
-            item.addedAt = entry.created ?? Date()
-            item = await enrichWithMetadata(item: item, fileURL: entry.url)
-            updated.append(item)
+        let newEntries = filesToIndex.filter { !existingRelPaths.contains($0.relativePath) }
+        if !newEntries.isEmpty {
+            let enrichedNew = await withTaskGroup(of: (Int, DriveItem).self) { group -> [DriveItem] in
+                var results: [(Int, DriveItem)] = []
+                results.reserveCapacity(newEntries.count)
+                for (idx, entry) in newEntries.enumerated() {
+                    if idx >= maxConcurrent, let pair = await group.next() {
+                        results.append(pair)
+                    }
+                    group.addTask {
+                        // hashValue muda a cada abertura do app: usa um hash estável.
+                        let itemId = "local-\(Self.stableHash(entry.relativePath))"
+                        var item = DriveItem(
+                            id: itemId,
+                            name: entry.url.lastPathComponent,
+                            mimeType: "audio/\(entry.url.pathExtension.lowercased())",
+                            size: entry.size,
+                            folderName: entry.parentFolder.isEmpty ? nil : entry.parentFolder,
+                            localRelativePath: entry.relativePath,
+                            isLocalImport: true
+                        )
+                        item.addedAt = entry.created ?? Date()
+                        let enriched = await self.enrichWithMetadata(item: item, fileURL: entry.url)
+                        return (idx, enriched)
+                    }
+                }
+                for await pair in group {
+                    results.append(pair)
+                }
+                return results.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            updated.append(contentsOf: enrichedNew)
         }
 
         // Relê as faixas lidas por um extrator mais antigo (uma vez só: grava a versão) e as
@@ -571,27 +635,63 @@ final class OfflineManager {
         for idx in updated.indices where updated[idx].addedAt == nil {
             updated[idx].addedAt = updated[idx].localRelativePath.flatMap { createdByPath[$0] } ?? Date.distantPast
         }
+
+        var outdatedJobs: [(index: Int, item: DriveItem, url: URL)] = []
         for idx in updated.indices {
             let stored = updated[idx].size ?? 0
             let onDisk = updated[idx].localRelativePath.flatMap { sizeByPath[$0] } ?? 0
             let replaced = stored > 0 && onDisk > 0 && stored != onDisk
             if (updated[idx].metadataVersion ?? 0) < Self.currentMetadataVersion || replaced,
                let url = localURL(for: updated[idx]) {
-                updated[idx] = await enrichWithMetadata(item: updated[idx], fileURL: url)
-                // O tamanho guardado também pode ser o do arquivo ainda pela metade.
-                if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
-                    updated[idx].size = Int64(size)
+                outdatedJobs.append((idx, updated[idx], url))
+            }
+        }
+        if !outdatedJobs.isEmpty {
+            await withTaskGroup(of: (Int, DriveItem).self) { group in
+                for (offset, job) in outdatedJobs.enumerated() {
+                    if offset >= maxConcurrent, let (idx, enriched) = await group.next() {
+                        updated[idx] = enriched
+                    }
+                    group.addTask {
+                        var enriched = await self.enrichWithMetadata(item: job.item, fileURL: job.url)
+                        // O tamanho guardado também pode ser o do arquivo ainda pela metade.
+                        if let size = (try? job.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                            enriched.size = Int64(size)
+                        }
+                        return (job.index, enriched)
+                    }
+                }
+                for await (idx, enriched) in group {
+                    updated[idx] = enriched
                 }
             }
         }
 
         // Biblioteca antiga: preenche canais e Atmos das faixas que ainda não têm
+        var missingFormatJobs: [(index: Int, url: URL)] = []
         for idx in updated.indices where updated[idx].channelCount == nil || updated[idx].isAtmos == nil {
             if let url = localURL(for: updated[idx]) {
-                let format = await MetadataExtractor.formatSummary(for: url)
-                if updated[idx].channelCount == nil { updated[idx].channelCount = format.channels }
-                // false quando não deu para ler, para não reler a cada varredura.
-                updated[idx].isAtmos = format.isAtmos ?? false
+                missingFormatJobs.append((idx, url))
+            }
+        }
+        if !missingFormatJobs.isEmpty {
+            await withTaskGroup(of: (Int, Int?, Bool?).self) { group in
+                for (offset, job) in missingFormatJobs.enumerated() {
+                    if offset >= maxConcurrent, let (idx, channels, isAtmos) = await group.next() {
+                        if updated[idx].channelCount == nil { updated[idx].channelCount = channels }
+                        // false quando não deu para ler, para não reler a cada varredura.
+                        updated[idx].isAtmos = isAtmos ?? false
+                    }
+                    group.addTask {
+                        let format = await MetadataExtractor.formatSummary(for: job.url)
+                        return (job.index, format.channels, format.isAtmos)
+                    }
+                }
+                for await (idx, channels, isAtmos) in group {
+                    if updated[idx].channelCount == nil { updated[idx].channelCount = channels }
+                    // false quando não deu para ler, para não reler a cada varredura.
+                    updated[idx].isAtmos = isAtmos ?? false
+                }
             }
         }
 
@@ -651,6 +751,9 @@ final class OfflineManager {
         importNotice = ImportNotice(kind: .importing, title: "Importando…", detail: urls.count == 1 ? firstName : "\(urls.count) itens")
 
         let docsPath = documentsDir.standardizedFileURL.path
+        var reservedDestinations: Set<URL> = []
+        var pendingSingleFiles: [(source: URL, dest: URL)] = []
+
         for url in urls {
             // Já está dentro do app: AirDrop/Mail/"Copiar para" deixam em Documents/Inbox.
             // Move para Importadas (senão a faixa aparecia duas vezes e o Inbox nunca era limpo);
@@ -659,7 +762,7 @@ final class OfflineManager {
             if path.hasPrefix(docsPath + "/") {
                 if path.hasPrefix(docsPath + "/Inbox/") {
                     let isAudio = DriveItem.supportedAudioExtensions.contains(url.pathExtension.lowercased())
-                    if isAudio, let dest = importDestination(for: url, in: importDir) {
+                    if isAudio, let dest = importDestination(for: url, in: importDir, reserved: &reservedDestinations) {
                         if (try? fileManager.moveItem(at: url, to: dest)) != nil { added.append(dest) } else { failed += 1 }
                     } else {
                         // Não é áudio, ou é o mesmo arquivo que já foi importado.
@@ -674,30 +777,47 @@ final class OfflineManager {
             let didAccess = url.startAccessingSecurityScopedResource()
             defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
 
-            var isDir: ObjCBool = false
-            if fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            let isDirectory: Bool = await Task.detached(priority: .userInitiated) { () -> Bool in
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+            }.value
+
+            if isDirectory {
                 // Pasta: entra com as subpastas (ex.: "Álbum/CD 1", "Álbum/CD 2"), até 6 níveis.
                 // Antes só o primeiro nível era copiado e um álbum duplo chegava vazio.
                 let folderName = sanitizeFilename(url.lastPathComponent)
                 let destRoot = importDir.appendingPathComponent(folderName, isDirectory: true)
-                for (child, relativeDir) in audioFiles(in: url, depth: 0, relativeDir: "") {
+                let discovered = await Task.detached(priority: .userInitiated) {
+                    Self.audioFiles(in: url, depth: 0, relativeDir: "")
+                }.value
+                var jobs: [(source: URL, dest: URL)] = []
+                for (child, relativeDir) in discovered {
                     var destFolder = destRoot
                     for part in relativeDir.split(separator: "/") {
                         destFolder.appendPathComponent(sanitizeFilename(String(part)), isDirectory: true)
                     }
-                    if let dest = importDestination(for: child, in: destFolder) {
-                        if await copyInBackground(from: child, to: dest) { added.append(dest) } else { failed += 1 }
+                    if let dest = importDestination(for: child, in: destFolder, reserved: &reservedDestinations) {
+                        jobs.append((child, dest))
                     } else {
                         existing.append(destFolder.appendingPathComponent(sanitizeFilename(child.lastPathComponent)))
                     }
                 }
+                let batch = await copyExternalBatch(jobs, acquireSecurityScopePerFile: false)
+                added.append(contentsOf: batch.added)
+                failed += batch.failed
             } else if DriveItem.supportedAudioExtensions.contains(url.pathExtension.lowercased()) {
-                if let dest = importDestination(for: url, in: importDir) {
-                    if await copyInBackground(from: url, to: dest) { added.append(dest) } else { failed += 1 }
+                if let dest = importDestination(for: url, in: importDir, reserved: &reservedDestinations) {
+                    pendingSingleFiles.append((url, dest))
                 } else {
                     existing.append(importDir.appendingPathComponent(sanitizeFilename(url.lastPathComponent)))
                 }
             }
+        }
+
+        if !pendingSingleFiles.isEmpty {
+            let batch = await copyExternalBatch(pendingSingleFiles, acquireSecurityScopePerFile: true)
+            added.append(contentsOf: batch.added)
+            failed += batch.failed
         }
 
         await scanDocumentsFolder()
@@ -745,8 +865,10 @@ final class OfflineManager {
     }
 
     /// Arquivos de áudio de uma pasta escolhida no app Arquivos, com o caminho da subpasta.
-    private func audioFiles(in folder: URL, depth: Int, relativeDir: String) -> [(URL, String)] {
-        guard let contents = try? fileManager.contentsOfDirectory(
+    /// Roda fora da thread principal dentro de `Task.detached`.
+    private nonisolated static func audioFiles(in folder: URL, depth: Int, relativeDir: String) -> [(URL, String)] {
+        let fm = FileManager.default
+        guard let contents = try? fm.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
         ) else { return [] }
         var result: [(URL, String)] = []
@@ -766,38 +888,77 @@ final class OfflineManager {
 
     /// Onde gravar um arquivo importado sem apagar outro de mesmo nome: "Nome (2).flac"…
     /// nil = já existe um arquivo igual (mesmo nome e tamanho), não precisa importar de novo.
-    private func importDestination(for source: URL, in folder: URL) -> URL? {
+    private func importDestination(for source: URL, in folder: URL, reserved: inout Set<URL>) -> URL? {
         let name = sanitizeFilename(source.lastPathComponent)
         var dest = folder.appendingPathComponent(name)
-        guard fileManager.fileExists(atPath: dest.path) else { return dest }
-        let size = { (u: URL) in (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }
-        if let a = size(source), a == size(dest) { return nil }
+        let existsOnDisk = fileManager.fileExists(atPath: dest.path)
+        if !existsOnDisk && !reserved.contains(dest) {
+            reserved.insert(dest)
+            return dest
+        }
+        if existsOnDisk {
+            let size = { (u: URL) in (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }
+            if let a = size(source), a == size(dest) { return nil }
+        }
         let ext = (name as NSString).pathExtension
         let stem = (name as NSString).deletingPathExtension
         var copy = 2
         repeat {
             dest = folder.appendingPathComponent(ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)")
             copy += 1
-        } while fileManager.fileExists(atPath: dest.path)
+        } while fileManager.fileExists(atPath: dest.path) || reserved.contains(dest)
+        reserved.insert(dest)
         return dest
     }
 
-    /// Copia fora da thread principal (arquivos 7.1 grandes travavam a tela) e com
-    /// coordenação: se o arquivo estiver só no iCloud, o iOS baixa antes.
-    @discardableResult
-    private func copyInBackground(from src: URL, to dst: URL) async -> Bool {
-        let failed: Bool = await Task.detached(priority: .userInitiated) {
-            do {
-                try LinkedFoldersManager.coordinatedCopy(from: src, to: dst)
-                return false
-            } catch {
-                return true
+    /// Copia arquivos externos em lotes limitados fora da thread principal e com coordenação
+    /// (se o arquivo estiver só no iCloud, o iOS baixa antes).
+    private func copyExternalBatch(
+        _ jobs: [(source: URL, dest: URL)],
+        acquireSecurityScopePerFile: Bool
+    ) async -> (added: [URL], failed: Int) {
+        guard !jobs.isEmpty else { return ([], 0) }
+        var addedByIndex: [(Int, URL)] = []
+        var failed = 0
+        let maxConcurrent = Self.maxConcurrentImportTasks
+
+        await withTaskGroup(of: (index: Int, dest: URL, sourceName: String, succeeded: Bool).self) { group in
+            for (idx, job) in jobs.enumerated() {
+                if idx >= maxConcurrent, let result = await group.next() {
+                    if result.succeeded {
+                        addedByIndex.append((result.index, result.dest))
+                    } else {
+                        failed += 1
+                        errorMessage = "Não foi possível importar \(result.sourceName)."
+                    }
+                }
+                group.addTask {
+                    let succeeded: Bool = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        let scoped = acquireSecurityScopePerFile ? job.source.startAccessingSecurityScopedResource() : false
+                        defer { if scoped { job.source.stopAccessingSecurityScopedResource() } }
+                        do {
+                            try LinkedFoldersManager.coordinatedCopy(from: job.source, to: job.dest)
+                            return true
+                        } catch {
+                            return false
+                        }
+                    }.value
+                    return (idx, job.dest, job.source.lastPathComponent, succeeded)
+                }
             }
-        }.value
-        if failed {
-            errorMessage = "Não foi possível importar \(src.lastPathComponent)."
+
+            for await result in group {
+                if result.succeeded {
+                    addedByIndex.append((result.index, result.dest))
+                } else {
+                    failed += 1
+                    errorMessage = "Não foi possível importar \(result.sourceName)."
+                }
+            }
         }
-        return !failed
+
+        let orderedAdded = addedByIndex.sorted { $0.0 < $1.0 }.map(\.1)
+        return (orderedAdded, failed)
     }
 
     // MARK: - Download from Google Drive
@@ -1001,29 +1162,41 @@ final class OfflineManager {
         delete([requested])
     }
 
-    /// Apaga vários de uma vez: a biblioteca é reagrupada e gravada uma vez só
-    /// (apagar as cópias repetidas uma a uma refazia tudo a cada arquivo).
+    /// Apaga vários de uma vez: atualiza a biblioteca imediatamente na @MainActor e
+    /// remove os arquivos do disco em segundo plano.
     func delete(_ requested: [DriveItem]) {
         guard !requested.isEmpty else { return }
         // A lista do Drive passa o item "cru" (sem capa/caminho): usa o registro da biblioteca.
         let items = requested.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
         let ids = Set(items.map(\.id))
+
+        var urlsToRemove: [URL] = []
         for item in items {
-            if let url = localURL(for: item) {
-                try? fileManager.removeItem(at: url)
-            }
+            urlsToRemove.append(contentsOf: candidateLocalURLs(for: item))
         }
+        let artDir = artworkDirURL
         for art in Set(items.compactMap(\.artworkFilename)) {
             let otherUsesArt = downloadedTracks.contains { !ids.contains($0.id) && $0.artworkFilename == art }
             if !otherUsesArt {
-                try? fileManager.removeItem(at: artworkDir.appendingPathComponent(art))
+                urlsToRemove.append(artDir.appendingPathComponent(art))
                 forgetArtwork(art)
             }
         }
+
         downloadedTracks.removeAll { ids.contains($0.id) }
         forgetTrackState(ids)
         saveIndex()
         player?.tracksDeleted(items)
+
+        if !urlsToRemove.isEmpty {
+            let targets = urlsToRemove
+            enqueueDiskCleanup {
+                let fm = FileManager.default
+                for url in targets {
+                    try? fm.removeItem(at: url)
+                }
+            }
+        }
     }
 
     /// Faixa apagada: esquece "oculta" e o agrupamento manual. O id volta igual ao baixar de
@@ -1051,19 +1224,31 @@ final class OfflineManager {
         activeTasks.removeAll()
         downloadTokens.removeAll()
         downloadProgressStore.clearAll()
-        player?.tracksDeleted(downloadedTracks)
-        for item in downloadedTracks {
-            if let url = localURL(for: item) {
-                try? fileManager.removeItem(at: url)
-            }
+
+        let removedTracks = downloadedTracks
+        var urlsToRemove: [URL] = []
+        for item in removedTracks {
+            urlsToRemove.append(contentsOf: candidateLocalURLs(for: item))
         }
-        try? fileManager.removeItem(at: artworkDir)
+        let artDir = artworkDirURL
+
+        player?.tracksDeleted(removedTracks)
         artworkStore.removeAll()
         artworkTintCache.removeAll()
         rewrittenArtwork.removeAll()
-        forgetTrackState(Set(downloadedTracks.map(\.id)))
+        inFlightArtworkWrites.removeAll()
+        forgetTrackState(Set(removedTracks.map(\.id)))
         downloadedTracks.removeAll()
         saveIndex()
+
+        let targets = urlsToRemove
+        enqueueDiskCleanup {
+            let fm = FileManager.default
+            for url in targets {
+                try? fm.removeItem(at: url)
+            }
+            try? fm.removeItem(at: artDir)
+        }
     }
 
     // MARK: - Helpers
@@ -1091,13 +1276,20 @@ final class OfflineManager {
             // era gravada de novo em outro arquivo.
             let albumKey = Self.artworkHashKey(for: copy)
             let artKey = "\(Self.stableHash(albumKey)).jpg"
-            let artURL = artworkDir.appendingPathComponent(artKey)
+            let artURL = artworkDirURL.appendingPathComponent(artKey)
             // Reserva a chave na @MainActor para não recomprimir a mesma capa em faixas
             // paralelas, mas faz a compressão e escrita em disco fora da thread principal.
-            if rewrittenArtwork.insert(artKey).inserted || !fileManager.fileExists(atPath: artURL.path) {
-                let wrote = await Task.detached(priority: .utility) {
+            if let existingWrite = inFlightArtworkWrites[artKey] {
+                _ = await existingWrite.value
+            } else if rewrittenArtwork.insert(artKey).inserted || !fileManager.fileExists(atPath: artURL.path) {
+                let writeTask = Task.detached(priority: .utility) {
                     Self.writeArtworkData(artData, to: artURL, compress: compressArtwork)
-                }.value
+                }
+                inFlightArtworkWrites[artKey] = writeTask
+                let wrote = await writeTask.value
+                if inFlightArtworkWrites[artKey] == writeTask {
+                    inFlightArtworkWrites.removeValue(forKey: artKey)
+                }
                 if wrote {
                     forgetArtwork(artKey)
                 } else {
@@ -1131,6 +1323,11 @@ final class OfflineManager {
     ) -> Bool {
         let compressed = compress(artData)
         do {
+            let fm = FileManager.default
+            let dir = artURL.deletingLastPathComponent()
+            if !fm.fileExists(atPath: dir.path) {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
             try compressed.write(to: artURL, options: .atomic)
             return true
         } catch {
@@ -1140,13 +1337,8 @@ final class OfflineManager {
 
     // MARK: - Edição de informações (nome, álbum, capa)
 
-    /// Aplica edições a várias faixas de uma vez (ex.: um álbum inteiro).
-    /// `artwork`: nova capa (fica salva no app; o arquivo de música não muda).
-    func applyEdits(_ changes: TrackEdits, to trackIDs: Set<String>, artwork: UIImage? = nil) {
-        var changes = changes
-        if let artwork, let filename = saveCustomArtwork(artwork) {
-            changes.artworkFilename = filename
-        }
+    /// Aplica edições de texto a várias faixas de uma vez (ex.: um álbum inteiro).
+    func applyEdits(_ changes: TrackEdits, to trackIDs: Set<String>) {
         var updated = downloadedTracks
         var touched: [DriveItem] = []
         for idx in updated.indices where trackIDs.contains(updated[idx].id) {
@@ -1160,6 +1352,16 @@ final class OfflineManager {
         saveIndex()
         player?.refreshTrackInfo(touched)
         removeUnusedCustomArtwork()
+    }
+
+    /// Aplica edições de texto imediatamente e salva a capa personalizada fora da thread principal.
+    /// `artwork`: nova capa (fica salva no app; o arquivo de música não muda).
+    func applyEdits(_ changes: TrackEdits, to trackIDs: Set<String>, artwork: UIImage?) async {
+        if !changes.isEmpty {
+            applyEdits(changes, to: trackIDs)
+        }
+        guard let artwork, let filename = await saveCustomArtwork(artwork) else { return }
+        applyEdits(TrackEdits(artworkFilename: filename), to: trackIDs)
     }
 
     /// Edições diferentes por faixa numa passada só (ex.: numerar 1, 2, 3…).
@@ -1179,21 +1381,42 @@ final class OfflineManager {
         player?.refreshTrackInfo(touched)
     }
 
-    /// Desfaz as edições e relê as tags originais do arquivo.
+    /// Desfaz as edições e relê as tags originais do arquivo em lotes limitados.
     func resetEdits(for trackIDs: Set<String>) async {
-        var restored: [DriveItem] = []
-        for track in downloadedTracks where trackIDs.contains(track.id) {
-            var clean = track
-            clean.userEdits = nil
-            if track.userEdits?.artworkFilename != nil {
-                clean.artworkFilename = nil
+        let targets: [(item: DriveItem, url: URL?)] = downloadedTracks
+            .filter { trackIDs.contains($0.id) }
+            .map { track in
+                var clean = track
+                clean.userEdits = nil
+                if track.userEdits?.artworkFilename != nil {
+                    clean.artworkFilename = nil
+                }
+                return (clean, localURL(for: clean))
             }
-            if let url = localURL(for: clean) {
-                clean = await enrichWithMetadata(item: clean, fileURL: url)
+        guard !targets.isEmpty else { return }
+
+        let maxConcurrent = Self.maxConcurrentScanTasks
+        let restored = await withTaskGroup(of: (Int, DriveItem).self) { group -> [DriveItem] in
+            var results: [(Int, DriveItem)] = []
+            results.reserveCapacity(targets.count)
+            for (idx, target) in targets.enumerated() {
+                if idx >= maxConcurrent, let pair = await group.next() {
+                    results.append(pair)
+                }
+                group.addTask {
+                    if let url = target.url {
+                        let enriched = await self.enrichWithMetadata(item: target.item, fileURL: url)
+                        return (idx, enriched)
+                    }
+                    return (idx, target.item)
+                }
             }
-            restored.append(clean)
+            for await pair in group {
+                results.append(pair)
+            }
+            return results.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        guard !restored.isEmpty else { return }
+
         let byID = Dictionary(restored.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         downloadedTracks = downloadedTracks.map { byID[$0.id] ?? $0 }
         saveIndex()
@@ -1202,32 +1425,64 @@ final class OfflineManager {
     }
 
     /// Capas escolhidas no app que nenhuma faixa usa mais (trocadas ou restauradas).
+    /// Roda fora da thread principal para não travar a interface.
     private func removeUnusedCustomArtwork() {
         let inUse = Set(downloadedTracks.compactMap(\.artworkFilename))
-        guard let files = try? fileManager.contentsOfDirectory(atPath: artworkDir.path) else { return }
-        for file in files where file.hasPrefix("custom-") && !inUse.contains(file) {
-            try? fileManager.removeItem(at: artworkDir.appendingPathComponent(file))
-            forgetArtwork(file)
+        let artDir = artworkDirURL
+        let previous = cleanupChain
+        let task = Task.detached(priority: .utility) { [weak self] in
+            await previous?.value
+            let fm = FileManager.default
+            guard let files = try? fm.contentsOfDirectory(atPath: artDir.path) else { return }
+            var removed: [String] = []
+            for file in files where file.hasPrefix("custom-") && !inUse.contains(file) {
+                try? fm.removeItem(at: artDir.appendingPathComponent(file))
+                removed.append(file)
+            }
+            guard !removed.isEmpty else { return }
+            await MainActor.run {
+                guard let self else { return }
+                for file in removed {
+                    self.forgetArtwork(file)
+                }
+            }
         }
+        cleanupChain = task
     }
 
-    /// Grava a capa escolhida (reduzida para 1200 px, JPEG) e devolve o nome do arquivo.
-    private func saveCustomArtwork(_ image: UIImage) -> String? {
-        let maxSide: CGFloat = 1200
-        let size = image.size
-        let scale = min(1, maxSide / max(size.width, size.height, 1))
-        let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-        guard let data = resized.jpegData(compressionQuality: 0.85) else { return nil }
-        let filename = "custom-\(UUID().uuidString.prefix(12)).jpg"
-        do {
-            try data.write(to: artworkDir.appendingPathComponent(filename), options: .atomic)
+    /// Grava a capa escolhida (reduzida para 1200 px, JPEG) fora da thread principal e devolve o nome do arquivo.
+    private func saveCustomArtwork(_ image: UIImage) async -> String? {
+        let artDir = artworkDirURL
+        let result: Result<String?, Error> = await Task.detached(priority: .userInitiated) { () -> Result<String?, Error> in
+            let maxSide: CGFloat = 1200
+            let size = image.size
+            let scale = min(1, maxSide / max(size.width, size.height, 1))
+            let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: target))
+            }
+            guard let data = resized.jpegData(compressionQuality: 0.85) else {
+                return .success(nil)
+            }
+            let filename = "custom-\(UUID().uuidString.prefix(12)).jpg"
+            do {
+                let fm = FileManager.default
+                if !fm.fileExists(atPath: artDir.path) {
+                    try fm.createDirectory(at: artDir, withIntermediateDirectories: true)
+                }
+                try data.write(to: artDir.appendingPathComponent(filename), options: .atomic)
+                return .success(filename)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch result {
+        case .success(let filename):
             return filename
-        } catch {
+        case .failure(let error):
             errorMessage = "Não foi possível salvar a capa: \(error.localizedDescription)"
             return nil
         }

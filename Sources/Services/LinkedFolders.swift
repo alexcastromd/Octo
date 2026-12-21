@@ -3,14 +3,14 @@ import Observation
 
 /// Pasta do iCloud Drive (ou de qualquer app do Arquivos) escolhida uma vez pelo usuário.
 /// O acesso fica guardado num "bookmark" de segurança, então não é preciso procurar de novo.
-struct LinkedFolder: Identifiable, Codable, Hashable {
+struct LinkedFolder: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     var name: String
     var bookmark: Data
 }
 
 /// Item dentro de uma pasta vinculada.
-struct LinkedEntry: Identifiable, Hashable {
+struct LinkedEntry: Identifiable, Hashable, Sendable {
     /// Caminho relativo à pasta vinculada (ex.: "Superturnê/02 Escorpião.flac").
     let relativePath: String
     let name: String
@@ -211,9 +211,18 @@ final class LinkedFoldersManager {
         return fm.fileExists(atPath: legacyDestination(for: entry, in: folder).path)
     }
 
+    /// Limite de cópias simultâneas ao importar de uma pasta vinculada: acelera álbuns
+    /// grandes sem saturar disco, memória ou a fila do iCloud.
+    static let maxConcurrentImports = 4
+
     /// Copia os arquivos para o app (baixando do iCloud se preciso). Devolve quantos deram certo.
     @discardableResult
-    func importFiles(_ files: [LinkedEntry], from folder: LinkedFolder, onlyNew: Bool = true) async -> Int {
+    func importFiles(
+        _ files: [LinkedEntry],
+        from folder: LinkedFolder,
+        onlyNew: Bool = true,
+        copyFile: @escaping @Sendable (URL, URL) throws -> Void = { try LinkedFoldersManager.coordinatedCopy(from: $0, to: $1) }
+    ) async -> Int {
         guard progress == nil, let root = resolve(folder) else { return 0 }
         let todo = files.filter { !$0.isFolder && (!onlyNew || !isImported($0, in: folder)) }
         guard !todo.isEmpty else { return 0 }
@@ -221,24 +230,53 @@ final class LinkedFoldersManager {
         errorMessage = nil
         defer { progress = nil }
 
-        var ok = 0
-        var failed: [String] = []
-        for (idx, entry) in todo.enumerated() {
-            let source = root.appendingPathComponent(entry.relativePath)
-            let dest = destination(for: entry, in: folder)
-            let result: Error? = await Task.detached(priority: .userInitiated) {
-                let scoped = root.startAccessingSecurityScopedResource()
-                defer { if scoped { root.stopAccessingSecurityScopedResource() } }
-                do {
-                    try Self.coordinatedCopy(from: source, to: dest)
-                    return nil
-                } catch {
-                    return error
-                }
-            }.value
-            if result == nil { ok += 1 } else { failed.append(entry.name) }
-            progress = (idx + 1, todo.count)
+        let jobs: [(index: Int, name: String, source: URL, dest: URL)] = todo.enumerated().map { idx, entry in
+            (idx, entry.name, root.appendingPathComponent(entry.relativePath), destination(for: entry, in: folder))
         }
+
+        var ok = 0
+        var done = 0
+        var failedByIndex: [(Int, String)] = []
+        let maxConcurrent = Self.maxConcurrentImports
+
+        await withTaskGroup(of: (index: Int, name: String, succeeded: Bool).self) { group in
+            for (offset, job) in jobs.enumerated() {
+                if offset >= maxConcurrent, let result = await group.next() {
+                    if result.succeeded {
+                        ok += 1
+                    } else {
+                        failedByIndex.append((result.index, result.name))
+                    }
+                    done += 1
+                    progress = (done, todo.count)
+                }
+                group.addTask {
+                    let succeeded: Bool = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        let scoped = root.startAccessingSecurityScopedResource()
+                        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+                        do {
+                            try copyFile(job.source, job.dest)
+                            return true
+                        } catch {
+                            return false
+                        }
+                    }.value
+                    return (job.index, job.name, succeeded)
+                }
+            }
+
+            for await result in group {
+                if result.succeeded {
+                    ok += 1
+                } else {
+                    failedByIndex.append((result.index, result.name))
+                }
+                done += 1
+                progress = (done, todo.count)
+            }
+        }
+
+        let failed = failedByIndex.sorted { $0.0 < $1.0 }.map(\.1)
         if !failed.isEmpty {
             errorMessage = "Não foi possível importar: \(failed.prefix(3).joined(separator: ", "))\(failed.count > 3 ? " e mais \(failed.count - 3)" : "")."
         }

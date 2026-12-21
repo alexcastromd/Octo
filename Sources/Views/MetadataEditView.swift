@@ -112,7 +112,15 @@ struct TrackEditView: View {
         edits.trackNumber = changedNumber(trackNumber, from: track.trackNumber)
         edits.discNumber = changedNumber(discNumber, from: track.discNumber)
         guard !edits.isEmpty || newArtwork != nil else { return }
-        offline.applyEdits(edits, to: [track.id], artwork: newArtwork)
+        if !edits.isEmpty {
+            offline.applyEdits(edits, to: [track.id])
+        }
+        if let artwork = newArtwork {
+            let id = track.id
+            Task { @MainActor in
+                await offline.applyEdits(TrackEdits(), to: [id], artwork: artwork)
+            }
+        }
     }
 }
 
@@ -228,7 +236,15 @@ struct AlbumEditView: View {
             edits.artist = typed.isEmpty ? nil : typed
         }
         guard !edits.isEmpty || newArtwork != nil else { return }
-        offline.applyEdits(edits, to: trackIDs, artwork: newArtwork)
+        let ids = trackIDs
+        if !edits.isEmpty {
+            offline.applyEdits(edits, to: ids)
+        }
+        if let artwork = newArtwork {
+            Task { @MainActor in
+                await offline.applyEdits(TrackEdits(), to: ids, artwork: artwork)
+            }
+        }
     }
 }
 
@@ -358,8 +374,9 @@ struct BatchEditView: View {
         if edits.album != nil, edits.albumArtist == nil, filled(albumArtist) == nil {
             edits.albumArtist = filled(artist)
         }
-        if !edits.isEmpty || newArtwork != nil {
-            offline.applyEdits(edits, to: Set(tracks.map(\.id)), artwork: newArtwork)
+        let ids = Set(tracks.map(\.id))
+        if !edits.isEmpty {
+            offline.applyEdits(edits, to: ids)
         }
         if numberTracks {
             var numbers: [String: TrackEdits] = [:]
@@ -367,6 +384,11 @@ struct BatchEditView: View {
                 numbers[track.id] = TrackEdits(trackNumber: idx + 1)
             }
             offline.applyEdits(perTrack: numbers)
+        }
+        if let artwork = newArtwork {
+            Task { @MainActor in
+                await offline.applyEdits(TrackEdits(), to: ids, artwork: artwork)
+            }
         }
     }
 }

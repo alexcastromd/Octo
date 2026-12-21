@@ -25,7 +25,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 }
 
-struct DriveItem: Identifiable, Codable, Hashable {
+struct DriveItem: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let name: String
     let mimeType: String
@@ -201,7 +201,7 @@ struct ArtistGroup: Identifiable, Hashable {
 }
 
 /// Campos editados pelo usuário. nil = usa o que veio do arquivo.
-struct TrackEdits: Codable, Hashable {
+struct TrackEdits: Codable, Hashable, Sendable {
     var title: String?
     var artist: String?
     var album: String?
