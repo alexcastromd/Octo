@@ -1120,7 +1120,8 @@ struct AlbumDetailView: View {
             }
             .ignoresSafeArea()
         }
-        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar)
+        // Abas no mesmo esquema da lista: antes a barra ficava clara sobre o fundo escuro da capa.
+        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar, .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)

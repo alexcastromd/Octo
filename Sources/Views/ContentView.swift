@@ -51,6 +51,9 @@ struct ContentView: View {
         // recolhe junto com a barra ao rolar e some quando não há nada tocando.
         .modifier(PlayerTabAccessoryModifier(isEnabled: hasActiveTrack) { accessory })
         .tabBarMinimizeBehavior(.onScrollDown)
+        // Vale para as listas de todas as abas: o conteúdo desfoca sob as barras de vidro e o
+        // mini player, em vez de passar nítido (e legível) por trás deles.
+        .octoSolidScrollEdges()
         // A aba Estúdio é sempre escura (como entrar numa sala de mixagem); as outras seguem o sistema.
         .preferredColorScheme(selectedTab == 3 ? .dark : nil)
     }

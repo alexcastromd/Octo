@@ -8,6 +8,14 @@ extension View {
         glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     }
 
+    /// Borda de rolagem "dura" sob as barras de vidro (navegação, abas e mini player).
+    /// Sem isso o texto da lista passa nítido por trás do vidro e fica legível através dele
+    /// ("fantasmas" sob o mini player e o botão Editar); com ela o conteúdo desfoca e esmaece na borda.
+    /// Passa pelo ambiente: aplicado na `TabView`, vale para todas as listas e grades das abas.
+    func octoSolidScrollEdges() -> some View {
+        scrollEdgeEffectStyle(.hard, for: [.top, .bottom])
+    }
+
     /// Vidro tingido quando há cor; vidro normal quando não há.
     func octoGlassTinted<S: Shape>(_ tint: Color?, in shape: S, interactive: Bool = true) -> some View {
         modifier(OctoTintedGlassModifier(tint: tint, shape: shape, interactive: interactive))
