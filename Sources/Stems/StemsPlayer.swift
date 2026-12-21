@@ -941,7 +941,16 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     }
 
     private func handleItemFailure(_ item: AVPlayerItem, message: String?) {
-        guard item === player.currentItem, let track = current else { return }
+        // O AVPlayer descarta sozinho o item que falha (currentItem vira nil), então comparar só
+        // com `player.currentItem` ignorava a falha e deixava o Now Playing preso em "tocando".
+        // Também vale o item que acabamos de carregar (`loadState`).
+        let isLoadedItem: Bool
+        if case .ready(let loaded) = loadState {
+            isLoadedItem = loaded.item === item
+        } else {
+            isLoadedItem = false
+        }
+        guard item === player.currentItem || isLoadedItem, let track = current else { return }
         let resolvedMessage: String
         if let message, !message.isEmpty {
             resolvedMessage = message
