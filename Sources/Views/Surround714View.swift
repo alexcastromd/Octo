@@ -362,21 +362,11 @@ struct Surround714PlayerView: View {
                                 onApply: { player.applyPreset($0) },
                                 onClear: { player.resetMixer() }
                             )
-
-                            Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    player.resetMixer()
-                                }
-                            } label: {
-                                Label("Restaurar", systemImage: "arrow.counterclockwise")
-                                    .stageCapsule()
-                                    .fixedSize()
-                            }
-                            .buttonStyle(.plain)
-                            .opacity(player.isMixerTouched ? 1 : 0)
-                            .disabled(!player.isMixerTouched)
-                            .accessibilityHidden(!player.isMixerTouched)
                             .popoverTip(StageTip(), arrowEdge: .bottom)
+
+                            if player.isMixerTouched {
+                                StageResetButton { player.resetMixer() }
+                            }
                         }
                         .foregroundStyle(.primary)
                     }
@@ -390,9 +380,14 @@ struct Surround714PlayerView: View {
                     PlayerFormatBadge(icon: "hifispeaker.2.fill", title: "7.1.4", detail: "12 canais")
                         .layoutPriority(1)
                     Spacer(minLength: 0)
-                    SoundModeButton(title: "3D", isOn: player.mode == .headphones3D) {
-                        player.mode = player.mode == .headphones3D ? .system : .headphones3D
+                    Picker("Saída", selection: Binding(get: { player.mode }, set: { player.mode = $0 })) {
+                        Text("3D").tag(Surround714Player.Mode.headphones3D)
+                        Text("Sistema").tag(Surround714Player.Mode.system)
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Saída")
                     .accessibilityHint(player.mode == .headphones3D
                         ? "O app posiciona as 12 caixas em volta de você, com as 4 alturas por cima."
                         : "Os 12 canais vão para o iOS como 7.1.4 e o sistema decide como tocar.")

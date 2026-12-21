@@ -157,7 +157,7 @@ struct ChannelStageView: View {
     static func unitOffset(for label: String, index: Int, count: Int, hasFrontCenters: Bool = false) -> CGPoint {
         let key = label.uppercased()
         if key == "LFE" || key == "LFE2" {
-            return CGPoint(x: 0, y: 0.58)
+            return CGPoint(x: 0, y: 0.66)
         }
         // Canais de altura ficam num anel interno, no mesmo ângulo do canal de base.
         let heightDegrees: Double?

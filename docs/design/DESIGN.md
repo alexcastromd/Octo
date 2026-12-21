@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-21T22:08:21+00:00`
+- **Gerado em:** `2026-12-21T22:11:51+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -142,15 +142,15 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `ArtworkStack` | View | `Sources/Views/MetadataEditView.swift:882` | Até três capas empilhadas (prévia das faixas escolhidas). |
 | `RestoreButton` | View | `Sources/Views/MetadataEditView.swift:898` | — |
 | `MixerView` | View | `Sources/Views/MixerView.swift:6` | Mixer de canais, aberto como gaveta (sheet) por cima do player: o Palco continua visível |
-| `ChannelPresetButton` | View | `Sources/Views/MixerView.swift:119` | Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição, |
-| `ChannelStripRow` | View | `Sources/Views/MixerView.swift:245` | — |
+| `StageResetButton` | View | `Sources/Views/MixerView.swift:118` | Restaura todos os canais, ao lado das Predefinições. Só ícone, e só quando há o que restaurar: |
+| `ChannelPresetButton` | View | `Sources/Views/MixerView.swift:140` | Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição, |
+| `ChannelStripRow` | View | `Sources/Views/MixerView.swift:266` | — |
 | `NowPlayingView` | View | `Sources/Views/NowPlayingView.swift:5` | — |
-| `ListeningModeBadge` | View | `Sources/Views/NowPlayingView.swift:347` | Selo do modo de escuta ("Áudio Espacial 7.1"): vidro discreto, monocromático. |
-| `SleekScrubBar` | View | `Sources/Views/NowPlayingView.swift:358` | — |
-| `AudioSignalInspectorSheet` | View | `Sources/Views/NowPlayingView.swift:451` | "Sinal de áudio": o que você está ouvindo, em linguagem simples primeiro, e o técnico |
-| `SignalHero` | View | `Sources/Views/NowPlayingView.swift:657` | O que está tocando agora, em uma palavra grande e uma frase (topo do "Sinal de áudio"). |
-| `SoundModeButton` | View | `Sources/Views/NowPlayingView.swift:773` | Liga e desliga um modo de som no player (Espacial, 3D). Um botão, e não um seletor de duas |
-| `SpatialModeButton` | View | `Sources/Views/NowPlayingView.swift:799` | Áudio Espacial da faixa atual: ligado ou em estéreo. |
+| `ListeningModeBadge` | View | `Sources/Views/NowPlayingView.swift:333` | Selo do modo de escuta ("Áudio Espacial 7.1"): vidro discreto, monocromático. |
+| `SleekScrubBar` | View | `Sources/Views/NowPlayingView.swift:344` | — |
+| `AudioSignalInspectorSheet` | View | `Sources/Views/NowPlayingView.swift:437` | "Sinal de áudio": o que você está ouvindo, em linguagem simples primeiro, e o técnico |
+| `SignalHero` | View | `Sources/Views/NowPlayingView.swift:643` | O que está tocando agora, em uma palavra grande e uma frase (topo do "Sinal de áudio"). |
+| `SpatialModePicker` | View | `Sources/Views/NowPlayingView.swift:759` | Alterna entre Áudio Espacial e estéreo na faixa atual. Só ícones: mostra as duas opções e qual |
 | `OctoGlassContainer` | View | `Sources/Views/OctoStyle.swift:19` | Agrupa elementos de vidro vizinhos: as bordas se fundem e a troca de estado anima. |
 | `ChannelStageView` | View | `Sources/Views/OctoStyle.swift:53` | — |
 | `ChannelStageBackdropView` | View | `Sources/Views/OctoStyle.swift:205` | Fundo estático do palco (anéis de referência e marcador do ouvinte). |

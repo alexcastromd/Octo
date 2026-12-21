@@ -113,6 +113,27 @@ extension View {
     }
 }
 
+/// Restaura todos os canais, ao lado das Predefinições. Só ícone, e só quando há o que restaurar:
+/// escondido mas guardando lugar, ele deixava os outros botões fora do centro.
+struct StageResetButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { action() }
+        } label: {
+            Image(systemName: "arrow.counterclockwise")
+                .font(.caption.weight(.semibold))
+                .frame(width: 34, height: 34)
+                .octoGlass(in: Circle(), interactive: true)
+                .contentShape(Rectangle().inset(by: -5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Restaurar todos os canais")
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+}
+
 /// Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição,
 /// "Ajuste manual" ou "Predefinições") e abre uma lista de escolha com o ✓ do sistema,
 /// mais "Restaurar todos os canais".
