@@ -51,37 +51,49 @@ jobs:
         id: sim
         run: |
           SIM_UDID=$(python3 - <<'PY'
-          import json, subprocess
+          import json, re, subprocess, sys
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          # Escolhe o runtime iOS mais recente disponível com algum iPhone.
           ios_runtimes = sorted(
               [k for k in data["devices"].keys() if "iOS" in k],
               reverse=True
           )
-          chosen = None
+
+          def version_key(rt):
+              m = re.search(r"iOS-(\d+)-(\d+)", rt)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+          def is_standard_runtime(rt):
+              return "-iPhone" not in rt
+
+          # Vasculha TODOS os runtimes iOS antes de escolher, para não parar em runtimes
+          # dedicados como `iOS-27-2-iPhone19-4` (que só contém `iPhone Duo`).
+          candidates = []
           for rt in ios_runtimes:
               iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
-              if not iphones:
-                  continue
-              # Lista todos os iPhones disponíveis no runtime e prioriza um iPhone Pro padrão
-              # (evita modelos Duo/Fold/Max/Air/Ultra).
-              print(f"Available iPhones on {rt}: {[d['name'] for d in iphones]}", file=__import__('sys').stderr)
-              excluded = ("Max", "Duo", "Fold", "Air", "Ultra")
-              standard_pros = sorted(
-                  [d for d in iphones if "Pro" in d["name"] and not any(x in d["name"] for x in excluded)],
-                  key=lambda d: d["name"],
-                  reverse=True,
-              )
-              fallback_iphones = sorted(
-                  [d for d in iphones if not any(x in d["name"] for x in ("Duo", "Fold"))],
-                  key=lambda d: d["name"],
-                  reverse=True,
-              )
-              chosen = (standard_pros[0] if standard_pros else (fallback_iphones[0] if fallback_iphones else iphones[0]))
-              print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=__import__('sys').stderr)
-              break
-          if not chosen:
+              if iphones:
+                  print(f"Available iPhones on {rt}: {[d['name'] for d in iphones]}", file=sys.stderr)
+                  for d in iphones:
+                      candidates.append((rt, d))
+
+          if not candidates:
               raise SystemExit("No available iPhone simulator found")
+
+          excluded = ("Max", "Duo", "Fold", "Air", "Ultra")
+          standard_pros = [
+              (rt, d) for rt, d in candidates
+              if "Pro" in d["name"] and not any(x in d["name"] for x in excluded)
+          ]
+          fallback_iphones = [
+              (rt, d) for rt, d in candidates
+              if not any(x in d["name"] for x in ("Duo", "Fold"))
+          ]
+          pool = standard_pros or fallback_iphones or candidates
+          chosen_rt, chosen = sorted(
+              pool,
+              key=lambda pair: (version_key(pair[0]), is_standard_runtime(pair[0]), pair[1]["name"]),
+              reverse=True,
+          )[0]
+          print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {chosen_rt}", file=sys.stderr)
           print(chosen["udid"])
           PY
           )
@@ -143,7 +155,7 @@ jobs:
             test-without-building
 
       - name: Collect captures and generate design bundle
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p /tmp/octo-screenshots
           if ! ls /tmp/octo-screenshots/*.png >/dev/null 2>&1; then
@@ -165,7 +177,7 @@ jobs:
           ls -la design-bundle/hierarchy/ || true
 
       - name: Upload design bundle artifact
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
           name: Octo-Design-Bundle
