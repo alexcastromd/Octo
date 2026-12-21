@@ -108,8 +108,10 @@ final class StemsPlayerTests: XCTestCase {
     /// A composição vazia do fixture falha de verdade no AVPlayer; o StemsPlayer agora trata
     /// essa falha (estado `.failed`). Testes que precisam do estado `.ready` por vários passos
     /// usam um item com status fixo `.readyToPlay`.
+    /// Composição vazia de propósito: com mídia, o AVPlayer real começa a tocar de verdade e
+    /// interfere nos passos de seek/pausa simulados (o status fixo impede a falha por falta de mídia).
     private func makeNonFailingItem() -> AVPlayerItem {
-        StubPlayerItem(status: .readyToPlay)
+        StubPlayerItem(asset: AVMutableComposition(), status: .readyToPlay)
     }
 
     private func resetNowPlayingOnTeardown() {
