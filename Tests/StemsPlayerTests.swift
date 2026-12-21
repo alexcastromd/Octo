@@ -46,7 +46,9 @@ final class StemsPlayerTests: XCTestCase {
             groups.append(StemsManifest.Group(nome: name, stems: [stem]))
         }
         let manifest = StemsManifest(versao: 1, grupos: groups, descartados: nil)
-        let item = customItem ?? AVPlayerItem(asset: composition)
+        // Composição vazia falha de verdade no AVPlayer (sem mídia): o StemsPlayer agora trata
+        // essa falha, então o padrão é um item com status fixo `.readyToPlay`.
+        let item = customItem ?? StubPlayerItem(asset: composition, status: .readyToPlay)
         return StemsPlayer.LoadedStems(
             track: track,
             manifest: manifest,
