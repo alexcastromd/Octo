@@ -233,18 +233,15 @@ struct CompareView: View {
             }
         }
         .task {
-            // Para o player principal (e o 7.1.4) para não tocar junto.
-            if player.isPlaying { player.togglePlayPause() }
-            NotificationCenter.default.post(name: .mainPlayerWillPlay, object: nil)
-            // Play/pausa do fone e da tela bloqueada vão para a comparação (antes tocavam o
-            // player principal por cima dela).
-            player.remoteOverride = compare
+            // A comparação passa a ter a vez: os outros players param (para não tocar junto)
+            // e play/pausa do fone e da tela bloqueada vêm para cá.
+            player.router.activate(compare)
             let urls = tracks.compactMap { offline.localURL(for: $0) }
             await compare.load(urls: urls)
         }
         .onDisappear {
             compare.stop()
-            if player.remoteOverride === compare { player.remoteOverride = nil }
+            player.router.release(compare)
         }
     }
 

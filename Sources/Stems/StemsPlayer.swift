@@ -3,18 +3,13 @@ import Foundation
 import Observation
 import UIKit
 
-extension Notification.Name {
-    /// O player de stems vai tocar: o player principal e o 7.1.4 pausam.
-    static let stemsWillPlay = Notification.Name("Octo.stemsWillPlay")
-}
-
 /// Player das músicas em stems. Separado do AudioPlayerManager (como o do 7.1.4): lá cada
 /// item tem uma faixa de áudio e o tap do Palco; aqui o arquivo tem uma faixa por stem, todas
 /// postas numa AVMutableComposition e tocadas juntas, com o volume de cada uma no AVAudioMix.
 /// Assim a sincronia é a do próprio arquivo e avançar/voltar não desalinha nada.
 @MainActor
 @Observable
-final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     /// Pacote atômico de tudo que pertence a uma música em stems pronta para tocar.
     struct LoadedStems {
         let track: StemsTrack
@@ -115,7 +110,10 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     let clock = PlaybackClock()
 
-    @ObservationIgnored weak var mainPlayer: AudioPlayerManager?
+    /// Player principal: dá acesso ao `router` (quem tem a vez) e à sessão de áudio.
+    @ObservationIgnored weak var mainPlayer: AudioPlayerManager? {
+        didSet { mainPlayer?.router.register(self) }
+    }
     @ObservationIgnored weak var offline: OfflineManager?
 
     @ObservationIgnored private var queue: [StemsTrack] = []
@@ -667,7 +665,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         loaded.item.audioMix = audioMix
     }
 
-    // MARK: - RemoteCommandTarget
+    // MARK: - PlaybackEngine (tela bloqueada, via PlaybackRouter)
 
     func remotePlay() {
         guard case .ready = loadState else { return }
@@ -897,8 +895,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     /// Este player assume: os outros pausam e a tela bloqueada passa a comandar aqui.
     private func takeOverPlayback() {
-        NotificationCenter.default.post(name: .stemsWillPlay, object: nil)
-        mainPlayer?.remoteOverride = self
+        mainPlayer?.router.activate(self)
         isFrontmost = true
         sessionCoordinator.setActiveOwner(self)
         if let mainPlayer {
@@ -978,7 +975,9 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         }
     }
 
-    private func handleExternalPlayerWillPlay() {
+    /// Outro player do app vai tocar: cancela carregamento em andamento, pausa e devolve
+    /// a tela bloqueada.
+    func yieldPlayback() {
         let wasLoading = isLoading
         resumeAfterInterruption = false
         reloadingAfterReset = false
@@ -1107,14 +1106,6 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     private func observe() {
         let center = NotificationCenter.default
-        // Outro player vai tocar: cancela carregamento em andamento, pausa e devolve a tela bloqueada.
-        for name in [Notification.Name.mainPlayerWillPlay, .surround714WillPlay] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.handleExternalPlayerWillPlay()
-                }
-            })
-        }
         observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 // Se o app for para segundo plano no meio de um arrasto, grava a mistura pendente.

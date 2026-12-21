@@ -9,7 +9,7 @@ import Observation
 /// Vive só enquanto a tela de comparação está aberta.
 @MainActor
 @Observable
-final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class ComparePlayer: PlaybackEngine, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     /// 0 = A, 1 = B (posição na tela).
     private(set) var selected = 0
     private(set) var isPlaying = false
@@ -69,6 +69,9 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
     func remoteNext() { toggleSide() }
     func remotePrevious() { toggleSide() }
     func remoteSeek(to seconds: Double) { seek(to: seconds) }
+
+    /// Outro player do app vai tocar (ex.: play no mini player com a comparação aberta): pausa.
+    func yieldPlayback() { remotePause() }
 
     func load(urls: [URL]) async {
         stop()

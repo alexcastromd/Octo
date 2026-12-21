@@ -221,11 +221,15 @@ lendo `muteState.readLevels`, que para sozinho quando a view sai da tela e em se
 
 - **Feito**: `register` duplicado removido (7); próxima/anterior da tela bloqueada devolvem o status real (4);
   gravação do índice da biblioteca e das pastas vinculadas com `do/catch` + `Logger.storage` (7).
+- **Feito — divisão do `AudioPlayerManager` (1)**: `PlaybackQueue` (fila, aleatório, repetir),
+  `ChannelMix` (mudo, solo, volume, predefinições), `PlaybackSessionStore` (sessão salva) e
+  `DriveStreamSource` (streaming do Drive). Falta: recuperação de streaming (watchdog, token, recarga).
+- **Feito — chefe de reprodução (2) e tela bloqueada (10)**: `PlaybackRouter` decide qual player tem a
+  vez; as notificações `.mainPlayerWillPlay`/`.surround714WillPlay`/`.stemsWillPlay` saíram. Comandos
+  registrados uma vez só; próxima fica cinza sem próxima faixa; aleatório e repetir na tela bloqueada;
+  tipo de mídia e posição na fila no "Tocando agora". Falta: interrupções do 7.1.4 pelo coordenador (3).
 - **Adiado para a `PlaybackQueue` (1/11)**: histórico ao ligar o aleatório. Com a fila num array só, manter o
   histórico obriga a embaralhar só o que falta ou a duplicar faixas; com um histórico separado fica simples.
-- **Adiado para o `PlaybackRouter` (2)**: desabilitar próxima/anterior na tela bloqueada. O
-  `MPRemoteCommandCenter` é compartilhado com Stems/7.1.4, então desligar o botão pela fila do player
-  principal quebraria o "próxima" deles.
 
 ## Ordem sugerida
 

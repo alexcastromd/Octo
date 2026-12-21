@@ -3,29 +3,11 @@ import Foundation
 import Observation
 import UIKit
 
-extension Notification.Name {
-    /// The 7.1.4 area is about to play: the main player pauses.
-    static let surround714WillPlay = Notification.Name("Octo.surround714WillPlay")
-    /// The main player is about to play: the 7.1.4 area pauses.
-    static let mainPlayerWillPlay = Notification.Name("Octo.mainPlayerWillPlay")
-}
-
-/// Receives the lock-screen / headphone commands while the 7.1.4 area owns playback.
-@MainActor
-protocol RemoteCommandTarget: AnyObject {
-    func remotePlay()
-    func remotePause()
-    func remoteToggle()
-    func remoteNext()
-    func remotePrevious()
-    func remoteSeek(to seconds: Double)
-}
-
 /// Player of the 7.1.4 area. Independent of AudioPlayerManager, which stays as it was:
 /// it uses AVAudioEngine so the 12 channels can be placed around the listener.
 @MainActor
 @Observable
-final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
+final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
     enum Mode: String, CaseIterable, Identifiable {
         /// The 12 channels placed around the listener by the app's own 3D renderer (headphones).
         case headphones3D
@@ -61,7 +43,10 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     let meter = ChannelMeter()
     let labels = Surround714Pair.channelLabels
 
-    @ObservationIgnored weak var mainPlayer: AudioPlayerManager?
+    /// Player principal: dá acesso ao `router` (quem tem a vez) e à sessão de áudio.
+    @ObservationIgnored weak var mainPlayer: AudioPlayerManager? {
+        didSet { mainPlayer?.router.register(self) }
+    }
     @ObservationIgnored weak var offline: OfflineManager?
 
     @ObservationIgnored private var queue: [Surround714Pair] = []
@@ -183,8 +168,8 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             load(pair, autoplay: true)
             return
         }
-        NotificationCenter.default.post(name: .surround714WillPlay, object: nil)
-        mainPlayer?.remoteOverride = self
+        // Os outros players param e a tela bloqueada passa a comandar aqui.
+        mainPlayer?.router.activate(self)
         isFrontmost = true
         mainPlayer?.ensureAudioSessionActive()
         let restartFromZero = duration > 0 && position >= duration - 0.3
@@ -379,7 +364,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         }
     }
 
-    // MARK: - RemoteCommandTarget
+    // MARK: - PlaybackEngine (tela bloqueada, via PlaybackRouter)
 
     func remotePlay() { if !isPlaying { resume() } }
     func remotePause() { if isPlaying { pause() } }
@@ -387,6 +372,13 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     func remoteNext() { next() }
     func remotePrevious() { previous() }
     func remoteSeek(to seconds: Double) { seek(to: seconds) }
+
+    /// Outro player do app vai tocar: este pausa e sai do mini player.
+    func yieldPlayback() {
+        pendingAutoplay = false
+        if isPlaying { pause() }
+        isFrontmost = false
+    }
 
     // MARK: - Loading
 
@@ -767,18 +759,6 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
                 self?.pushGains()
             }
         })
-        // O player principal ou o de stems vai tocar: este pausa e devolve a tela bloqueada.
-        for name in [Notification.Name.mainPlayerWillPlay, .stemsWillPlay] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.pendingAutoplay = false
-                    if self.isPlaying { self.pause() }
-                    if self.mainPlayer?.remoteOverride === self { self.mainPlayer?.remoteOverride = nil }
-                    self.isFrontmost = false
-                }
-            })
-        }
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
