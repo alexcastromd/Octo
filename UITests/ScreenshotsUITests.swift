@@ -29,8 +29,30 @@ final class ScreenshotsUITests: XCTestCase {
         tapTab("Buscar", in: app)
         capture("05-buscar", in: app)
 
-        // Volta para a Biblioteca para garantir o mini player visível antes de abrir o player.
+        // Volta para a Biblioteca para abrir o detalhe de um álbum e depois o mini player.
         tapTab("Biblioteca", in: app)
+        let albumButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Horizonte Espacial")).firstMatch
+        let albumLabel = app.staticTexts["Horizonte Espacial"].firstMatch
+        if albumButton.waitForExistence(timeout: 3) {
+            albumButton.tap()
+            sleep(1)
+            capture("06-album-detail", in: app)
+            let backButton = app.navigationBars.buttons.element(boundBy: 0)
+            if backButton.waitForExistence(timeout: 3) {
+                backButton.tap()
+                sleep(1)
+            }
+        } else if albumLabel.waitForExistence(timeout: 2) {
+            albumLabel.tap()
+            sleep(1)
+            capture("06-album-detail", in: app)
+            let backButton = app.navigationBars.buttons.element(boundBy: 0)
+            if backButton.waitForExistence(timeout: 3) {
+                backButton.tap()
+                sleep(1)
+            }
+        }
+
         let miniTitle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Teste Atmos")).firstMatch
         guard miniTitle.waitForExistence(timeout: 5) else {
             XCTFail("Mini player não apareceu com -uiTestSampleTrack")
@@ -44,13 +66,13 @@ final class ScreenshotsUITests: XCTestCase {
             return
         }
         sleep(1)
-        capture("06-now-playing-capa", in: app)
+        capture("07-now-playing-capa", in: app)
 
         let palcoButton = app.buttons["Palco"].firstMatch
         if palcoButton.waitForExistence(timeout: 3) {
             palcoButton.tap()
             sleep(1)
-            capture("07-now-playing-palco", in: app)
+            capture("08-now-playing-palco", in: app)
         }
     }
 
@@ -73,8 +95,8 @@ final class ScreenshotsUITests: XCTestCase {
 
     private func launchWithSampleTrack() -> XCUIApplication {
         let app = XCUIApplication()
-        // Usa faixa sintética em memória (sem dados pessoais nem acesso ao Drive).
-        app.launchArguments = ["-uiTestSampleTrack"]
+        // Usa faixa e biblioteca sintéticas em memória (sem dados pessoais nem acesso ao Drive).
+        app.launchArguments = ["-uiTestSampleTrack", "-uiTestDemoLibrary"]
         app.launch()
         return app
     }

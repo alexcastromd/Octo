@@ -63,9 +63,21 @@ jobs:
               iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
               if not iphones:
                   continue
-              # Prefere um modelo Pro (tela moderna), senão o primeiro iPhone disponível.
-              pros = [d for d in iphones if "Pro" in d["name"] and "Max" not in d["name"]]
-              chosen = (pros[0] if pros else iphones[0])
+              # Lista todos os iPhones disponíveis no runtime e prioriza um iPhone Pro padrão
+              # (evita modelos Duo/Fold/Max/Air/Ultra).
+              print(f"Available iPhones on {rt}: {[d['name'] for d in iphones]}", file=__import__('sys').stderr)
+              excluded = ("Max", "Duo", "Fold", "Air", "Ultra")
+              standard_pros = sorted(
+                  [d for d in iphones if "Pro" in d["name"] and not any(x in d["name"] for x in excluded)],
+                  key=lambda d: d["name"],
+                  reverse=True,
+              )
+              fallback_iphones = sorted(
+                  [d for d in iphones if not any(x in d["name"] for x in ("Duo", "Fold"))],
+                  key=lambda d: d["name"],
+                  reverse=True,
+              )
+              chosen = (standard_pros[0] if standard_pros else (fallback_iphones[0] if fallback_iphones else iphones[0]))
               print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=__import__('sys').stderr)
               break
           if not chosen:
