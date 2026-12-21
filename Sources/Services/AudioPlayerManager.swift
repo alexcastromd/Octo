@@ -15,6 +15,10 @@ extension Notification.Name {
 final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient, PowerAndMemoryClient {
     private(set) var currentTrack: DriveItem?
     private(set) var currentArtwork: UIImage?
+    /// Carregamento assíncrono da capa da sessão restaurada.
+    @ObservationIgnored private var restoredArtworkTask: Task<Void, Never>?
+    /// Validação pós-abertura dos arquivos locais restaurados na fila.
+    @ObservationIgnored private var sessionValidationTask: Task<Void, Never>?
     /// O que diferencia a faixa atual de outra com as mesmas tags (nil = não tem gêmea).
     private(set) var currentTwinLabel: String?
     private(set) var queue: [DriveItem] = [] {
@@ -269,7 +273,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 self?.handleExternalPlayerWillPlay()
             }
         }
-        lifecycle.register(self)
     }
 
     /// Outro player do app (7.1.4 ou Stems) vai assumir o áudio: cancela qualquer
@@ -614,9 +617,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func saveSession() {
         guard remoteOverride == nil, let current = currentTrack, queue.indices.contains(currentIndex) else { return }
         // Sem polling periódico em segundo plano, lê a posição real do AVQueuePlayer antes de salvar.
-        if resumeAt == nil {
-            syncClockFromPlayer()
-        }
+        let savedTime = livePlaybackTime()
         // Filas enormes (biblioteca inteira): guarda só um trecho em volta da faixa atual.
         let lower = max(0, currentIndex - 200)
         let upper = min(queue.count, currentIndex + 800)
@@ -625,7 +626,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             queue: slice,
             originalQueue: originalQueue.count <= 1000 ? originalQueue : slice,
             index: slice.firstIndex(where: { $0.id == current.id }) ?? 0,
-            time: currentTime,
+            time: savedTime,
             shuffled: isShuffled
         )
         if let data = try? JSONEncoder().encode(session) {
@@ -636,31 +637,110 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// Mostra a última faixa no mini player, pausada. Não abre o áudio aqui: ativar a sessão
     /// ao abrir o app pausaria o que estiver tocando em outro app. O play carrega e pula
     /// para o ponto salvo.
+    /// Não faz checagens de disco nem decodificação de capa na thread principal: valida
+    /// importações locais e carrega a capa de forma assíncrona após o primeiro frame.
     func restoreSession() {
         guard currentTrack == nil, queue.isEmpty,
               let data = UserDefaults.standard.data(forKey: Self.sessionKey),
               let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
               saved.queue.indices.contains(saved.index) else { return }
-        let currentID = saved.queue[saved.index].id
-        // Importadas que foram apagadas do iPhone não têm de onde tocar.
-        let offline = offlineManager
-        let playable: (DriveItem) -> Bool = { item in
-            !item.isLocalImport || offline?.localURL(for: item) != nil
-        }
-        let restoredQueue = saved.queue.filter(playable)
-        guard let index = restoredQueue.firstIndex(where: { $0.id == currentID }) else { return }
-        let track = restoredQueue[index]
+        let track = saved.queue[saved.index]
 
-        queue = restoredQueue
-        originalQueue = saved.originalQueue.filter(playable)
-        currentIndex = index
+        queue = saved.queue
+        originalQueue = saved.originalQueue
+        currentIndex = saved.index
         isShuffled = saved.shuffled
         currentTrack = track
-        currentArtwork = offlineManager?.artworkImage(for: track.artworkFilename)
+        applyRestoredArtwork(for: track)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
         duration = track.durationSeconds ?? 0
         currentTime = saved.time
         pendingResume = (track.id, saved.time)
+
+        scheduleRestoredQueueValidation(expectedGeneration: loadGeneration)
+    }
+
+    /// Aplica capa já presente no cache em memória e carrega em segundo plano se faltar,
+    /// sem bloquear o primeiro frame.
+    private func applyRestoredArtwork(for track: DriveItem) {
+        restoredArtworkTask?.cancel()
+        restoredArtworkTask = nil
+
+        let filename = track.artworkFilename
+        let cachedImage = offlineManager?.cachedArtworkImage(for: filename, size: .full)
+        currentArtwork = cachedImage
+
+        guard let filename, !filename.isEmpty, let offline = offlineManager else { return }
+        guard cachedImage == nil else { return }
+
+        let expectedTrackID = track.id
+        restoredArtworkTask = Task { @MainActor [weak self] in
+            let image = await offline.loadArtworkImage(for: filename, size: .full)
+            guard let self, !Task.isCancelled,
+                  self.currentTrack?.id == expectedTrackID,
+                  self.currentTrack?.artworkFilename == filename else { return }
+
+            if self.currentArtwork !== image {
+                self.currentArtwork = image
+            }
+            self.restoredArtworkTask = nil
+        }
+    }
+
+    /// Valida em segundo plano se importações locais restauradas na fila ainda existem no disco
+    /// e remove da `queue` e `originalQueue` as que foram apagadas fora do app.
+    private func scheduleRestoredQueueValidation(expectedGeneration: Int) {
+        sessionValidationTask?.cancel()
+        sessionValidationTask = nil
+
+        guard let offline = offlineManager else { return }
+        let itemsToCheck = queue + originalQueue
+        guard itemsToCheck.contains(where: \.isLocalImport) else { return }
+
+        sessionValidationTask = Task { @MainActor [weak self] in
+            let missingIDs = await offline.missingLocalImportIDs(in: itemsToCheck)
+            guard let self, !Task.isCancelled else { return }
+            self.sessionValidationTask = nil
+            guard !missingIDs.isEmpty else { return }
+
+            let playbackStarted = self.loadGeneration != expectedGeneration || self.isPlaying || self.player != nil
+            let currentID = self.currentTrack?.id
+            let keep: (DriveItem) -> Bool = { item in
+                guard item.isLocalImport && missingIDs.contains(item.id) else { return true }
+                return playbackStarted && item.id == currentID
+            }
+
+            let newQueue = self.queue.filter(keep)
+            let newOriginalQueue = self.originalQueue.filter(keep)
+            guard newQueue.count != self.queue.count || newOriginalQueue.count != self.originalQueue.count else { return }
+
+            self.queue = newQueue
+            self.originalQueue = newOriginalQueue
+
+            if let currentID, let idx = newQueue.firstIndex(where: { $0.id == currentID }) {
+                self.currentIndex = idx
+            } else if newQueue.isEmpty {
+                self.restoredArtworkTask?.cancel()
+                self.restoredArtworkTask = nil
+                self.currentIndex = 0
+                self.currentTrack = nil
+                self.currentArtwork = nil
+                self.currentTwinLabel = nil
+                self.duration = 0
+                self.currentTime = 0
+                self.pendingResume = nil
+            } else {
+                let nextIndex = min(self.currentIndex, newQueue.count - 1)
+                let nextTrack = newQueue[nextIndex]
+                self.currentIndex = nextIndex
+                self.currentTrack = nextTrack
+                self.pendingResume = nil
+                self.currentTime = 0
+                self.duration = nextTrack.durationSeconds ?? 0
+                self.currentTwinLabel = self.offlineManager?.twinLabel(for: nextTrack)
+                self.applyRestoredArtwork(for: nextTrack)
+            }
+        }
     }
 
     #if DEBUG
@@ -1152,9 +1232,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         } else {
             takeOverPlayback()
             ensureAudioSessionActive()
-            if !lifecycle.isForeground { syncClockFromPlayer() }
+            let playbackTime = livePlaybackTime()
             // Fila terminou (repetir desligado): play recomeça a faixa em vez de não fazer nada.
-            if duration > 0, currentTime >= duration - 0.5 {
+            if duration > 0, playbackTime >= duration - 0.5 {
                 seek(to: 0)
             }
             if let expiry = streamTokenExpiry, expiry.timeIntervalSinceNow < 120 {
@@ -1228,7 +1308,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     func previousTrack() async {
         guard !queue.isEmpty else { return }
-        if currentTime > 3.0 {
+        if livePlaybackTime() > 3.0 {
             if player == nil {
                 // Arranque a frio com sessão restaurada: reinicia do 0:00 e inicia o áudio.
                 pendingResume = nil
@@ -1407,6 +1487,13 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Estado por faixa zerado ao trocar de música (carregando do zero ou emendando sem pausa).
     private func resetStateForNewTrack(_ track: DriveItem) {
+        #if DEBUG
+        clockFrozenForTesting = false
+        #endif
+        restoredArtworkTask?.cancel()
+        restoredArtworkTask = nil
+        sessionValidationTask?.cancel()
+        sessionValidationTask = nil
         cancelSpatialSwitchTask()
         cancelStallWatchdog()
         cancelUnexpectedPauseReconciliation()
@@ -1849,13 +1936,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             }
         }
 
+        let playbackTime = livePlaybackTime()
         let maxAttempts = maxStallRecoveryAttemptsForCurrentRun
         if streamTokenExpiry != nil, stallRecoveryAttempts < maxAttempts {
             stallRecoveryAttempts += 1
-            lastStallRecoveryPosition = currentTime
-            streamRecoveryPosition = currentTime
+            lastStallRecoveryPosition = playbackTime
+            streamRecoveryPosition = playbackTime
             setLoading(true)
-            let recovered = await reloadStream(resumeAt: currentTime, play: isPlaying, generation: generation)
+            let recovered = await reloadStream(resumeAt: playbackTime, play: isPlaying, generation: generation)
             guard generation == loadGeneration, self.player === player else { return }
             if recovered {
                 setLoading(false)
@@ -1864,7 +1952,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         }
 
         // Esgotou as tentativas ou o reload falhou: cai no fluxo padrão de falha da faixa.
-        streamRecoveryPosition = currentTime
+        streamRecoveryPosition = livePlaybackTime()
         let message = streamTokenExpiry != nil
             ? "A reprodução travou por falta de dados. Verifique sua conexão."
             : "A reprodução travou inesperadamente."
@@ -1955,7 +2043,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             return
         }
 
-        let ok = await reloadStream(resumeAt: currentTime, play: true, generation: generation)
+        let ok = await reloadStream(resumeAt: livePlaybackTime(), play: true, generation: generation)
         guard generation == loadGeneration, self.player === player else { return }
         if ok {
             if let newExpiry = streamTokenExpiry, newExpiry.timeIntervalSinceNow > margin {
@@ -1976,11 +2064,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// novo, do ponto onde parou. Senão mostra o erro e segue para a próxima.
     private func handlePlaybackFailure(_ message: String?, generation: Int) async {
         guard generation == loadGeneration else { return }
-        if streamTokenExpiry != nil, currentTime > (streamRecoveryPosition ?? -.infinity) + 30 {
-            streamRecoveryPosition = currentTime
+        let playbackTime = livePlaybackTime()
+        if streamTokenExpiry != nil, playbackTime > (streamRecoveryPosition ?? -.infinity) + 30 {
+            streamRecoveryPosition = playbackTime
             let wasPlaying = isPlaying
             setLoading(true)
-            if await reloadStream(resumeAt: currentTime, play: wasPlaying, generation: generation) {
+            if await reloadStream(resumeAt: playbackTime, play: wasPlaying, generation: generation) {
                 setLoading(false)
                 return
             }
@@ -2075,8 +2164,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     private func finishStreamTokenResume(generation: Int) async {
-        if !lifecycle.isForeground { syncClockFromPlayer() }
-        let ok = await reloadStream(resumeAt: currentTime, play: true, generation: generation)
+        let ok = await reloadStream(resumeAt: livePlaybackTime(), play: true, generation: generation)
         guard generation == loadGeneration else { return }
         setLoading(false)
         if !ok {
@@ -2428,7 +2516,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func audioSessionMediaServicesWereReset() {
         // O servidor de mídia do iOS reiniciou: o AVQueuePlayer e o MTAudioProcessingTap
         // ficam inválidos. Desmonta tudo, guarda a posição e recria no próximo play.
-        let savedPosition = currentTime
+        let savedPosition = livePlaybackTime()
         loadTask?.cancel()
         loadTask = nil
         loadGeneration += 1
@@ -2513,18 +2601,23 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             }
         }
 
+        // Responde o status real: com a fila vazia, `.success` fazia o iOS achar que o Octo
+        // ainda tinha o que tocar (o MediaRemote usa o status para decidir quem é o "Tocando agora").
+        // A troca de faixa em si é assíncrona (carregar/renovar token), então só ela vai para o Task.
         center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                await self?.handleExternalNextTrack()
+            runOnMain {
+                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
+                Task { await self.handleExternalNextTrack() }
+                return .success
             }
-            return .success
         }
 
         center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                await self?.handleExternalPreviousTrack()
+            runOnMain {
+                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
+                Task { await self.handleExternalPreviousTrack() }
+                return .success
             }
-            return .success
         }
 
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
@@ -2538,6 +2631,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         }
     }
 
+    /// Há para onde mandar um próxima/anterior da tela bloqueada: outro player do app no comando
+    /// ou uma fila (restaurada da última sessão, se o app acordou a frio).
+    private func canHandleRemoteTrackChange() -> Bool {
+        if remoteOverride != nil { return true }
+        restoreSessionIfNeeded()
+        return !queue.isEmpty
+    }
+
     func refreshTwinLabel() {
         let label = currentTrack.flatMap { offlineManager?.twinLabel(for: $0) }
         if label != currentTwinLabel { currentTwinLabel = label }
@@ -2549,6 +2650,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         queue = queue.map { byID[$0.id] ?? $0 }
         originalQueue = originalQueue.map { byID[$0.id] ?? $0 }
         if let current = currentTrack, let fresh = byID[current.id] {
+            restoredArtworkTask?.cancel()
+            restoredArtworkTask = nil
             currentTrack = fresh
             currentTwinLabel = offlineManager?.twinLabel(for: fresh)
             // Aceita nil: "Restaurar" pode deixar a faixa sem capa.
@@ -2559,12 +2662,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     private func updateNowPlayingInfo() {
         guard remoteOverride == nil, let track = currentTrack else { return }
-        if !lifecycle.isForeground { syncClockFromPlayer() }
+        let elapsed = livePlaybackTime()
         NowPlayingCenterHelper.publish(
             title: track.displayTitle,
             artist: track.displayArtist,
             album: track.displayAlbum,
-            elapsed: currentTime,
+            elapsed: elapsed,
             duration: duration > 0 ? duration : nil,
             isPlaying: isPlaying,
             artwork: currentArtwork
@@ -2647,7 +2750,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             Task { @MainActor in
                 guard let self else { return }
                 let secs = CMTimeGetSeconds(time)
-                if secs.isFinite {
+                #if DEBUG
+                let clockFrozen = self.clockFrozenForTesting
+                #else
+                let clockFrozen = false
+                #endif
+                if secs.isFinite, !clockFrozen {
                     self.currentTime = secs
                     if self.isPlaying,
                        self.stallRecoveryAttempts > 0,
@@ -2674,6 +2782,15 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         }
         timeObserver = nil
         activeTimeObserverInterval = nil
+    }
+
+    /// Retorna a posição de reprodução atualizada. Em segundo plano o observador periódico
+    /// fica suspenso, então sincroniza sob demanda com o `AVQueuePlayer` antes de ler.
+    func livePlaybackTime() -> Double {
+        if !lifecycle.isForeground, resumeAt == nil {
+            syncClockFromPlayer()
+        }
+        return currentTime
     }
 
     private func syncClockFromPlayer() {
@@ -2761,6 +2878,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var activePlayerItemForTesting: AVPlayerItem? { player?.currentItem }
     var isGaplessAllowedForTesting: Bool { gaplessAllowed }
     var isSavedMixEmptyForTesting: Bool { savedMix.isEmpty }
+    var originalQueueForTesting: [DriveItem] { originalQueue }
+
+    func waitForRestoredSessionTasksForTesting() async {
+        await sessionValidationTask?.value
+        await restoredArtworkTask?.value
+    }
+    var streamRecoveryPositionForTesting: Double? { streamRecoveryPosition }
+    var lastStallRecoveryPositionForTesting: Double? { lastStallRecoveryPosition }
 
     func setChannelLabelsForTesting(_ labels: [String]) {
         channelLabels = labels
@@ -2771,16 +2896,35 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         spatialAllowed = allowed
     }
 
-    func attachPlayerForTesting(_ testPlayer: AVQueuePlayer, track: DriveItem, duration: Double = 0) {
+    func attachPlayerForTesting(
+        _ testPlayer: AVQueuePlayer,
+        track: DriveItem,
+        duration: Double = 0,
+        queue: [DriveItem]? = nil,
+        currentIndex: Int = 0
+    ) {
         cleanupPlayerObservers()
         self.player = testPlayer
-        self.queue = [track]
-        self.originalQueue = [track]
-        self.currentIndex = 0
+        let items = queue ?? [track]
+        self.queue = items
+        self.originalQueue = items
+        self.currentIndex = currentIndex
         self.currentTrack = track
         self.duration = duration
         self.resumeAt = nil
         attachTimeObserver()
+    }
+
+    func setIsPlayingForTesting(_ playing: Bool) {
+        isPlaying = playing
+    }
+
+    func setStreamRecoveryPositionForTesting(_ position: Double?) {
+        streamRecoveryPosition = position
+    }
+
+    func triggerPlaybackFailureForTesting(_ message: String? = "Falha simulada") async {
+        await handlePlaybackFailure(message, generation: loadGeneration)
     }
 
     func setStreamTokenExpiryForTesting(_ expiry: Date?) {
@@ -2788,8 +2932,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         scheduleProactiveTokenRefreshIfNeeded()
     }
 
+    /// Posição simulada pelo teste: o observador periódico (0,5 s) sobrescrevia o valor com a
+    /// posição real do AVPlayer no meio do teste, e as asserções falhavam ao acaso no CI.
+    /// Fica congelada até a próxima troca de faixa.
+    var clockFrozenForTesting = false
+
     func setCurrentTimeForTesting(_ seconds: Double) {
         currentTime = seconds
+        clockFrozenForTesting = true
     }
 
     func setLoadingForTesting(_ loading: Bool) {

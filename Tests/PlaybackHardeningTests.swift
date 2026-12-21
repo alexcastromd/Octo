@@ -113,11 +113,30 @@ final class PlaybackHardeningTests: XCTestCase {
         return condition()
     }
 
+    /// Espera o AVQueuePlayer realmente tocar e os eventos KVO pendentes (`timeControlStatus`
+    /// → `.playing`) serem processados. Sem isso, o `.playing` chegava DEPOIS do stall simulado
+    /// e cancelava o watchdog antes do timeout, e os testes falhavam no simulador do CI.
+    private func waitForSteadyPlayback() async throws {
+        let playing = try await waitUntil(timeoutMilliseconds: 2000) {
+            self.player.activePlayerRateForTesting > 0 && !self.player.isWaitingForDeferredPlayForTesting
+        }
+        XCTAssertTrue(playing, "O player não começou a tocar (rate=\(player.activePlayerRateForTesting))")
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    /// Estado do player para as mensagens de falha (ajuda a diagnosticar no log do CI).
+    private var playerStateDescription: String {
+        "isPlaying=\(player.isPlaying) rate=\(player.activePlayerRateForTesting) " +
+        "deferred=\(player.isWaitingForDeferredPlayForTesting) error=\(player.errorMessage ?? "nil") " +
+        "watchdog=\(player.hasActiveStallWatchdogForTesting) track=\(player.currentTrack?.id ?? "nil")"
+    }
+
     // MARK: - Stall watchdog
 
     func testStallWatchdogTriggersBoundedReloadOnStallNotification() async throws {
         let (track, _) = try makeSilentWAVTrack(id: "stall-1", filename: "stall1.wav")
         await player.playInOrder(list: [track])
+        try await waitForSteadyPlayback()
 
         player.stallWatchdogTimeoutForTesting = .milliseconds(60)
         player.forceStallWatchdogTimeoutExecutionForTesting = true
@@ -142,7 +161,7 @@ final class PlaybackHardeningTests: XCTestCase {
         NotificationCenter.default.post(name: .AVPlayerItemPlaybackStalled, object: item)
 
         let reloaded = try await waitUntil(timeoutMilliseconds: 1000) { reloadCalls == 1 }
-        XCTAssertTrue(reloaded)
+        XCTAssertTrue(reloaded, playerStateDescription)
         XCTAssertEqual(capturedResumeAt, 42.0)
         XCTAssertEqual(capturedPlay, true)
         XCTAssertEqual(capturedGeneration, expectedGeneration)
@@ -183,6 +202,7 @@ final class PlaybackHardeningTests: XCTestCase {
     func testStallWatchdogFallsThroughToFailureAfterRetryCap() async throws {
         let (track, _) = try makeSilentWAVTrack(id: "stall-cap", filename: "stall_cap.wav")
         await player.playInOrder(list: [track])
+        try await waitForSteadyPlayback()
 
         player.stallWatchdogTimeoutForTesting = .milliseconds(40)
         player.maxStallRecoveryAttemptsForTesting = 1
@@ -200,7 +220,7 @@ final class PlaybackHardeningTests: XCTestCase {
         // Tentativa 1: dentro do limite, recupera via reloadStream.
         NotificationCenter.default.post(name: .AVPlayerItemPlaybackStalled, object: item)
         let firstRecovered = try await waitUntil(timeoutMilliseconds: 1000) { reloadCalls == 1 }
-        XCTAssertTrue(firstRecovered)
+        XCTAssertTrue(firstRecovered, playerStateDescription)
         XCTAssertTrue(player.isPlaying)
 
         // Tentativa 2 no mesmo ponto: excede o limite e cai em handlePlaybackFailure -> failCurrentTrack.
@@ -208,7 +228,7 @@ final class PlaybackHardeningTests: XCTestCase {
         let failed = try await waitUntil(timeoutMilliseconds: 1000) {
             !self.player.isPlaying && self.player.errorMessage != nil
         }
-        XCTAssertTrue(failed)
+        XCTAssertTrue(failed, playerStateDescription)
         XCTAssertEqual(reloadCalls, 1)
         XCTAssertFalse(player.isPlaying)
         XCTAssertNotNil(player.errorMessage)
@@ -273,6 +293,7 @@ final class PlaybackHardeningTests: XCTestCase {
         let (track2, url2) = try makeSilentWAVTrack(id: "gapless-2", filename: "gapless2.wav")
         player.gaplessEnabled = true
         await player.playInOrder(list: [track1, track2])
+        try await waitForSteadyPlayback()
 
         let asset2 = AVURLAsset(url: url2)
         let item2 = AVPlayerItem(asset: asset2)
@@ -298,7 +319,7 @@ final class PlaybackHardeningTests: XCTestCase {
         }
         XCTAssertTrue(canceled)
         XCTAssertEqual(player.currentTrack?.id, track1.id)
-        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.isPlaying, playerStateDescription)
     }
 
     func testPromotedItemAlreadyFailedTriggersFailureViaInitialObservation() async throws {
@@ -312,13 +333,15 @@ final class PlaybackHardeningTests: XCTestCase {
             .appendingPathComponent("does-not-exist-\(UUID().uuidString).wav")
         let failedItem = AVPlayerItem(asset: AVURLAsset(url: missingURL))
         let probePlayer = AVPlayer(playerItem: failedItem)
-        defer { probePlayer.replaceCurrentItem(with: nil) }
 
-        let reachedFailed = try await waitUntil(timeoutMilliseconds: 3000) {
+        // Sem `defer` aqui: o `defer` nesta função async derrubava o processo de testes no CI
+        // ("freed pointer was not the last allocation", erro do runtime de concorrência).
+        // A limpeza já é feita logo abaixo, nos dois caminhos.
+        let reachedFailed = (try? await waitUntil(timeoutMilliseconds: 3000) {
             failedItem.status == .failed
-        }
-        XCTAssertTrue(reachedFailed)
+        }) ?? false
         probePlayer.replaceCurrentItem(with: nil)
+        XCTAssertTrue(reachedFailed)
 
         player.replaceCurrentItemAndAttachObserversForTesting(with: failedItem)
 

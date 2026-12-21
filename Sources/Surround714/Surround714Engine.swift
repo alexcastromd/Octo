@@ -111,6 +111,27 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient, Pow
     var isMeteringActiveForTesting: Bool { shouldMeter }
     var audioEngineObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(engine) }
     var decoderForTesting: Surround714Decoder { decoder }
+    #if DEBUG
+    var positionForTesting: Double { position }
+    var currentIndexForTesting: Int { index }
+
+    func setPositionForTesting(_ seconds: Double) {
+        position = seconds
+        clock.update(seconds)
+    }
+
+    func setQueueForTesting(_ pairs: [Surround714Pair], index: Int) {
+        queue = pairs
+        self.index = index
+        if pairs.indices.contains(index) {
+            current = pairs[index]
+        }
+    }
+
+    func refreshNowPlayingForTesting() {
+        updateNowPlaying()
+    }
+    #endif
 
     private static let crashFlagKey = "s714.connecting3D"
 
@@ -227,7 +248,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient, Pow
 
     func previous() {
         guard !queue.isEmpty else { return }
-        if position > 3 || index == 0 {
+        if livePosition() > 3 || index == 0 {
             seek(to: 0)
         } else {
             index -= 1
@@ -254,7 +275,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient, Pow
     }
 
     func skip(by seconds: Double) {
-        seek(to: position + seconds)
+        seek(to: livePosition() + seconds)
     }
 
     /// O par vai ser apagado: para se estiver carregado e remove da fila.
@@ -737,6 +758,13 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient, Pow
         }
     }
 
+    /// Retorna a posição atualizada a partir do `decoder` (em segundo plano o timer periódico
+    /// fica suspenso, mantendo `position` congelada até ser sincronizada sob demanda).
+    func livePosition() -> Double {
+        updateClock()
+        return position
+    }
+
     private func updateClock() {
         guard isPlaying, let rate = sampleRate, let frame = decoder.currentFrame() else { return }
         let seconds = Double(frame) / rate
@@ -755,7 +783,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient, Pow
             title: pair.title,
             artist: pair.artist,
             album: pair.album.isEmpty ? "7.1.4" : pair.album,
-            elapsed: position,
+            elapsed: livePosition(),
             duration: duration,
             isPlaying: isPlaying,
             artwork: artwork

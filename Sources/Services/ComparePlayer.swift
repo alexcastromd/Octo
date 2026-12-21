@@ -210,6 +210,15 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
         }
     }
 
+    /// Retorna a posição de reprodução atualizada. Em segundo plano o observador periódico
+    /// fica suspenso, então sincroniza sob demanda com o `AVPlayer` audível antes de ler.
+    func livePlaybackTime() -> Double {
+        if !lifecycle.isForeground {
+            syncClockFromPlayer()
+        }
+        return currentTime
+    }
+
     // MARK: - PlaybackLifecycleClient
 
     func handleAppDidEnterBackground() {
@@ -237,11 +246,12 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
             players.forEach { $0.pause() }
             isPlaying = false
         } else {
+            let playbackTime = livePlaybackTime()
             rebuildPlayersIfNeeded()
             guard players.count == 2 else { return }
             sessionCoordinator.setActiveOwner(self)
             try? sessionCoordinator.activateForPlayback()
-            if duration > 0, currentTime >= duration - 0.5 { seek(to: 0) }
+            if duration > 0, playbackTime >= duration - 0.5 { seek(to: 0) }
             alignFollower()
             players.forEach { $0.play() }
             isPlaying = true
@@ -327,7 +337,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
     }
 
     func audioSessionMediaServicesWereReset() {
-        let savedPosition = currentTime
+        let savedPosition = livePlaybackTime()
         let savedDuration = duration
         let savedURLs = loadedURLs
         detachClock()
@@ -416,6 +426,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
     var hasActiveBoundaryObserverForTesting: Bool { boundaryObserver != nil }
     var endObserverCountForTesting: Int { endObservers.count }
     var audibleItemForTesting: AVPlayerItem? { audiblePlayer?.currentItem }
+    var audiblePlayerForTesting: AVPlayer? { audiblePlayer }
 
     func setCurrentTimeForTesting(_ seconds: Double) {
         currentTime = seconds
