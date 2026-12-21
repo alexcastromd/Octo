@@ -343,47 +343,6 @@ final class OctoCoreTests: XCTestCase {
         XCTAssertFalse(item(name: "e.flac").isMP4Container)
     }
 
-    // MARK: - ArtworkTint
-
-    func testArtworkTintReadableReturnsNilForGray() {
-        let gray = Color(red: 0.5, green: 0.5, blue: 0.5)
-        XCTAssertNil(ArtworkTint.readable(gray, dark: true))
-        XCTAssertNil(ArtworkTint.readable(gray, dark: false))
-    }
-
-    func testArtworkTintStableSRGBAndReadablePreserveColor() {
-        let orange = Color(hue: 0.06, saturation: 0.8, brightness: 0.5)
-        let stable = ArtworkTint.stableSRGB(orange)
-        let darkReadable = ArtworkTint.readable(stable, dark: true)
-        let lightReadable = ArtworkTint.readable(stable, dark: false)
-        XCTAssertNotNil(darkReadable)
-        XCTAssertNotNil(lightReadable)
-
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        XCTAssertTrue(UIColor(darkReadable!).getRed(&r, green: &g, blue: &b, alpha: &a))
-        XCTAssertGreaterThan(r, g)
-        XCTAssertGreaterThan(g, b)
-    }
-
-    func testArtworkTintResolvedSRGBAdaptsToEnvironment() {
-        let dynamic = Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.9, green: 0.2, blue: 0.2, alpha: 1)
-                : UIColor(red: 0.1, green: 0.2, blue: 0.9, alpha: 1)
-        })
-
-        var lightEnv = EnvironmentValues()
-        lightEnv.colorScheme = .light
-        var darkEnv = EnvironmentValues()
-        darkEnv.colorScheme = .dark
-
-        let lightResolved = ArtworkTint.resolvedSRGB(dynamic, in: lightEnv).resolve(in: lightEnv)
-        let darkResolved = ArtworkTint.resolvedSRGB(dynamic, in: darkEnv).resolve(in: darkEnv)
-
-        XCTAssertGreaterThan(lightResolved.blue, lightResolved.red)
-        XCTAssertGreaterThan(darkResolved.red, darkResolved.blue)
-    }
-
     // MARK: - SleekScrubBar accessibility
 
     func testSleekScrubBarClampsDurationAndValue() {

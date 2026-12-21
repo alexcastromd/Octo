@@ -21,3 +21,9 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
 - Cor por álbum: `ArtworkTint.color(from:)` (cor marcante da capa) e `ArtworkTint.readable(_:dark:)`
   (versão legível para ícones/textos). Personalização em `Sources/Views/AppAppearance.swift`.
 - Pendências e ideias: `docs/PLANOS.md`.
+
+## Design (referência visual para agentes)
+
+- Antes de mexer em UI, consulte `docs/design/DESIGN.md` e `docs/design/tokens.json` (cores, Liquid Glass, navegação, tipografia e componentes) e, quando presentes localmente, `docs/design/screenshots/` (PNGs Light/Dark) e `docs/design/hierarchy/` (`debugDescription`).
+- Para atualizar as capturas locais a partir do último run do workflow `Design & Screenshots` sem subir imagens para o Git: `./tools/sync-design.sh` (pastas ignoradas em `.git/info/exclude`).
+- Para regenerar os tokens estáticos após mudar cores, estilos ou telas: `python3 tools/extract-design.py`.

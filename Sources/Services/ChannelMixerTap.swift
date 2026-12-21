@@ -35,6 +35,18 @@ struct ChannelControlSnapshot {
 /// Guarda a máscara de canais mudos, os volumes e o nível RMS mais recente de cada canal.
 final class ChannelMuteState {
     static let maxChannels = 32
+    /// Duração fixa da rampa de ganho (12 ms) para evitar estalos sem depender do tamanho
+    /// do callback do CoreAudio (que varia entre 64 e 4096 frames conforme a rota de saída).
+    static let rampDurationSeconds: Double = 0.012
+    /// Taxa de amostragem padrão usada como fallback quando `mSampleRate <= 0`.
+    static let defaultSampleRate: Double = 48_000
+
+    /// Converte a taxa de amostragem em número fixo de amostras para a rampa de 12 ms
+    /// (mínimo de 1 frame; fallback para 48 kHz = 576 frames quando inválida).
+    static func rampFrames(sampleRate: Double) -> Int {
+        let rate = sampleRate > 0 && sampleRate.isFinite ? sampleRate : defaultSampleRate
+        return max(1, Int((rate * rampDurationSeconds).rounded()))
+    }
 
     /// Antes era um NSLock pego 3 + 2×canais vezes por buffer (27 no 7.1.4) na thread de
     /// áudio. Agora a thread de áudio tenta a trava uma vez para copiar tudo e uma para
@@ -110,31 +122,71 @@ final class ChannelMuteState {
         return false
     }
 
-    /// Thread de áudio: aplica o ganho `target` ao canal, com rampa linear a partir do
-    /// ganho do buffer anterior (`applied`, que é de cada tap) quando ele mudou. Mudo e
-    /// volume aplicados de uma vez no meio do buffer davam um estalo audível.
-    static func applyGain(applied: UnsafeMutablePointer<Float>, channel ch: Int, target: Float,
-                          samples: UnsafeMutablePointer<Float>, stride: Int, frames: Int) {
-        guard ch >= 0, ch < maxChannels, frames > 0 else { return }
-        var start = applied[ch]
-        if start == target {
-            if target == 1 { return }
-            if target == 0 {
-                if stride == 1 {
-                    vDSP_vclr(samples, 1, vDSP_Length(frames))
-                } else {
-                    var zero: Float = 0
-                    vDSP_vfill(&zero, samples, vDSP_Stride(stride), vDSP_Length(frames))
-                }
-                return
+    /// Thread de áudio: aplica um ganho constante a `frames` amostras (sem rampa).
+    private static func applySteadyGain(
+        _ target: Float,
+        samples: UnsafeMutablePointer<Float>,
+        stride: Int,
+        frames: Int
+    ) {
+        guard frames > 0 else { return }
+        if target == 1 { return }
+        if target == 0 {
+            if stride == 1 {
+                vDSP_vclr(samples, 1, vDSP_Length(frames))
+            } else {
+                var zero: Float = 0
+                vDSP_vfill(&zero, samples, vDSP_Stride(stride), vDSP_Length(frames))
             }
-            var g = target
-            vDSP_vsmul(samples, vDSP_Stride(stride), &g, samples, vDSP_Stride(stride), vDSP_Length(frames))
             return
         }
-        var step = (target - start) / Float(frames)
-        vDSP_vrampmul(samples, vDSP_Stride(stride), &start, &step, samples, vDSP_Stride(stride), vDSP_Length(frames))
-        applied[ch] = target
+        var g = target
+        vDSP_vsmul(samples, vDSP_Stride(stride), &g, samples, vDSP_Stride(stride), vDSP_Length(frames))
+    }
+
+    /// Thread de áudio: aplica o ganho `target` ao canal com rampa linear de duração fixa
+    /// (`rampFrames` amostras), distribuída entre callbacks curtos e encerrada na amostra
+    /// exata em callbacks longos (com ganho estável na cauda restante).
+    static func applyGain(
+        applied: UnsafeMutablePointer<Float>,
+        rampRemaining: UnsafeMutablePointer<Int>,
+        rampTarget: UnsafeMutablePointer<Float>,
+        rampFrames: Int,
+        channel ch: Int,
+        target: Float,
+        samples: UnsafeMutablePointer<Float>,
+        stride: Int,
+        frames: Int
+    ) {
+        guard ch >= 0, ch < maxChannels, frames > 0, stride > 0 else { return }
+
+        // Novo alvo (ou ganho inicial fora do alvo sem rampa ativa): reinicia a rampa
+        // a partir do ganho atual `applied[ch]` para evitar saltos descontínuos.
+        if target != rampTarget[ch] || (rampRemaining[ch] <= 0 && applied[ch] != target) {
+            rampTarget[ch] = target
+            rampRemaining[ch] = applied[ch] == target ? 0 : max(1, rampFrames)
+        }
+
+        var remaining = max(0, rampRemaining[ch])
+        if remaining == 0 {
+            applySteadyGain(target, samples: samples, stride: stride, frames: frames)
+            return
+        }
+
+        let n = min(frames, remaining)
+        let initialStart = applied[ch]
+        var start = initialStart
+        var step = (target - initialStart) / Float(remaining)
+        vDSP_vrampmul(samples, vDSP_Stride(stride), &start, &step, samples, vDSP_Stride(stride), vDSP_Length(n))
+
+        remaining -= n
+        rampRemaining[ch] = remaining
+        applied[ch] = remaining == 0 ? target : initialStart + step * Float(n)
+
+        let tail = frames - n
+        if tail > 0 {
+            applySteadyGain(target, samples: samples + n * stride, stride: stride, frames: tail)
+        }
     }
 
     /// Algum canal com volume próprio (sem contar o reforço de volume geral)?
@@ -273,9 +325,13 @@ enum ChannelMixerTap {
         var formatOK = false
         /// Algum canal ativo está fora do ganho neutro 1,0 (evita varrer 32 slots em cada bypass).
         var hasPendingRamp = false
+        /// Duração fixa da rampa em amostras (derivada de `mSampleRate` em `prepare`).
+        var rampFrames = ChannelMuteState.rampFrames(sampleRate: ChannelMuteState.defaultSampleRate)
         var snapshot = ChannelControlSnapshot()
         let targets: UnsafeMutablePointer<Float>
         let applied: UnsafeMutablePointer<Float>
+        let rampRemaining: UnsafeMutablePointer<Int>
+        let rampTarget: UnsafeMutablePointer<Float>
         let levels: UnsafeMutablePointer<Float>
 
         init(state: ChannelMuteState, primeOnPrepare: Bool) {
@@ -286,6 +342,10 @@ enum ChannelMixerTap {
             targets.initialize(repeating: 1, count: n)
             applied = UnsafeMutablePointer<Float>.allocate(capacity: n)
             applied.initialize(repeating: 1, count: n)
+            rampRemaining = UnsafeMutablePointer<Int>.allocate(capacity: n)
+            rampRemaining.initialize(repeating: 0, count: n)
+            rampTarget = UnsafeMutablePointer<Float>.allocate(capacity: n)
+            rampTarget.initialize(repeating: 1, count: n)
             levels = UnsafeMutablePointer<Float>.allocate(capacity: n)
             levels.initialize(repeating: 0, count: n)
         }
@@ -293,15 +353,21 @@ enum ChannelMixerTap {
         deinit {
             targets.deallocate()
             applied.deallocate()
+            rampRemaining.deallocate()
+            rampTarget.deallocate()
             levels.deallocate()
         }
 
-        /// Inicializa ganhos aplicados no `prepare` e sincroniza `hasPendingRamp` apenas nos canais ativos.
-        func resetAppliedForPrepare(channelCount: Int) {
+        /// Inicializa ganhos aplicados e estado de rampa no `prepare` e sincroniza `hasPendingRamp` apenas nos canais ativos.
+        func resetAppliedForPrepare(channelCount: Int, sampleRate: Double = ChannelMuteState.defaultSampleRate) {
             self.channelCount = channelCount
+            rampFrames = ChannelMuteState.rampFrames(sampleRate: sampleRate)
             snapshot = state.prepareSnapshot(targets: targets)
             for ch in 0..<ChannelMuteState.maxChannels {
-                applied[ch] = primeOnPrepare ? targets[ch] : 1
+                let initial = primeOnPrepare ? targets[ch] : 1
+                applied[ch] = initial
+                rampRemaining[ch] = 0
+                rampTarget[ch] = initial
             }
             hasPendingRamp = primeOnPrepare
                 ? ChannelMuteState.hasPendingRamp(applied: applied, count: channelCount)
@@ -339,7 +405,10 @@ enum ChannelMixerTap {
                 context.formatOK = format.mFormatID == kAudioFormatLinearPCM
                     && (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
                     && format.mBitsPerChannel == 32
-                context.resetAppliedForPrepare(channelCount: Int(format.mChannelsPerFrame))
+                context.resetAppliedForPrepare(
+                    channelCount: Int(format.mChannelsPerFrame),
+                    sampleRate: format.mSampleRate
+                )
             },
             unprepare: nil,
             process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
@@ -361,6 +430,9 @@ enum ChannelMixerTap {
                 }
                 let snap = context.snapshot
                 let applied = context.applied
+                let rampRemaining = context.rampRemaining
+                let rampTarget = context.rampTarget
+                let rampFrames = context.rampFrames
                 let targets = context.targets
                 let levels = context.levels
                 // Rampa pendente: ainda terminando a volta a 100% depois de desmutar.
@@ -377,19 +449,29 @@ enum ChannelMixerTap {
                     var anyPending = false
                     for (ch, buf) in buffers.enumerated() where ch < ChannelMuteState.maxChannels {
                         guard let ptr = buf.mData else {
-                            if applied[ch] != 1 { anyPending = true }
+                            if applied[ch] != 1 || rampRemaining[ch] > 0 { anyPending = true }
                             continue
                         }
                         let count = min(Int(buf.mDataByteSize) / MemoryLayout<Float>.size, framesOut)
                         guard count > 0 else {
-                            if applied[ch] != 1 { anyPending = true }
+                            if applied[ch] != 1 || rampRemaining[ch] > 0 { anyPending = true }
                             continue
                         }
                         let samples = ptr.assumingMemoryBound(to: Float.self)
                         let target = targets[ch]
                         let needsLimit = ChannelMuteState.shouldSoftLimit(applied: applied[ch], target: target)
-                        ChannelMuteState.applyGain(applied: applied, channel: ch, target: target, samples: samples, stride: 1, frames: count)
-                        if applied[ch] != 1 { anyPending = true }
+                        ChannelMuteState.applyGain(
+                            applied: applied,
+                            rampRemaining: rampRemaining,
+                            rampTarget: rampTarget,
+                            rampFrames: rampFrames,
+                            channel: ch,
+                            target: target,
+                            samples: samples,
+                            stride: 1,
+                            frames: count
+                        )
+                        if applied[ch] != 1 || rampRemaining[ch] > 0 { anyPending = true }
                         if needsLimit { ChannelMuteState.softLimit(samples, stride: 1, frames: count) }
                         if snap.metering {
                             var rms: Float = 0
@@ -411,8 +493,18 @@ enum ChannelMixerTap {
                     for ch in 0..<min(chCount, ChannelMuteState.maxChannels) {
                         let target = targets[ch]
                         let needsLimit = ChannelMuteState.shouldSoftLimit(applied: applied[ch], target: target)
-                        ChannelMuteState.applyGain(applied: applied, channel: ch, target: target, samples: samples + ch, stride: chCount, frames: frames)
-                        if applied[ch] != 1 { anyPending = true }
+                        ChannelMuteState.applyGain(
+                            applied: applied,
+                            rampRemaining: rampRemaining,
+                            rampTarget: rampTarget,
+                            rampFrames: rampFrames,
+                            channel: ch,
+                            target: target,
+                            samples: samples + ch,
+                            stride: chCount,
+                            frames: frames
+                        )
+                        if applied[ch] != 1 || rampRemaining[ch] > 0 { anyPending = true }
                         if needsLimit { ChannelMuteState.softLimit(samples + ch, stride: chCount, frames: frames) }
                         if snap.metering {
                             var rms: Float = 0

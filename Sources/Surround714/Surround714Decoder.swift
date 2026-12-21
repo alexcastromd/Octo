@@ -20,6 +20,9 @@ final class Surround714Decoder: @unchecked Sendable {
     var playNodeHandler: (@MainActor () -> Void)?
     var onStartInvoked: (() -> Void)?
     var onRMSComputed: (@Sendable () -> Void)?
+    #if DEBUG
+    var currentFrameOverrideForTesting: (() -> AVAudioFramePosition?)?
+    #endif
 
     // Apenas tocados em `queue`
     private var reader: Merged714Reader?
@@ -178,6 +181,11 @@ final class Surround714Decoder: @unchecked Sendable {
 
     /// Posição atual em quadros a partir do que o nó realmente renderizou.
     func currentFrame() -> AVAudioFramePosition? {
+        #if DEBUG
+        if let override = currentFrameOverrideForTesting {
+            return override()
+        }
+        #endif
         stateLock.lock()
         let valid = isRenderTimeValid
         let start = startFrame
