@@ -14,7 +14,7 @@ extension View {
     /// encolhe de volta para ele.
     func playerZoomSource(_ namespace: Namespace.ID) -> some View {
         matchedTransitionSource(id: playerZoomID, in: namespace) { source in
-            source.clipShape(Capsule())
+            source.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
     }
 
