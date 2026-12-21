@@ -141,6 +141,10 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     @ObservationIgnored var currentTimeForTesting: (() -> Double)?
     /// Limita reconstruções do AVMutableAudioMix durante arrasto contínuo (~30 Hz).
     private static let mixApplyInterval: TimeInterval = 1.0 / 30.0
+    /// Ganhos transitórios durante o arrasto dos sliders: atualizam o áudio sem mutar `mix`
+    /// (@Observable), evitando redesenhar todas as linhas a cada frame de toque.
+    @ObservationIgnored private var liveGroupGains: [String: Float] = [:]
+    @ObservationIgnored private var liveStemGains: [String: Float] = [:]
     @ObservationIgnored private var mixDirty = false
     @ObservationIgnored private var audioMixPending = false
     @ObservationIgnored private var lastAudioMixApplyTime: TimeInterval = 0
@@ -524,11 +528,26 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         mix.groupGains[group.nome] ?? 1
     }
 
+    /// Prévia de ganho durante o arrasto: atualiza o áudio sem mutar `mix` nem disparar `@Observable`.
+    func previewGroupGain(_ value: Float, for group: StemsManifest.Group) {
+        guard case .ready = loadState else { return }
+        let clamped = Self.normalizedGain(value) ?? 1
+        let currentEffective = liveGroupGains[group.nome] ?? groupGain(group)
+        guard currentEffective != clamped else { return }
+        liveGroupGains[group.nome] = clamped
+        scheduleApplyMix()
+    }
+
     func setGroupGain(_ value: Float, for group: StemsManifest.Group, persist: Bool = true) {
         guard case .ready = loadState else { return }
+        let hadLiveOverride = liveGroupGains.removeValue(forKey: group.nome) != nil
         let next = Self.normalizedGain(value)
         guard mix.groupGains[group.nome] != next else {
-            if persist { commitMix() }
+            if hadLiveOverride {
+                mixChanged(persist: persist)
+            } else if persist {
+                commitMix()
+            }
             return
         }
         mix.groupGains[group.nome] = next
@@ -539,11 +558,26 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         mix.stemGains[stem.id] ?? 1
     }
 
+    /// Prévia de ganho durante o arrasto: atualiza o áudio sem mutar `mix` nem disparar `@Observable`.
+    func previewStemGain(_ value: Float, for stem: StemsManifest.Stem) {
+        guard case .ready = loadState else { return }
+        let clamped = Self.normalizedGain(value) ?? 1
+        let currentEffective = liveStemGains[stem.id] ?? stemGain(stem)
+        guard currentEffective != clamped else { return }
+        liveStemGains[stem.id] = clamped
+        scheduleApplyMix()
+    }
+
     func setStemGain(_ value: Float, for stem: StemsManifest.Stem, persist: Bool = true) {
         guard case .ready = loadState else { return }
+        let hadLiveOverride = liveStemGains.removeValue(forKey: stem.id) != nil
         let next = Self.normalizedGain(value)
         guard mix.stemGains[stem.id] != next else {
-            if persist { commitMix() }
+            if hadLiveOverride {
+                mixChanged(persist: persist)
+            } else if persist {
+                commitMix()
+            }
             return
         }
         mix.stemGains[stem.id] = next
@@ -553,13 +587,19 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     /// Volta os níveis de um grupo (o próprio e os dos stems) para 100%.
     func resetLevels(of group: StemsManifest.Group) {
         guard case .ready = loadState else { return }
+        liveGroupGains.removeValue(forKey: group.nome)
         mix.groupGains[group.nome] = nil
-        for stem in group.stems { mix.stemGains[stem.id] = nil }
+        for stem in group.stems {
+            liveStemGains.removeValue(forKey: stem.id)
+            mix.stemGains[stem.id] = nil
+        }
         mixChanged()
     }
 
     func resetMix() {
         guard case .ready = loadState else { return }
+        liveGroupGains.removeAll()
+        liveStemGains.removeAll()
         mix = StemsMix()
         mixChanged()
     }
@@ -569,11 +609,36 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         pendingAudioMixTask?.cancel()
         pendingAudioMixTask = nil
         guard case .ready(let loaded) = loadState else {
+            liveGroupGains.removeAll()
+            liveStemGains.removeAll()
             audioMixPending = false
             mixDirty = false
             return
         }
-        if audioMixPending {
+        var foldedLiveOverrides = false
+        if !liveGroupGains.isEmpty {
+            for (groupName, gain) in liveGroupGains {
+                let next = Self.normalizedGain(gain)
+                if mix.groupGains[groupName] != next {
+                    mix.groupGains[groupName] = next
+                    mixDirty = true
+                }
+            }
+            liveGroupGains.removeAll()
+            foldedLiveOverrides = true
+        }
+        if !liveStemGains.isEmpty {
+            for (stemID, gain) in liveStemGains {
+                let next = Self.normalizedGain(gain)
+                if mix.stemGains[stemID] != next {
+                    mix.stemGains[stemID] = next
+                    mixDirty = true
+                }
+            }
+            liveStemGains.removeAll()
+            foldedLiveOverrides = true
+        }
+        if audioMixPending || foldedLiveOverrides {
             applyMix(to: loaded)
         }
         guard mixDirty else { return }
@@ -638,12 +703,14 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         assignedTrackIDs.reserveCapacity(loaded.compositionTracks.count)
 
         for group in loaded.manifest.grupos {
-            let groupVolume: Float = isGroupOn(group) ? groupGain(group) : 0
+            let effectiveGroupGain = liveGroupGains[group.nome] ?? groupGain(group)
+            let groupVolume: Float = isGroupOn(group) ? effectiveGroupGain : 0
             for stem in group.stems {
                 guard let track = loaded.compositionTracks[stem.faixa],
                       assignedTrackIDs.insert(track.trackID).inserted else { continue }
+                let effectiveStemGain = liveStemGains[stem.id] ?? stemGain(stem)
                 let p = AVMutableAudioMixInputParameters(track: track)
-                p.setVolume(groupVolume * stemGain(stem), at: .zero)
+                p.setVolume(groupVolume * effectiveStemGain, at: .zero)
                 params.append(p)
             }
         }
@@ -703,6 +770,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     private func clearLoadedPlayback(resetClock: Bool = true) {
         pendingAudioMixTask?.cancel()
         pendingAudioMixTask = nil
+        liveGroupGains.removeAll()
+        liveStemGains.removeAll()
         audioMixPending = false
         mixDirty = false
         pendingAutoplay = false
@@ -862,6 +931,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         reloadingAfterReset = false
         pendingAutoplayAfterReset = false
         loadGeneration += 1
+        liveGroupGains.removeAll()
+        liveStemGains.removeAll()
         mix = StemsMixStore.load(for: loaded.track.id).sanitized(for: loaded.manifest)
         loadState = .ready(loaded)
         player.replaceCurrentItem(with: loaded.item)

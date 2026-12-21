@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import Observation
 import os
 import XCTest
 @testable import Octo
@@ -1373,5 +1374,179 @@ final class StemsPlayerTests: XCTestCase {
             let compTrack = try XCTUnwrap(loaded.compositionTracks[i])
             XCTAssertEqual(try XCTUnwrap(volume(for: compTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
         }
+    }
+
+    // MARK: - Live slider previews
+
+    func testPreviewGainsUpdateAudioMixWithoutMutatingMixOrPersisting() async throws {
+        let track = makeTrack(title: "Faixa Prévia")
+        let loaded = makeLoadedStems(for: track, groupNames: ["Voz principal", "Bateria"])
+        let voz = loaded.manifest.grupos[0]
+        let vozStem = voz.stems[0]
+        let vozTrack = try XCTUnwrap(loaded.compositionTracks[0])
+        let bateriaTrack = try XCTUnwrap(loaded.compositionTracks[1])
+
+        let player = StemsPlayer { _ in loaded }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+
+        let mixInvalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = player.mix
+        } onChange: {
+            mixInvalidated.withLock { $0 = true }
+        }
+
+        player.previewGroupGain(0.5, for: voz)
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertFalse(mixInvalidated.withLock { $0 })
+        XCTAssertEqual(player.mix, StemsMix())
+        XCTAssertFalse(player.hasEdits)
+        XCTAssertEqual(player.groupGain(voz), 1.0, accuracy: 0.001)
+        XCTAssertEqual(StemsMixStore.load(for: track.id), StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: bateriaTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+
+        player.previewStemGain(0.4, for: vozStem)
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertFalse(mixInvalidated.withLock { $0 })
+        XCTAssertEqual(player.mix, StemsMix())
+        XCTAssertFalse(player.hasEdits)
+        XCTAssertEqual(player.stemGain(vozStem), 1.0, accuracy: 0.001)
+        XCTAssertEqual(StemsMixStore.load(for: track.id), StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.2, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: bateriaTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+    }
+
+    func testCommitMixFoldsLiveOverridesIntoMixAndPersists() async throws {
+        let track = makeTrack(title: "Faixa Commit Prévia")
+        let loaded = makeLoadedStems(for: track, groupNames: ["Voz principal", "Bateria"])
+        let voz = loaded.manifest.grupos[0]
+        let vozStem = voz.stems[0]
+        let vozTrack = try XCTUnwrap(loaded.compositionTracks[0])
+
+        let player = StemsPlayer { _ in loaded }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+
+        player.previewGroupGain(0.6, for: voz)
+        player.previewStemGain(0.5, for: vozStem)
+        XCTAssertEqual(player.mix, StemsMix())
+        XCTAssertEqual(StemsMixStore.load(for: track.id), StemsMix())
+
+        // Mesmo sem esperar o timer de 30 Hz, commitMix() incorpora as prévias e grava no disco.
+        player.commitMix()
+
+        XCTAssertEqual(player.mix.groupGains[voz.nome] ?? -1, 0.6, accuracy: 0.001)
+        XCTAssertEqual(player.mix.stemGains[vozStem.id] ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertEqual(StemsMixStore.load(for: track.id), player.mix)
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.3, accuracy: 0.001)
+
+        // Confirma que os overrides transitórios foram limpos após o commit.
+        player.setGroupGain(1.0, for: voz)
+        XCTAssertNil(player.mix.groupGains[voz.nome])
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.5, accuracy: 0.001)
+    }
+
+    func testSetGainReturningToBaselineClearsLiveOverrideAndRestoresAudioMix() async throws {
+        let track = makeTrack(title: "Faixa Volta Baseline")
+        let loaded = makeLoadedStems(for: track, groupNames: ["Voz principal"])
+        let voz = loaded.manifest.grupos[0]
+        let vozStem = voz.stems[0]
+        let vozTrack = try XCTUnwrap(loaded.compositionTracks[0])
+
+        let player = StemsPlayer { _ in loaded }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+
+        player.previewGroupGain(0.4, for: voz)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.4, accuracy: 0.001)
+
+        player.setGroupGain(1.0, for: voz)
+        XCTAssertNil(player.mix.groupGains[voz.nome])
+        XCTAssertEqual(StemsMixStore.load(for: track.id), StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+
+        player.previewStemGain(0.3, for: vozStem)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.3, accuracy: 0.001)
+
+        player.setStemGain(1.0, for: vozStem)
+        XCTAssertNil(player.mix.stemGains[vozStem.id])
+        XCTAssertEqual(StemsMixStore.load(for: track.id), StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+    }
+
+    func testResetLevelsAndResetMixClearLiveOverrides() async throws {
+        let track = makeTrack(title: "Faixa Reset Prévia")
+        let loaded = makeLoadedStems(for: track, groupNames: ["Voz principal", "Bateria"])
+        let voz = loaded.manifest.grupos[0]
+        let bateria = loaded.manifest.grupos[1]
+        let vozStem = voz.stems[0]
+        let vozTrack = try XCTUnwrap(loaded.compositionTracks[0])
+        let bateriaTrack = try XCTUnwrap(loaded.compositionTracks[1])
+
+        let player = StemsPlayer { _ in loaded }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+
+        player.previewGroupGain(0.3, for: voz)
+        player.previewStemGain(0.5, for: vozStem)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.15, accuracy: 0.001)
+
+        player.resetLevels(of: voz)
+        XCTAssertEqual(player.mix, StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+
+        player.previewGroupGain(0.25, for: voz)
+        player.previewGroupGain(0.5, for: bateria)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 0.25, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: bateriaTrack, in: loaded.item.audioMix)), 0.5, accuracy: 0.001)
+
+        player.resetMix()
+        XCTAssertEqual(player.mix, StemsMix())
+        XCTAssertEqual(StemsMixStore.load(for: track.id), StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: vozTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: bateriaTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
+    }
+
+    func testTrackSwitchCommitsAndClearsLiveOverridesBeforeLoadingNextTrack() async throws {
+        let trackA = makeTrack(title: "Faixa A Prévia")
+        let trackB = makeTrack(title: "Faixa B Prévia")
+        let loadedA = makeLoadedStems(for: trackA, groupNames: ["Voz principal"])
+        let loadedB = makeLoadedStems(for: trackB, groupNames: ["Voz principal"])
+        let vozA = loadedA.manifest.grupos[0]
+        let stemA = vozA.stems[0]
+        let trackBComp = try XCTUnwrap(loadedB.compositionTracks[0])
+
+        let player = StemsPlayer { t in
+            t.id == trackA.id ? loadedA : loadedB
+        }
+
+        player.play(trackA, in: [trackA, trackB])
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+
+        player.previewGroupGain(0.4, for: vozA)
+        player.previewStemGain(0.5, for: stemA)
+
+        // Trocar de faixa no meio do arrasto grava a prévia da Faixa A e não vaza para a Faixa B.
+        player.play(trackB, in: [trackA, trackB])
+        await yieldToMainActor()
+
+        let savedA = StemsMixStore.load(for: trackA.id)
+        XCTAssertEqual(savedA.groupGains[vozA.nome] ?? -1, 0.4, accuracy: 0.001)
+        XCTAssertEqual(savedA.stemGains[stemA.id] ?? -1, 0.5, accuracy: 0.001)
+
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(player.current?.id, trackB.id)
+        XCTAssertEqual(player.mix, StemsMix())
+        XCTAssertEqual(StemsMixStore.load(for: trackB.id), StemsMix())
+        XCTAssertEqual(try XCTUnwrap(volume(for: trackBComp, in: loadedB.item.audioMix)), 1.0, accuracy: 0.001)
     }
 }

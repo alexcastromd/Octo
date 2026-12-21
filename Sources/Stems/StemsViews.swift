@@ -176,17 +176,25 @@ private struct StemsGroupList: View {
     @Environment(StemsPlayer.self) private var player
     let accent: Color
     let onLevels: (StemsManifest.Group) -> Void
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
         if player.isLoading {
             ProgressView()
         } else if let groups = player.manifest?.grupos, !groups.isEmpty {
-            // Cabe na tela: sem rolagem. Muitos grupos (arquivo sem manifesto): rola.
-            ViewThatFits(in: .vertical) {
+            // Uma única instância das linhas: quando cabem na tela, o cartão abraça o conteúdo
+            // sem quicar; com muitos grupos (arquivo sem manifesto), rola dentro da área livre.
+            ScrollView {
                 rows(groups)
-                ScrollView { rows(groups) }
-                    .scrollIndicators(.hidden)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { newHeight in
+                        contentHeight = newHeight > 0 ? newHeight : nil
+                    }
             }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: contentHeight)
             .padding(6)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .disabled(!player.isReady)
@@ -307,10 +315,32 @@ private struct StemsGroupRow: View {
 /// Uma linha por stem com controles nativos (List + Slider), como nos Ajustes do iOS:
 /// pílulas e blocos personalizados destoavam do resto do sistema.
 private struct StemsLevelsSheet: View {
+    private struct StemRowMeta: Identifiable {
+        let stem: StemsManifest.Stem
+        let symbol: String
+        let detail: String?
+        var id: String { stem.id }
+    }
+
     @Environment(StemsPlayer.self) private var player
     @Environment(\.dismiss) private var dismiss
     let group: StemsManifest.Group
     let accent: Color
+    private let stemRows: [StemRowMeta]
+    private let hasDBMetadata: Bool
+
+    init(group: StemsManifest.Group, accent: Color) {
+        self.group = group
+        self.accent = accent
+        self.stemRows = group.stems.map { stem in
+            StemRowMeta(
+                stem: stem,
+                symbol: StemLevelRow.symbol(forStem: stem.nome, group: group.nome),
+                detail: stem.db.map { String(format: "%.0f dB", $0).replacingOccurrences(of: "-", with: "−") }
+            )
+        }
+        self.hasDBMetadata = group.stems.contains(where: { $0.db != nil })
+    }
 
     var body: some View {
         NavigationStack {
@@ -322,28 +352,28 @@ private struct StemsLevelsSheet: View {
                             symbol: "slider.horizontal.3",
                             detail: nil,
                             value: Double(player.groupGain(group)),
-                            set: { player.setGroupGain(Float($0), for: group, persist: false) },
-                            onCommit: { player.commitMix() }
+                            onLiveChange: { player.previewGroupGain(Float($0), for: group) },
+                            onCommit: { player.setGroupGain(Float($0), for: group) }
                         )
                     } footer: {
                         Text("Muda todos os stems do grupo juntos.")
                     }
                 }
                 Section {
-                    ForEach(group.stems) { stem in
+                    ForEach(stemRows) { row in
                         StemLevelRow(
-                            title: stem.nome,
-                            symbol: StemLevelRow.symbol(forStem: stem.nome, group: group.nome),
-                            detail: stem.db.map { String(format: "%.0f dB", $0).replacingOccurrences(of: "-", with: "−") },
-                            value: Double(player.stemGain(stem)),
-                            set: { player.setStemGain(Float($0), for: stem, persist: false) },
-                            onCommit: { player.commitMix() }
+                            title: row.stem.nome,
+                            symbol: row.symbol,
+                            detail: row.detail,
+                            value: Double(player.stemGain(row.stem)),
+                            onLiveChange: { player.previewStemGain(Float($0), for: row.stem) },
+                            onCommit: { player.setStemGain(Float($0), for: row.stem) }
                         )
                     }
                 } header: {
                     if group.stems.count > 1 { Text("Stems") }
                 } footer: {
-                    if group.stems.contains(where: { $0.db != nil }) {
+                    if hasDBMetadata {
                         Text("O dB é o volume médio do stem na música, para saber o que pesa mais.")
                     }
                 }
@@ -375,11 +405,15 @@ private struct StemLevelRow: View {
     let symbol: String
     let detail: String?
     let value: Double
-    let set: (Double) -> Void
-    let onCommit: () -> Void
+    let onLiveChange: (Double) -> Void
+    let onCommit: (Double) -> Void
     @State private var isEditing = false
+    /// Valor local durante o arrasto para evitar redesenhar a folha inteira a cada frame.
+    @State private var dragValue: Double?
+    @State private var throttle = ChannelGainThrottle()
 
-    private var percent: Int { Int((value * 100).rounded()) }
+    private var shownValue: Double { dragValue ?? value }
+    private var percent: Int { Int((shownValue * 100).rounded()) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -396,11 +430,18 @@ private struct StemLevelRow: View {
                     .frame(minWidth: 44, alignment: .trailing)
             }
             Slider(
-                value: Binding(get: { value }, set: { newValue in
-                    set(newValue)
-                    // Ajustes discretos (ex.: VoiceOver) não passam por onEditingChanged: salva na hora.
-                    if !isEditing {
-                        onCommit()
+                value: Binding(get: { shownValue }, set: { newValue in
+                    if isEditing {
+                        dragValue = newValue
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if throttle.shouldSend(value: newValue, now: now, baseline: value) {
+                            onLiveChange(newValue)
+                        }
+                    } else {
+                        // Ajustes discretos (ex.: VoiceOver) não passam por onEditingChanged: salva na hora.
+                        dragValue = nil
+                        throttle.reset()
+                        onCommit(newValue)
                     }
                 }),
                 in: 0...1,
@@ -415,14 +456,34 @@ private struct StemLevelRow: View {
                 },
                 onEditingChanged: { editing in
                     isEditing = editing
-                    if !editing {
-                        onCommit()
+                    if editing {
+                        throttle.reset()
+                    } else {
+                        if let finalValue = dragValue {
+                            dragValue = nil
+                            onCommit(finalValue)
+                        }
+                        throttle.reset()
                     }
                 }
             )
             .accessibilityValue(detail.map { "\(percent)%, média \($0)" } ?? "\(percent)%")
         }
         .padding(.vertical, 4)
+        .onChange(of: value) { _, _ in
+            if !isEditing {
+                dragValue = nil
+                throttle.reset()
+            }
+        }
+        .onDisappear {
+            if let finalValue = dragValue {
+                dragValue = nil
+                isEditing = false
+                throttle.reset()
+                onCommit(finalValue)
+            }
+        }
     }
 
     /// Ícone do instrumento pelo nome do stem (nomes do `tools/octo-stems.py`).
