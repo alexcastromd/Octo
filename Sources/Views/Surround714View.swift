@@ -283,7 +283,7 @@ private struct AlbumCard: View {
             )
             .aspectRatio(1, contentMode: .fit)
             .matchedTransitionSource(id: zoomID, in: zoomNamespace)
-            .task { _ = await offline.loadArtworkTint(for: artworkFilename) }
+            .task { _ = await offline.loadBackdropImage(for: artworkFilename) }
             .overlay(alignment: .bottomTrailing) {
                 ArtworkFormatBadge(text: badge.text)
             }

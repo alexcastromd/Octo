@@ -43,8 +43,7 @@ struct StudioAlbumSnapshot<Item> {
 struct StudioAlbumDetailView<Item: Identifiable>: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(\.colorScheme) private var colorScheme
-    @State private var loadedTint: UIColor?
-    @State private var loadedTintFilename: String?
+    @State private var backdrop = AlbumPageBackdrop()
     let badge: StudioBadge.Style
     let liveAlbum: (OfflineManager) -> StudioAlbumSnapshot<Item>
     let itemTitle: (Item) -> String
@@ -57,9 +56,6 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
 
     var body: some View {
         let album = liveAlbum(offline)
-        let rawTint = offline.cachedArtworkTint(for: album.artworkFilename)
-            ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
-        let tint = ArtworkTint.pageColor(rawTint, in: colorScheme)
         List {
             Section {
                 VStack(spacing: 12) {
@@ -78,7 +74,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                             .multilineTextAlignment(.center)
                         Text(album.artist)
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.primary.opacity(0.78))
                         StudioBadge(style: badge)
                             .padding(.top, 2)
                     }
@@ -101,6 +97,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
+                .albumPageHeader(backdrop, scheme: colorScheme)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -160,14 +157,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .task(id: album.artworkFilename) {
-            let filename = album.artworkFilename
-            let tint = await offline.loadArtworkTint(for: filename)
-            guard !Task.isCancelled else { return }
-            loadedTint = tint
-            loadedTintFilename = filename
-        }
-        .background { AlbumTintBackground(tint: tint) }
+        .albumPageBackground(backdrop, filename: album.artworkFilename, offline: offline)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

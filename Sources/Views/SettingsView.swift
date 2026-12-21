@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(AudioPlayerManager.self) private var player
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
     @AppStorage("libraryShowFileNames") private var showFileNames = false
+    @AppStorage(ArtworkBlurBackground.softKey) private var softPlayerBackground = false
 
     var body: some View {
         @Bindable var player = player
@@ -23,6 +24,14 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+            }
+
+            Section {
+                Toggle(isOn: $softPlayerBackground) {
+                    SettingsRow(title: "Fundo do player mais leve", icon: "circle.lefthalf.filled", color: .purple)
+                }
+            } footer: {
+                Text("Mantém as cores da capa desfocada, com menos preto por cima.")
             }
 
             // MARK: Som

@@ -28,25 +28,6 @@ struct AlbumHeaderButton: View {
     }
 }
 
-/// Fundo da página de álbum: um toque da cor da capa no topo, que some no fundo do sistema.
-struct AlbumTintBackground: View {
-    let tint: Color?
-
-    var body: some View {
-        ZStack {
-            Color(.systemBackground)
-            if let tint {
-                LinearGradient(
-                    stops: [.init(color: tint, location: 0), .init(color: tint.opacity(0), location: 0.7)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-        }
-        .ignoresSafeArea()
-    }
-}
-
 /// Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio.
 struct ArtworkFormatBadge: View {
     let text: String

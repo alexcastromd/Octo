@@ -592,8 +592,8 @@ struct OfflineLibraryView: View {
                 )
                 .aspectRatio(1, contentMode: .fit)
                 .matchedTransitionSource(id: album.id, in: albumZoom)
-                // A cor da página já fica pronta: calculada durante o zoom, a tela era refeita no meio dele.
-                .task { _ = await offline.loadArtworkTint(for: album.artworkFilename) }
+                // O fundo da página já fica pronto: calculado durante o zoom, a tela era refeita no meio dele.
+                .task { _ = await offline.loadBackdropImage(for: album.artworkFilename) }
                 .overlay(alignment: .bottomTrailing) {
                     if let badge = OctoFormat.albumBadge(for: album) {
                         ArtworkFormatBadge(text: badge)
@@ -933,8 +933,7 @@ struct AlbumDetailView: View {
     @State private var selection: Set<String> = []
     @State private var batchAction: BatchAction?
     @State private var confirmDelete = false
-    @State private var loadedTint: UIColor?
-    @State private var loadedTintFilename: String?
+    @State private var backdrop = AlbumPageBackdrop()
 
     private enum BatchAction: String, Identifiable {
         case move, versions, edit
@@ -957,9 +956,6 @@ struct AlbumDetailView: View {
 
     var body: some View {
         let album = liveAlbum
-        let rawTint = offline.cachedArtworkTint(for: album.artworkFilename)
-            ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
-        let tint = ArtworkTint.pageColor(rawTint, in: colorScheme)
         List {
             Section {
                 VStack(spacing: 12) {
@@ -978,11 +974,11 @@ struct AlbumDetailView: View {
                             .multilineTextAlignment(.center)
                         Text(album.artist)
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.primary.opacity(0.78))
                         if let meta = Self.metaLine(album) {
                             Text(meta)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.primary.opacity(0.7))
                                 .padding(.top, 2)
                         }
                     }
@@ -1003,6 +999,7 @@ struct AlbumDetailView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
+                .albumPageHeader(backdrop, scheme: colorScheme)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1100,14 +1097,7 @@ struct AlbumDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .task(id: album.artworkFilename) {
-            let filename = album.artworkFilename
-            let tint = await offline.loadArtworkTint(for: filename)
-            guard !Task.isCancelled else { return }
-            loadedTint = tint
-            loadedTintFilename = filename
-        }
-        .background { AlbumTintBackground(tint: tint) }
+        .albumPageBackground(backdrop, filename: album.artworkFilename, offline: offline)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)
