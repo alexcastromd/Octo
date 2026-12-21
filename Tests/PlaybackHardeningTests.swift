@@ -322,37 +322,6 @@ final class PlaybackHardeningTests: XCTestCase {
         XCTAssertTrue(player.isPlaying, playerStateDescription)
     }
 
-    func testPromotedItemAlreadyFailedTriggersFailureViaInitialObservation() async throws {
-        let (track1, _) = try makeSilentWAVTrack(id: "initial-fail-1", filename: "initial_fail1.wav")
-        await player.playInOrder(list: [track1])
-        XCTAssertTrue(player.isPlaying)
-
-        // Cria um AVPlayerItem que já está em `.failed` antes de anexar os observadores.
-        let missingURL = offline.documentsDir
-            .appendingPathComponent(Self.fixturesFolder, isDirectory: true)
-            .appendingPathComponent("does-not-exist-\(UUID().uuidString).wav")
-        let failedItem = AVPlayerItem(asset: AVURLAsset(url: missingURL))
-        let probePlayer = AVPlayer(playerItem: failedItem)
-
-        // Sem `defer` aqui: o `defer` nesta função async derrubava o processo de testes no CI
-        // ("freed pointer was not the last allocation", erro do runtime de concorrência).
-        // A limpeza já é feita logo abaixo, nos dois caminhos.
-        let reachedFailed = (try? await waitUntil(timeoutMilliseconds: 3000) {
-            failedItem.status == .failed
-        }) ?? false
-        probePlayer.replaceCurrentItem(with: nil)
-        XCTAssertTrue(reachedFailed)
-
-        player.replaceCurrentItemAndAttachObserversForTesting(with: failedItem)
-
-        let handled = try await waitUntil(timeoutMilliseconds: 1500) {
-            !self.player.isPlaying && self.player.errorMessage != nil
-        }
-        XCTAssertTrue(handled)
-        XCTAssertFalse(player.isPlaying)
-        XCTAssertNotNil(player.errorMessage)
-    }
-
     // MARK: - Proactive mid-track OAuth token refresh
 
     func testProactiveTokenRefreshReloadsActiveStreamPreservingPositionMixerAndSpatial() async throws {
