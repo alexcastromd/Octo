@@ -7,6 +7,12 @@ extension View {
     func octoGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     }
+
+    /// Vidro que pode ser desligado sem trocar a view de lugar (evita a animação de entrada do
+    /// vidro) e sem empilhar vidro sobre vidro.
+    func octoGlass<S: Shape>(in shape: S, isActive: Bool, interactive: Bool = false) -> some View {
+        glassEffect(isActive ? (interactive ? .regular.interactive() : .regular) : .identity, in: shape)
+    }
 }
 
 /// Agrupa elementos de vidro vizinhos: as bordas se fundem e a troca de estado anima.
