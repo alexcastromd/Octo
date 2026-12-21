@@ -82,10 +82,14 @@ final class AudioSessionLifecycleTests: XCTestCase {
     private var coordinator: AudioSessionCoordinator!
     private var auth: GoogleAuthService!
     private var offline: OfflineManager!
+    private var stemsMixSuiteName: String!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         UserDefaults.standard.removeObject(forKey: Self.sessionKey)
+        let suiteName = "OctoTests.AudioSessionLifecycleTests.\(UUID().uuidString)"
+        stemsMixSuiteName = suiteName
+        StemsMixStore.storage = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         notificationCenter = NotificationCenter()
         spySession = SpyAudioSession()
         coordinator = AudioSessionCoordinator(session: spySession, notificationCenter: notificationCenter)
@@ -103,6 +107,11 @@ final class AudioSessionLifecycleTests: XCTestCase {
         coordinator = nil
         spySession = nil
         notificationCenter = nil
+        StemsMixStore.storage = .standard
+        if let stemsMixSuiteName {
+            UserDefaults.standard.removePersistentDomain(forName: stemsMixSuiteName)
+            self.stemsMixSuiteName = nil
+        }
         UserDefaults.standard.removeObject(forKey: Self.sessionKey)
         try super.tearDownWithError()
     }
@@ -157,11 +166,6 @@ final class AudioSessionLifecycleTests: XCTestCase {
     }
 
     private func makeStemsTrack(id: String = UUID().uuidString, title: String) -> StemsTrack {
-        addTeardownBlock {
-            await MainActor.run {
-                StemsMixStore.save(StemsMix(), for: id)
-            }
-        }
         let item = DriveItem(
             id: id,
             name: "\(title) [stems].m4a",

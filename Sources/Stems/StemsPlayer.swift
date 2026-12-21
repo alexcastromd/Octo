@@ -1150,7 +1150,11 @@ struct StemsMix: Codable, Equatable {
 enum StemsMixStore {
     nonisolated static let key = "stems.mixes.v1"
     /// Permite isolar testes sem alterar as preferências reais do app.
-    static var storage: UserDefaults = .standard
+    static var storage: UserDefaults = .standard {
+        didSet {
+            cache = nil
+        }
+    }
     private static var cache: [String: StemsMix]?
 
     static func load(for trackID: String) -> StemsMix {

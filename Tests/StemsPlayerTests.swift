@@ -1,20 +1,40 @@
 import AVFoundation
+import CoreMedia
+import CoreVideo
 import MediaPlayer
 import os
+import UIKit
 import XCTest
 @testable import Octo
 
 @MainActor
 final class StemsPlayerTests: XCTestCase {
 
+    private var testMixSuiteName: String!
+    private var testMixDefaults: UserDefaults!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let suiteName = "OctoTests.StemsPlayerTests.\(UUID().uuidString)"
+        testMixSuiteName = suiteName
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        testMixDefaults = defaults
+        StemsMixStore.storage = defaults
+    }
+
+    override func tearDownWithError() throws {
+        StemsMixStore.storage = .standard
+        if let suiteName = testMixSuiteName {
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+        testMixDefaults = nil
+        testMixSuiteName = nil
+        try super.tearDownWithError()
+    }
+
     // MARK: - Helpers
 
     private func makeTrack(id: String = UUID().uuidString, title: String) -> StemsTrack {
-        addTeardownBlock {
-            await MainActor.run {
-                StemsMixStore.save(StemsMix(), for: id)
-            }
-        }
         let item = DriveItem(
             id: id,
             name: "\(title) [stems].m4a",
@@ -1373,5 +1393,1068 @@ final class StemsPlayerTests: XCTestCase {
             let compTrack = try XCTUnwrap(loaded.compositionTracks[i])
             XCTAssertEqual(try XCTUnwrap(volume(for: compTrack, in: loaded.item.audioMix)), 1.0, accuracy: 0.001)
         }
+    }
+
+    // MARK: - Helpers para fixtures locais e espera determinística
+
+    private func waitUntil(
+        timeout: TimeInterval = 5.0,
+        pollIntervalNanoseconds: UInt64 = 10_000_000,
+        _ condition: () -> Bool
+    ) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while !condition() {
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                return false
+            }
+            try? await Task.sleep(nanoseconds: pollIntervalNanoseconds)
+        }
+        return true
+    }
+
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OctoStemsTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func makeSilentPCMSampleBuffer(frameCount: Int = 22_050, sampleRate: Double = 44_100) throws -> CMSampleBuffer {
+        let channels: UInt32 = 2
+        let bytesPerFrame: UInt32 = channels * 2
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: bytesPerFrame,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: bytesPerFrame,
+            mChannelsPerFrame: channels,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        var formatDesc: CMAudioFormatDescription?
+        let fmtStatus = CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            asbd: &asbd,
+            layoutSize: 0,
+            layout: nil,
+            magicCookieSize: 0,
+            magicCookie: nil,
+            extensions: nil,
+            formatDescriptionOut: &formatDesc
+        )
+        guard fmtStatus == 0, let formatDesc else {
+            throw NSError(
+                domain: "StemsPlayerTests",
+                code: Int(fmtStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao criar CMAudioFormatDescription"]
+            )
+        }
+
+        let byteCount = frameCount * Int(bytesPerFrame)
+        var blockBuffer: CMBlockBuffer?
+        let blockStatus = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: byteCount,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: byteCount,
+            flags: 0,
+            blockBufferOut: &blockBuffer
+        )
+        guard blockStatus == kCMBlockBufferNoErr, let blockBuffer else {
+            throw NSError(
+                domain: "StemsPlayerTests",
+                code: Int(blockStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao criar CMBlockBuffer"]
+            )
+        }
+
+        let fillStatus = CMBlockBufferFillDataBytes(
+            with: 0,
+            blockBuffer: blockBuffer,
+            offsetIntoDestination: 0,
+            dataLength: byteCount
+        )
+        guard fillStatus == kCMBlockBufferNoErr else {
+            throw NSError(
+                domain: "StemsPlayerTests",
+                code: Int(fillStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao zerar CMBlockBuffer"]
+            )
+        }
+
+        var sampleBuffer: CMSampleBuffer?
+        let sampleStatus = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: blockBuffer,
+            formatDescription: formatDesc,
+            sampleCount: frameCount,
+            presentationTimeStamp: .zero,
+            packetDescriptions: nil,
+            sampleBufferOut: &sampleBuffer
+        )
+        guard sampleStatus == 0, let sampleBuffer else {
+            throw NSError(
+                domain: "StemsPlayerTests",
+                code: Int(sampleStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao criar CMSampleBuffer"]
+            )
+        }
+        return sampleBuffer
+    }
+
+    private func writeMultiTrackM4A(
+        at url: URL,
+        trackCount: Int,
+        manifest: StemsManifest? = nil
+    ) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+        if let manifest {
+            let data = try JSONEncoder().encode(manifest)
+            let text = StemsManifest.prefix + String(decoding: data, as: UTF8.self)
+            let metaItem = AVMutableMetadataItem()
+            metaItem.identifier = .iTunesMetadataDescription
+            metaItem.value = text as NSString
+            writer.metadata = [metaItem]
+        }
+
+        let audioSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 128_000
+        ]
+        var inputs: [AVAssetWriterInput] = []
+        for _ in 0..<trackCount {
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            input.expectsMediaDataInRealTime = false
+            guard writer.canAdd(input) else {
+                throw NSError(
+                    domain: "StemsPlayerTests",
+                    code: -10,
+                    userInfo: [NSLocalizedDescriptionKey: "Não foi possível adicionar faixa de áudio ao AVAssetWriter"]
+                )
+            }
+            writer.add(input)
+            inputs.append(input)
+        }
+
+        guard writer.startWriting() else {
+            throw writer.error ?? NSError(
+                domain: "StemsPlayerTests",
+                code: -11,
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao iniciar escrita do .m4a"]
+            )
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let frameCount = 22_050
+        for input in inputs {
+            var retries = 0
+            while !input.isReadyForMoreMediaData && retries < 100 {
+                try await Task.sleep(nanoseconds: 5_000_000)
+                retries += 1
+            }
+            let sampleBuffer = try makeSilentPCMSampleBuffer(frameCount: frameCount)
+            guard input.append(sampleBuffer) else {
+                throw writer.error ?? NSError(
+                    domain: "StemsPlayerTests",
+                    code: -12,
+                    userInfo: [NSLocalizedDescriptionKey: "Falha ao anexar áudio no .m4a"]
+                )
+            }
+            input.markAsFinished()
+        }
+
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frameCount), timescale: 44_100))
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            throw writer.error ?? NSError(
+                domain: "StemsPlayerTests",
+                code: -13,
+                userInfo: [NSLocalizedDescriptionKey: "AVAssetWriter não concluiu o .m4a"]
+            )
+        }
+    }
+
+    private func writeVideoOnlyMP4(at url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 64,
+                kCVPixelBufferHeightKey as String: 64
+            ]
+        )
+        guard writer.canAdd(input) else {
+            throw NSError(
+                domain: "StemsPlayerTests",
+                code: -20,
+                userInfo: [NSLocalizedDescriptionKey: "Não foi possível adicionar faixa de vídeo ao AVAssetWriter"]
+            )
+        }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw writer.error ?? NSError(
+                domain: "StemsPlayerTests",
+                code: -21,
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao iniciar escrita do .mp4 sem áudio"]
+            )
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        var pixelBuffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            64,
+            64,
+            kCVPixelFormatType_32BGRA,
+            nil,
+            &pixelBuffer
+        )
+        guard status == kCVReturnSuccess, let pixelBuffer else {
+            throw NSError(
+                domain: "StemsPlayerTests",
+                code: Int(status),
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao criar CVPixelBuffer"]
+            )
+        }
+        guard adaptor.append(pixelBuffer, withPresentationTime: .zero) else {
+            throw writer.error ?? NSError(
+                domain: "StemsPlayerTests",
+                code: -22,
+                userInfo: [NSLocalizedDescriptionKey: "Falha ao anexar frame de vídeo"]
+            )
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 30))
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            throw writer.error ?? NSError(
+                domain: "StemsPlayerTests",
+                code: -23,
+                userInfo: [NSLocalizedDescriptionKey: "AVAssetWriter não concluiu o .mp4 sem áudio"]
+            )
+        }
+    }
+
+    private func makeMultiStemLoadedStems(
+        for track: StemsTrack,
+        duration: Double = 180
+    ) throws -> (loaded: StemsPlayer.LoadedStems, bateria: StemsManifest.Group, bumbo: StemsManifest.Stem, caixa: StemsManifest.Stem, voz: StemsManifest.Group, vozStem: StemsManifest.Stem) {
+        let composition = AVMutableComposition()
+        let track0 = try XCTUnwrap(
+            composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        )
+        let track1 = try XCTUnwrap(
+            composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        )
+        let track2 = try XCTUnwrap(
+            composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        )
+
+        let bumbo = StemsManifest.Stem(id: "bumbo", nome: "Bumbo", faixa: 0, db: nil)
+        let caixa = StemsManifest.Stem(id: "caixa", nome: "Caixa", faixa: 1, db: nil)
+        let bateria = StemsManifest.Group(nome: "Bateria", stems: [bumbo, caixa])
+        let vozStem = StemsManifest.Stem(id: "voz", nome: "Voz principal", faixa: 2, db: nil)
+        let voz = StemsManifest.Group(nome: "Voz", stems: [vozStem])
+
+        let manifest = StemsManifest(versao: 1, grupos: [bateria, voz], descartados: nil)
+        let item = AVPlayerItem(asset: composition)
+        let loaded = StemsPlayer.LoadedStems(
+            track: track,
+            manifest: manifest,
+            compositionTracks: [0: track0, 1: track1, 2: track2],
+            duration: duration,
+            item: item
+        )
+        return (loaded, bateria, bumbo, caixa, voz, vozStem)
+    }
+
+    // MARK: - StemsMixStore cache isolation
+
+    func testStemsMixStoreInvalidatesCacheWhenStorageChangesAndLeavesStandardUntouched() throws {
+        let standardBefore = UserDefaults.standard.data(forKey: StemsMixStore.key)
+        let suiteAName = "OctoTests.StemsMixStore.A.\(UUID().uuidString)"
+        let suiteBName = "OctoTests.StemsMixStore.B.\(UUID().uuidString)"
+        let suiteA = try XCTUnwrap(UserDefaults(suiteName: suiteAName))
+        let suiteB = try XCTUnwrap(UserDefaults(suiteName: suiteBName))
+        defer {
+            StemsMixStore.storage = testMixDefaults
+            UserDefaults.standard.removePersistentDomain(forName: suiteAName)
+            UserDefaults.standard.removePersistentDomain(forName: suiteBName)
+        }
+
+        let trackID = "track-cache-isolation-\(UUID().uuidString)"
+        var mixA = StemsMix()
+        mixA.muted = ["Bateria"]
+        mixA.groupGains["Voz"] = 0.6
+
+        StemsMixStore.storage = suiteA
+        StemsMixStore.save(mixA, for: trackID)
+        XCTAssertEqual(StemsMixStore.load(for: trackID), mixA)
+
+        // Trocar storage deve invalidar o cache em memória imediatamente.
+        StemsMixStore.storage = suiteB
+        XCTAssertEqual(StemsMixStore.load(for: trackID), StemsMix())
+
+        var mixB = StemsMix()
+        mixB.solo = "Baixo"
+        StemsMixStore.save(mixB, for: trackID)
+        XCTAssertEqual(StemsMixStore.load(for: trackID), mixB)
+
+        // Voltar para suite A lê o valor persistido de A, não o cache de B.
+        StemsMixStore.storage = suiteA
+        XCTAssertEqual(StemsMixStore.load(for: trackID), mixA)
+
+        // UserDefaults.standard não deve ter sido modificado.
+        XCTAssertEqual(UserDefaults.standard.data(forKey: StemsMixStore.key), standardBefore)
+    }
+
+    // MARK: - StemsLibrary
+
+    func testStemsLibraryIsStemsFileAndNameWithoutTag() {
+        func makeItem(_ name: String) -> DriveItem {
+            DriveItem(id: UUID().uuidString, name: name, mimeType: "audio/mp4", size: 512, folderName: nil)
+        }
+
+        // Detecção sem diferenciar maiúsculas/minúsculas.
+        XCTAssertTrue(StemsLibrary.isStemsFile(makeItem("Minha Música [stems].m4a")))
+        XCTAssertTrue(StemsLibrary.isStemsFile(makeItem("Minha Música [STEMS].m4a")))
+        XCTAssertTrue(StemsLibrary.isStemsFile(makeItem("Minha Música [Stems].mp4")))
+        XCTAssertTrue(StemsLibrary.isStemsFile(makeItem("Faixa Sem Extensão [stems]")))
+
+        // Arquivos comuns ou sem a tag válida no nome base.
+        XCTAssertFalse(StemsLibrary.isStemsFile(makeItem("Minha Música.m4a")))
+        XCTAssertFalse(StemsLibrary.isStemsFile(makeItem("Minha Música.flac")))
+        XCTAssertFalse(StemsLibrary.isStemsFile(makeItem("Faixa [7.1.4 base].flac")))
+        XCTAssertFalse(StemsLibrary.isStemsFile(makeItem("Faixa stems.m4a")))
+        XCTAssertFalse(StemsLibrary.isStemsFile(makeItem("Faixa.[stems]")))
+
+        // Remoção da tag preservando título limpo.
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Minha Música [stems].m4a"), "Minha Música")
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Minha Música [STEMS].m4a"), "Minha Música")
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Minha Música [Stems].mp4"), "Minha Música")
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Minha Música   [stems].m4a"), "Minha Música")
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Faixa [stems] Ao Vivo [STEMS].m4a"), "Faixa [stems] Ao Vivo")
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Música Comum.m4a"), "Música Comum")
+        XCTAssertEqual(StemsLibrary.nameWithoutTag("Música Sem Extensão"), "Música Sem Extensão")
+    }
+
+    func testStemsLibraryTracksFiltersAndMapsMetadata() {
+        let items: [DriveItem] = [
+            DriveItem(
+                id: "s1",
+                name: "Abertura [stems].m4a",
+                mimeType: "audio/mp4",
+                size: 1000,
+                folderName: nil,
+                metaTitle: nil
+            ),
+            DriveItem(
+                id: "regular-1",
+                name: "Faixa Comum.flac",
+                mimeType: "audio/flac",
+                size: 2000,
+                folderName: nil
+            ),
+            DriveItem(
+                id: "s2",
+                name: "Refrão [STEMS].m4a",
+                mimeType: "audio/mp4",
+                size: 3000,
+                folderName: nil,
+                metaTitle: "Título da Tag"
+            ),
+            DriveItem(
+                id: "surround-1",
+                name: "Espacial [7.1.4 base].flac",
+                mimeType: "audio/flac",
+                size: 4000,
+                folderName: nil
+            )
+        ]
+
+        XCTAssertTrue(StemsLibrary.tracks(from: []).isEmpty)
+
+        let tracks = StemsLibrary.tracks(from: items)
+        XCTAssertEqual(tracks.map(\.id), ["s1", "s2"])
+        XCTAssertEqual(tracks[0].title, "Abertura")
+        XCTAssertEqual(tracks[1].title, "Título da Tag")
+    }
+
+    // MARK: - StemsManifest.pruning & partialLoadWarning
+
+    func testManifestPruningRemovesUnavailableStemsAndEmptyGroups() {
+        let bumbo = StemsManifest.Stem(id: "bumbo", nome: "Bumbo", faixa: 0, db: -3.0)
+        let caixa = StemsManifest.Stem(id: "caixa", nome: "Caixa", faixa: 1, db: -4.0)
+        let voz = StemsManifest.Stem(id: "voz", nome: "Voz principal", faixa: 2, db: -1.5)
+        let baixo = StemsManifest.Stem(id: "baixo", nome: "Baixo", faixa: 3, db: -2.0)
+        let descartado = StemsManifest.Dropped(id: "ruido", nome: "Ruído", db: -60.0)
+
+        let manifest = StemsManifest(
+            versao: 2,
+            grupos: [
+                StemsManifest.Group(nome: "Bateria", stems: [bumbo, caixa]),
+                StemsManifest.Group(nome: "Voz", stems: [voz]),
+                StemsManifest.Group(nome: "Baixo", stems: [baixo])
+            ],
+            descartados: [descartado]
+        )
+
+        // 1. Todos disponíveis: manifesto intacto e sem falhas.
+        let full = manifest.pruning(toAvailableTrackIndices: [0, 1, 2, 3])
+        XCTAssertEqual(full.manifest, manifest)
+        XCTAssertTrue(full.failedStems.isEmpty)
+
+        // 2. Remoção parcial em Bateria (caixa) e grupo inteiro vazio (Voz) descartado.
+        let partial = manifest.pruning(toAvailableTrackIndices: [0, 3])
+        XCTAssertEqual(partial.manifest.versao, 2)
+        XCTAssertEqual(partial.manifest.descartados, [descartado])
+        XCTAssertEqual(partial.manifest.grupos.map(\.nome), ["Bateria", "Baixo"])
+        XCTAssertEqual(partial.manifest.grupos[0].stems, [bumbo])
+        XCTAssertEqual(partial.manifest.grupos[1].stems, [baixo])
+        XCTAssertEqual(partial.failedStems, [caixa, voz])
+
+        // 3. Nenhuma faixa disponível: todos os grupos descartados e todos os stems listados como falha.
+        let empty = manifest.pruning(toAvailableTrackIndices: [])
+        XCTAssertTrue(empty.manifest.grupos.isEmpty)
+        XCTAssertEqual(empty.failedStems, [bumbo, caixa, voz, baixo])
+    }
+
+    func testPartialLoadWarningFormatsPortugueseMessagesForAllCounts() {
+        let s1 = StemsManifest.Stem(id: "1", nome: "Voz principal", faixa: 0, db: nil)
+        let s2 = StemsManifest.Stem(id: "2", nome: "Bateria", faixa: 1, db: nil)
+        let s3 = StemsManifest.Stem(id: "3", nome: "Baixo", faixa: 2, db: nil)
+        let s4 = StemsManifest.Stem(id: "4", nome: "Guitarras", faixa: 3, db: nil)
+
+        XCTAssertNil(StemsPlayer.partialLoadWarning(for: [], failedTrackCount: 0))
+
+        XCTAssertEqual(
+            StemsPlayer.partialLoadWarning(for: [s1], failedTrackCount: 1),
+            "1 stem não pôde ser carregado e foi ocultado (Voz principal)."
+        )
+        XCTAssertEqual(
+            StemsPlayer.partialLoadWarning(for: [s1, s2], failedTrackCount: 2),
+            "2 stems não puderam ser carregados e foram ocultados (Voz principal, Bateria)."
+        )
+        XCTAssertEqual(
+            StemsPlayer.partialLoadWarning(for: [s1, s2, s3], failedTrackCount: 3),
+            "3 stems não puderam ser carregados e foram ocultados (Voz principal, Bateria, Baixo)."
+        )
+        XCTAssertEqual(
+            StemsPlayer.partialLoadWarning(for: [s1, s2, s3, s4], failedTrackCount: 4),
+            "4 stems não puderam ser carregados e foram ocultados (Voz principal, Bateria, Baixo…)."
+        )
+
+        XCTAssertEqual(
+            StemsPlayer.partialLoadWarning(for: [], failedTrackCount: 1),
+            "1 faixa de áudio não pôde ser carregada."
+        )
+        XCTAssertEqual(
+            StemsPlayer.partialLoadWarning(for: [], failedTrackCount: 3),
+            "3 faixas de áudio não puderam ser carregadas."
+        )
+    }
+
+    // MARK: - defaultLoad(_:) com OfflineManager isolado e fixtures locais
+
+    func testDefaultLoadSuccessWithEmbeddedManifestAndFallback() async throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let docsDir = tempDir.appendingPathComponent("Documents", isDirectory: true)
+        let supportDir = tempDir.appendingPathComponent("AppSupport", isDirectory: true)
+        try FileManager.default.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+
+        let offline = OfflineManager(
+            documentsDir: docsDir,
+            appSupportDir: supportDir,
+            scanOnInit: false
+        )
+        defer { offline.flushIndex() }
+
+        // 1. Arquivo .m4a multi-faixa com manifesto OCTO-STEMS embutido.
+        let embeddedManifest = StemsManifest(
+            versao: 1,
+            grupos: [
+                StemsManifest.Group(
+                    nome: "Voz",
+                    stems: [StemsManifest.Stem(id: "voz", nome: "Voz principal", faixa: 0, db: nil)]
+                ),
+                StemsManifest.Group(
+                    nome: "Bateria",
+                    stems: [StemsManifest.Stem(id: "bateria", nome: "Bateria", faixa: 1, db: nil)]
+                )
+            ],
+            descartados: nil
+        )
+        let manifestFile = "Com Manifesto [stems].m4a"
+        try await writeMultiTrackM4A(
+            at: docsDir.appendingPathComponent(manifestFile),
+            trackCount: 2,
+            manifest: embeddedManifest
+        )
+        var itemWithManifest = DriveItem(
+            id: "local-manifest-\(UUID().uuidString)",
+            name: manifestFile,
+            mimeType: "audio/mp4",
+            size: 1024,
+            folderName: nil,
+            metaTitle: "Com Manifesto"
+        )
+        itemWithManifest.localRelativePath = manifestFile
+        let trackWithManifest = StemsTrack(item: itemWithManifest)
+
+        let player = StemsPlayer()
+        player.offline = offline
+        defer { player.forgetAll() }
+
+        player.play(trackWithManifest, in: [trackWithManifest])
+        let loadedManifestOK = await waitUntil(timeout: 5.0) { !player.isLoading }
+        XCTAssertTrue(loadedManifestOK, "defaultLoad deveria concluir dentro do timeout")
+        XCTAssertTrue(player.isReady)
+        XCTAssertNil(player.errorMessage)
+        XCTAssertNil(player.warningMessage)
+        XCTAssertEqual(player.manifest, embeddedManifest)
+        XCTAssertGreaterThan(player.duration, 0)
+        XCTAssertTrue(player.hasPlayerItem)
+
+        // 2. Arquivo .m4a multi-faixa sem manifesto: cai no fallback por faixa.
+        let fallbackFile = "Sem Manifesto [stems].m4a"
+        try await writeMultiTrackM4A(
+            at: docsDir.appendingPathComponent(fallbackFile),
+            trackCount: 2,
+            manifest: nil
+        )
+        var itemWithoutManifest = DriveItem(
+            id: "local-fallback-\(UUID().uuidString)",
+            name: fallbackFile,
+            mimeType: "audio/mp4",
+            size: 1024,
+            folderName: nil,
+            metaTitle: "Sem Manifesto"
+        )
+        itemWithoutManifest.localRelativePath = fallbackFile
+        let trackWithoutManifest = StemsTrack(item: itemWithoutManifest)
+
+        player.play(trackWithoutManifest, in: [trackWithoutManifest])
+        let loadedFallbackOK = await waitUntil(timeout: 5.0) { !player.isLoading }
+        XCTAssertTrue(loadedFallbackOK, "defaultLoad sem manifesto deveria concluir dentro do timeout")
+        XCTAssertTrue(player.isReady)
+        XCTAssertNil(player.errorMessage)
+        XCTAssertNil(player.warningMessage)
+        XCTAssertEqual(player.manifest, StemsManifest.fallback(audioTrackCount: 2))
+        XCTAssertGreaterThan(player.duration, 0)
+    }
+
+    func testDefaultLoadFailurePathsMissingCorruptAndNoAudioTracks() async throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let docsDir = tempDir.appendingPathComponent("Documents", isDirectory: true)
+        let supportDir = tempDir.appendingPathComponent("AppSupport", isDirectory: true)
+        try FileManager.default.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+
+        let offline = OfflineManager(
+            documentsDir: docsDir,
+            appSupportDir: supportDir,
+            scanOnInit: false
+        )
+        defer { offline.flushIndex() }
+
+        let player = StemsPlayer()
+        player.offline = offline
+        defer { player.forgetAll() }
+
+        // 1. Arquivo ausente no disco.
+        var missingItem = DriveItem(
+            id: "missing-\(UUID().uuidString)",
+            name: "Ausente [stems].m4a",
+            mimeType: "audio/mp4",
+            size: 512,
+            folderName: nil,
+            metaTitle: "Ausente"
+        )
+        missingItem.localRelativePath = "nao-existe [stems].m4a"
+        let missingTrack = StemsTrack(item: missingItem)
+
+        player.play(missingTrack, in: [missingTrack])
+        let missingDone = await waitUntil(timeout: 5.0) { !player.isLoading }
+        XCTAssertTrue(missingDone)
+        XCTAssertFalse(player.isReady)
+        XCTAssertEqual(player.errorMessage, "O arquivo desta música não está no iPhone.")
+
+        // 2. Arquivo corrompido.
+        let corruptName = "Corrompido [stems].m4a"
+        try Data("conteudo invalido que nao e um m4a".utf8)
+            .write(to: docsDir.appendingPathComponent(corruptName))
+        var corruptItem = DriveItem(
+            id: "corrupt-\(UUID().uuidString)",
+            name: corruptName,
+            mimeType: "audio/mp4",
+            size: 64,
+            folderName: nil,
+            metaTitle: "Corrompido"
+        )
+        corruptItem.localRelativePath = corruptName
+        let corruptTrack = StemsTrack(item: corruptItem)
+
+        player.play(corruptTrack, in: [corruptTrack])
+        let corruptDone = await waitUntil(timeout: 5.0) { !player.isLoading }
+        XCTAssertTrue(corruptDone)
+        XCTAssertFalse(player.isReady)
+        XCTAssertTrue(
+            player.errorMessage?.hasPrefix("Não foi possível abrir os stems: ") == true,
+            "Mensagem inesperada para arquivo corrompido: \(player.errorMessage ?? "nil")"
+        )
+
+        // 3. Arquivo de mídia válido sem faixas de áudio (somente vídeo).
+        let noAudioName = "Sem Audio [stems].mp4"
+        try await writeVideoOnlyMP4(at: docsDir.appendingPathComponent(noAudioName))
+        var noAudioItem = DriveItem(
+            id: "no-audio-\(UUID().uuidString)",
+            name: noAudioName,
+            mimeType: "video/mp4",
+            size: 1024,
+            folderName: nil,
+            metaTitle: "Sem Audio"
+        )
+        noAudioItem.localRelativePath = noAudioName
+        let noAudioTrack = StemsTrack(item: noAudioItem)
+
+        player.play(noAudioTrack, in: [noAudioTrack])
+        let noAudioDone = await waitUntil(timeout: 5.0) { !player.isLoading }
+        XCTAssertTrue(noAudioDone)
+        XCTAssertFalse(player.isReady)
+        XCTAssertEqual(player.errorMessage, "Este arquivo não tem faixas de áudio.")
+    }
+
+    // MARK: - Mixagem em estado .ready
+
+    func testReadyMixGainNormalizationProductAndPersistence() async throws {
+        let track = makeTrack(title: "Faixa Ganhos")
+        let setup = try makeMultiStemLoadedStems(for: track)
+        let track0 = try XCTUnwrap(setup.loaded.compositionTracks[0])
+        let track1 = try XCTUnwrap(setup.loaded.compositionTracks[1])
+        let track2 = try XCTUnwrap(setup.loaded.compositionTracks[2])
+
+        let player = StemsPlayer { _ in setup.loaded }
+        defer { player.forgetAll() }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+
+        // normalizedGain: limites (< 0, 0, 0.994, 0.995, 1.0, > 1.0).
+        player.setGroupGain(-0.5, for: setup.bateria)
+        XCTAssertEqual(player.groupGain(setup.bateria), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(player.mix.groupGains[setup.bateria.nome], 0.0)
+
+        player.setGroupGain(0.994, for: setup.bateria)
+        XCTAssertEqual(try XCTUnwrap(player.mix.groupGains[setup.bateria.nome]), 0.994, accuracy: 0.0001)
+
+        player.setGroupGain(0.995, for: setup.bateria)
+        XCTAssertNil(player.mix.groupGains[setup.bateria.nome])
+        XCTAssertEqual(player.groupGain(setup.bateria), 1.0, accuracy: 0.0001)
+        XCTAssertFalse(player.hasEdits)
+
+        player.setGroupGain(1.5, for: setup.bateria)
+        XCTAssertNil(player.mix.groupGains[setup.bateria.nome])
+        XCTAssertEqual(player.groupGain(setup.bateria), 1.0, accuracy: 0.0001)
+
+        // Produto groupVolume * stemGain em applyMix(to:).
+        player.setGroupGain(0.5, for: setup.bateria)
+        player.setStemGain(0.4, for: setup.bumbo)
+        player.setStemGain(0.8, for: setup.caixa)
+
+        XCTAssertTrue(player.hasEdits)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 0.20, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track1, in: setup.loaded.item.audioMix)), 0.40, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(StemsMixStore.load(for: track.id), player.mix)
+
+        // Repetir o mesmo ganho com persist: true após arrasto (persist: false) deve comitar a mistura.
+        player.setGroupGain(0.7, for: setup.voz, persist: false)
+        XCTAssertNil(StemsMixStore.load(for: track.id).groupGains[setup.voz.nome])
+        player.setGroupGain(0.7, for: setup.voz, persist: true)
+        XCTAssertEqual(try XCTUnwrap(StemsMixStore.load(for: track.id).groupGains[setup.voz.nome]), 0.7, accuracy: 0.001)
+
+        player.setStemGain(0.6, for: setup.vozStem, persist: false)
+        XCTAssertNil(StemsMixStore.load(for: track.id).stemGains[setup.vozStem.id])
+        player.setStemGain(0.6, for: setup.vozStem, persist: true)
+        XCTAssertEqual(try XCTUnwrap(StemsMixStore.load(for: track.id).stemGains[setup.vozStem.id]), 0.6, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.42, accuracy: 0.001)
+    }
+
+    func testReadyMixUnmuteOutsideSoloAndRepeatedSoloToggle() async throws {
+        let track = makeTrack(title: "Faixa Mute Solo")
+        let setup = try makeMultiStemLoadedStems(for: track)
+        let track0 = try XCTUnwrap(setup.loaded.compositionTracks[0])
+        let track1 = try XCTUnwrap(setup.loaded.compositionTracks[1])
+        let track2 = try XCTUnwrap(setup.loaded.compositionTracks[2])
+
+        let player = StemsPlayer { _ in setup.loaded }
+        defer { player.forgetAll() }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+
+        // Mutar e desmutar fora de solo.
+        player.toggleGroup(setup.bateria)
+        XCTAssertFalse(player.isGroupOn(setup.bateria))
+        XCTAssertEqual(player.mix.muted, ["Bateria"])
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track1, in: setup.loaded.item.audioMix)), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+
+        player.toggleGroup(setup.bateria)
+        XCTAssertTrue(player.isGroupOn(setup.bateria))
+        XCTAssertTrue(player.mix.muted.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track1, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+
+        // Ligar solo e desligar repetindo solo no mesmo grupo (preserva mute anterior).
+        player.toggleGroup(setup.voz)
+        XCTAssertEqual(player.mix.muted, ["Voz"])
+
+        player.solo(setup.bateria)
+        XCTAssertEqual(player.mix.solo, "Bateria")
+        XCTAssertTrue(player.isGroupOn(setup.bateria))
+        XCTAssertFalse(player.isGroupOn(setup.voz))
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.0, accuracy: 0.001)
+
+        player.solo(setup.bateria)
+        XCTAssertNil(player.mix.solo)
+        XCTAssertTrue(player.isGroupOn(setup.bateria))
+        XCTAssertFalse(player.isGroupOn(setup.voz))
+        XCTAssertEqual(player.mix.muted, ["Voz"])
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.0, accuracy: 0.001)
+    }
+
+    func testReadyMixResetLevelsAndResetMix() async throws {
+        let track = makeTrack(title: "Faixa Reset")
+        let setup = try makeMultiStemLoadedStems(for: track)
+        let track0 = try XCTUnwrap(setup.loaded.compositionTracks[0])
+        let track1 = try XCTUnwrap(setup.loaded.compositionTracks[1])
+        let track2 = try XCTUnwrap(setup.loaded.compositionTracks[2])
+
+        let player = StemsPlayer { _ in setup.loaded }
+        defer { player.forgetAll() }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+
+        player.setGroupGain(0.5, for: setup.bateria)
+        player.setStemGain(0.4, for: setup.bumbo)
+        player.setStemGain(0.6, for: setup.caixa)
+        player.setGroupGain(0.7, for: setup.voz)
+        player.toggleGroup(setup.bateria)
+
+        // resetLevels(of:) limpa ganhos do grupo e de seus stems, sem afetar mute nem outros grupos.
+        player.resetLevels(of: setup.bateria)
+        XCTAssertNil(player.mix.groupGains[setup.bateria.nome])
+        XCTAssertNil(player.mix.stemGains[setup.bumbo.id])
+        XCTAssertNil(player.mix.stemGains[setup.caixa.id])
+        XCTAssertEqual(player.mix.muted, ["Bateria"])
+        XCTAssertEqual(try XCTUnwrap(player.mix.groupGains[setup.voz.nome]), 0.7, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.7, accuracy: 0.001)
+
+        // Desmutando Bateria confirma que seus níveis voltaram a 1.0.
+        player.toggleGroup(setup.bateria)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track1, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+
+        // resetMix() limpa solo, mutes e todos os ganhos no estado, no AVAudioMix e no StemsMixStore.
+        player.solo(setup.voz)
+        player.resetMix()
+        XCTAssertTrue(player.mix.isEmpty)
+        XCTAssertFalse(player.hasEdits)
+        XCTAssertTrue(StemsMixStore.load(for: track.id).isEmpty)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track0, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track1, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 1.0, accuracy: 0.001)
+    }
+
+    func testReadyMixThrottlingAndWillResignActiveCommit() async throws {
+        let track = makeTrack(title: "Faixa Throttle")
+        let setup = try makeMultiStemLoadedStems(for: track)
+        let track2 = try XCTUnwrap(setup.loaded.compositionTracks[2])
+
+        let player = StemsPlayer { _ in setup.loaded }
+        defer { player.forgetAll() }
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+
+        // Atualiza lastAudioMixApplyTime imediatamente antes dos arrastos (persist: false).
+        player.setGroupGain(0.8, for: setup.voz, persist: true)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.8, accuracy: 0.001)
+
+        // Dentro da janela de 1/30 s: chamadas consecutivas com persist: false ficam agendadas (coalescidas).
+        player.setGroupGain(0.3, for: setup.voz, persist: false)
+        player.setGroupGain(0.6, for: setup.voz, persist: false)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(StemsMixStore.load(for: track.id).groupGains[setup.voz.nome]), 0.8, accuracy: 0.001)
+
+        // Após a janela de throttling (~33 ms), o valor coalescido (0.6) é aplicado no AVAudioMix sem gravar em disco.
+        let throttledApplied = await waitUntil(timeout: 1.0, pollIntervalNanoseconds: 5_000_000) {
+            guard let v = self.volume(for: track2, in: setup.loaded.item.audioMix) else { return false }
+            return abs(v - 0.6) < 0.001
+        }
+        XCTAssertTrue(throttledApplied, "scheduleApplyMix deveria aplicar o ganho coalescido após a janela de 30 Hz")
+        XCTAssertEqual(try XCTUnwrap(StemsMixStore.load(for: track.id).groupGains[setup.voz.nome]), 0.8, accuracy: 0.001)
+
+        // Depois de ultrapassar 1/30 s sem aplicar, novo arrasto aplica imediatamente no AVAudioMix.
+        try await Task.sleep(nanoseconds: 50_000_000)
+        player.setGroupGain(0.35, for: setup.voz, persist: false)
+        XCTAssertEqual(try XCTUnwrap(volume(for: track2, in: setup.loaded.item.audioMix)), 0.35, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(StemsMixStore.load(for: track.id).groupGains[setup.voz.nome]), 0.8, accuracy: 0.001)
+
+        // Ir para segundo plano (UIApplication.willResignActiveNotification) comita a mistura pendente.
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        let resignedCommitted = await waitUntil(timeout: 1.0, pollIntervalNanoseconds: 5_000_000) {
+            guard let saved = StemsMixStore.load(for: track.id).groupGains[setup.voz.nome] else { return false }
+            return abs(saved - 0.35) < 0.001
+        }
+        XCTAssertTrue(resignedCommitted, "willResignActiveNotification deveria gravar a mistura pendente no StemsMixStore")
+    }
+
+    // MARK: - Fila, skip(by:), RemoteCommandTarget e rota de áudio
+
+    func testQueueNavigationBoundariesSkipAndEndOfQueueStop() async {
+        resetNowPlayingOnTeardown()
+        let trackA = makeTrack(title: "Faixa A")
+        let trackB = makeTrack(title: "Faixa B")
+        let queue = [trackA, trackB]
+        let loadedA = makeLoadedStems(for: trackA, groupNames: ["Voz"], duration: 180)
+        let loadedB = makeLoadedStems(for: trackB, groupNames: ["Bateria"], duration: 150)
+
+        let mainPlayer = AudioPlayerManager()
+        let player = StemsPlayer { t in
+            t.id == trackA.id ? loadedA : loadedB
+        }
+        player.mainPlayer = mainPlayer
+        defer { player.forgetAll() }
+
+        var seeks: [RecordedSeek] = []
+        var simulatedTime: Double = 0
+        player.seekHandlerForTesting = { target, before, after, completion in
+            seeks.append(RecordedSeek(target: target, toleranceBefore: before, toleranceAfter: after, completion: completion))
+        }
+        player.currentTimeForTesting = { simulatedTime }
+
+        // Começa em Faixa A (index == 0).
+        player.play(trackA, in: queue)
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(player.current?.id, trackA.id)
+
+        // previous() em index == 0 reinicia para 0 sem trocar de faixa.
+        simulatedTime = 1.5
+        player.previous()
+        XCTAssertEqual(player.current?.id, trackA.id)
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(seeks.last?.target.seconds ?? -1, 0, accuracy: 0.01)
+        simulatedTime = 0
+        seeks[0].completion(true)
+        await yieldToMainActor()
+
+        // skip(by:) positivo, negativo e clamp nos limites [0, duration].
+        seeks.removeAll()
+        simulatedTime = 40
+        player.skip(by: 15)
+        XCTAssertEqual(seeks.last?.target.seconds ?? -1, 55, accuracy: 0.01)
+        XCTAssertEqual(player.clock.time, 55, accuracy: 0.01)
+        simulatedTime = 55
+        seeks.last?.completion(true)
+        await yieldToMainActor()
+
+        player.skip(by: -20)
+        XCTAssertEqual(seeks.last?.target.seconds ?? -1, 35, accuracy: 0.01)
+        simulatedTime = 35
+        seeks.last?.completion(true)
+        await yieldToMainActor()
+
+        simulatedTime = 175
+        player.skip(by: 30)
+        XCTAssertEqual(seeks.last?.target.seconds ?? -1, 180, accuracy: 0.01)
+        simulatedTime = 180
+        seeks.last?.completion(true)
+        await yieldToMainActor()
+
+        simulatedTime = 5
+        player.skip(by: -20)
+        XCTAssertEqual(seeks.last?.target.seconds ?? -1, 0, accuracy: 0.01)
+        simulatedTime = 0
+        seeks.last?.completion(true)
+        await yieldToMainActor()
+
+        // Avança para a última faixa (Faixa B).
+        player.next()
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(player.current?.id, trackB.id)
+        XCTAssertTrue(player.isPlaying)
+
+        // previous() com position > 3 apenas reinicia para 0 sem voltar para Faixa A.
+        seeks.removeAll()
+        simulatedTime = 12
+        player.previous()
+        XCTAssertEqual(player.current?.id, trackB.id)
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(seeks[0].target.seconds, 0, accuracy: 0.01)
+        simulatedTime = 0
+        seeks[0].completion(true)
+        await yieldToMainActor()
+
+        // next() na última faixa pausa e faz seek para 0.
+        seeks.removeAll()
+        simulatedTime = 50
+        player.next()
+        XCTAssertEqual(player.current?.id, trackB.id)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(seeks[0].target.seconds, 0, accuracy: 0.01)
+        XCTAssertEqual(player.clock.time, 0, accuracy: 0.01)
+        simulatedTime = 0
+        seeks[0].completion(true)
+        await yieldToMainActor()
+
+        // Fim da fila em trackFinished para reprodução e atualiza clock para duration.
+        player.resume()
+        XCTAssertTrue(player.isPlaying)
+        NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: loadedB.item)
+        await yieldToMainActor()
+
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(player.current?.id, trackB.id)
+        XCTAssertEqual(player.clock.time, 150, accuracy: 0.01)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .paused)
+    }
+
+    func testRemoteCommandTargetMethodsInReadyState() async {
+        let trackA = makeTrack(title: "Remoto A")
+        let trackB = makeTrack(title: "Remoto B")
+        let queue = [trackA, trackB]
+        let loadedA = makeLoadedStems(for: trackA, groupNames: ["Voz"], duration: 180)
+        let loadedB = makeLoadedStems(for: trackB, groupNames: ["Bateria"], duration: 180)
+
+        let player = StemsPlayer { t in
+            t.id == trackA.id ? loadedA : loadedB
+        }
+        defer { player.forgetAll() }
+
+        var seeks: [RecordedSeek] = []
+        var playCalls = 0
+        var simulatedTime: Double = 0
+        player.seekHandlerForTesting = { target, before, after, completion in
+            seeks.append(RecordedSeek(target: target, toleranceBefore: before, toleranceAfter: after, completion: completion))
+        }
+        player.onPlayForTesting = { playCalls += 1 }
+        player.currentTimeForTesting = { simulatedTime }
+
+        player.play(trackA, in: queue)
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+        XCTAssertTrue(player.isPlaying)
+        let playsAfterStart = playCalls
+
+        // 1. remotePlay() quando já está tocando é no-op.
+        player.remotePlay()
+        XCTAssertEqual(playCalls, playsAfterStart)
+        XCTAssertTrue(player.isPlaying)
+
+        // 2. remotePause() pausa; chamar de novo quando já pausado mantém pausado.
+        player.remotePause()
+        XCTAssertFalse(player.isPlaying)
+        player.remotePause()
+        XCTAssertFalse(player.isPlaying)
+
+        // 3. remotePlay() quando pausado retoma reprodução.
+        player.remotePlay()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(playCalls, playsAfterStart + 1)
+
+        // 4. remoteToggle() alterna pausa e retomada.
+        player.remoteToggle()
+        XCTAssertFalse(player.isPlaying)
+        player.remoteToggle()
+        XCTAssertTrue(player.isPlaying)
+
+        // 5. remoteSeek(to:) encaminha para seek(to:).
+        seeks.removeAll()
+        player.remoteSeek(to: 75)
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(seeks[0].target.seconds, 75, accuracy: 0.01)
+        XCTAssertEqual(player.clock.time, 75, accuracy: 0.01)
+        simulatedTime = 75
+        seeks[0].completion(true)
+        await yieldToMainActor()
+
+        // 6. remoteNext() avança para Faixa B e remotePrevious() (com position <= 3) volta para Faixa A.
+        player.remoteNext()
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(player.current?.id, trackB.id)
+        XCTAssertTrue(player.isPlaying)
+
+        simulatedTime = 1.0
+        player.remotePrevious()
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+        XCTAssertEqual(player.current?.id, trackA.id)
+        XCTAssertTrue(player.isPlaying)
+    }
+
+    func testAudioSessionRouteChangePausesOnlyOnOldDeviceUnavailable() async throws {
+        let track = makeTrack(title: "Faixa Fone")
+        let loaded = makeLoadedStems(for: track, groupNames: ["Voz", "Bateria"], duration: 180)
+        let group = loaded.manifest.grupos[0]
+
+        let player = StemsPlayer { _ in loaded }
+        defer { player.forgetAll() }
+
+        player.play(track, in: [track])
+        await yieldToMainActor()
+        XCTAssertTrue(player.isReady)
+        XCTAssertTrue(player.isPlaying)
+
+        // Edição pendente deve ser comitada ao pausar na desconexão do fone.
+        player.setGroupGain(0.55, for: group, persist: false)
+        XCTAssertNil(StemsMixStore.load(for: track.id).groupGains[group.nome])
+
+        // Outras razões ou nil não pausam.
+        player.audioSessionRouteDidChange(reason: .newDeviceAvailable)
+        XCTAssertTrue(player.isPlaying)
+        player.audioSessionRouteDidChange(reason: nil)
+        XCTAssertTrue(player.isPlaying)
+
+        // Fone desconectado (.oldDeviceUnavailable) pausa e comita a mistura.
+        player.audioSessionRouteDidChange(reason: .oldDeviceUnavailable)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(try XCTUnwrap(StemsMixStore.load(for: track.id).groupGains[group.nome]), 0.55, accuracy: 0.001)
+
+        // Já pausado: chamar novamente permanece pausado sem erro.
+        player.audioSessionRouteDidChange(reason: .oldDeviceUnavailable)
+        XCTAssertFalse(player.isPlaying)
     }
 }
