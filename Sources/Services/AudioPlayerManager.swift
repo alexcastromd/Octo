@@ -15,8 +15,18 @@ extension Notification.Name {
 final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     private(set) var currentTrack: DriveItem?
     private(set) var currentArtwork: UIImage? {
-        didSet { updateCurrentArtworkTint() }
+        didSet {
+            if !suppressSyncTintUpdate {
+                updateCurrentArtworkTint()
+            }
+        }
     }
+    /// Evita recalcular/decodificar cor de capa de forma síncrona durante `restoreSession()`.
+    @ObservationIgnored private var suppressSyncTintUpdate = false
+    /// Carregamento assíncrono da capa e da cor marcante da sessão restaurada.
+    @ObservationIgnored private var restoredArtworkTask: Task<Void, Never>?
+    /// Validação pós-abertura dos arquivos locais restaurados na fila.
+    @ObservationIgnored private var sessionValidationTask: Task<Void, Never>?
     /// Cor marcante da capa atual, calculada uma única vez por troca de capa (reaproveita o
     /// cache do OfflineManager quando disponível) para evitar recálculo em várias telas.
     private(set) var currentArtworkTint: UIColor?
@@ -619,31 +629,127 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// Mostra a última faixa no mini player, pausada. Não abre o áudio aqui: ativar a sessão
     /// ao abrir o app pausaria o que estiver tocando em outro app. O play carrega e pula
     /// para o ponto salvo.
+    /// Não faz checagens de disco nem decodificação de capa na thread principal: valida
+    /// importações locais e carrega capa/cor de forma assíncrona após o primeiro frame.
     func restoreSession() {
         guard currentTrack == nil, queue.isEmpty,
               let data = UserDefaults.standard.data(forKey: Self.sessionKey),
               let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
               saved.queue.indices.contains(saved.index) else { return }
-        let currentID = saved.queue[saved.index].id
-        // Importadas que foram apagadas do iPhone não têm de onde tocar.
-        let offline = offlineManager
-        let playable: (DriveItem) -> Bool = { item in
-            !item.isLocalImport || offline?.localURL(for: item) != nil
-        }
-        let restoredQueue = saved.queue.filter(playable)
-        guard let index = restoredQueue.firstIndex(where: { $0.id == currentID }) else { return }
-        let track = restoredQueue[index]
+        let track = saved.queue[saved.index]
 
-        queue = restoredQueue
-        originalQueue = saved.originalQueue.filter(playable)
-        currentIndex = index
+        queue = saved.queue
+        originalQueue = saved.originalQueue
+        currentIndex = saved.index
         isShuffled = saved.shuffled
         currentTrack = track
-        currentArtwork = offlineManager?.artworkImage(for: track.artworkFilename)
+        applyRestoredArtwork(for: track)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
         duration = track.durationSeconds ?? 0
         currentTime = saved.time
         pendingResume = (track.id, saved.time)
+
+        scheduleRestoredQueueValidation(expectedGeneration: loadGeneration)
+    }
+
+    /// Aplica capa e cor já presentes no cache em memória e carrega o que faltar
+    /// em segundo plano, sem bloquear o primeiro frame.
+    private func applyRestoredArtwork(for track: DriveItem) {
+        restoredArtworkTask?.cancel()
+        restoredArtworkTask = nil
+
+        let filename = track.artworkFilename
+        let cachedImage = offlineManager?.cachedArtworkImage(for: filename, size: .full)
+        let cachedTint = offlineManager?.cachedArtworkTint(for: filename)
+
+        suppressSyncTintUpdate = true
+        currentArtwork = cachedImage
+        suppressSyncTintUpdate = false
+        if currentArtworkTint != cachedTint {
+            currentArtworkTint = cachedTint
+        }
+
+        guard let filename, !filename.isEmpty, let offline = offlineManager else { return }
+        guard cachedImage == nil || cachedTint == nil else { return }
+
+        let expectedTrackID = track.id
+        restoredArtworkTask = Task { @MainActor [weak self] in
+            async let loadedImage = offline.loadArtworkImage(for: filename, size: .full)
+            async let loadedTint = offline.loadArtworkTint(for: filename)
+            let (image, tint) = await (loadedImage, loadedTint)
+            guard let self, !Task.isCancelled,
+                  self.currentTrack?.id == expectedTrackID,
+                  self.currentTrack?.artworkFilename == filename else { return }
+
+            self.suppressSyncTintUpdate = true
+            if self.currentArtwork !== image {
+                self.currentArtwork = image
+            }
+            self.suppressSyncTintUpdate = false
+            if self.currentArtworkTint != tint {
+                self.currentArtworkTint = tint
+            }
+            self.restoredArtworkTask = nil
+        }
+    }
+
+    /// Valida em segundo plano se importações locais restauradas na fila ainda existem no disco
+    /// e remove da `queue` e `originalQueue` as que foram apagadas fora do app.
+    private func scheduleRestoredQueueValidation(expectedGeneration: Int) {
+        sessionValidationTask?.cancel()
+        sessionValidationTask = nil
+
+        guard let offline = offlineManager else { return }
+        let itemsToCheck = queue + originalQueue
+        guard itemsToCheck.contains(where: \.isLocalImport) else { return }
+
+        sessionValidationTask = Task { @MainActor [weak self] in
+            let missingIDs = await offline.missingLocalImportIDs(in: itemsToCheck)
+            guard let self, !Task.isCancelled else { return }
+            self.sessionValidationTask = nil
+            guard !missingIDs.isEmpty else { return }
+
+            let playbackStarted = self.loadGeneration != expectedGeneration || self.isPlaying || self.player != nil
+            let currentID = self.currentTrack?.id
+            let keep: (DriveItem) -> Bool = { item in
+                guard item.isLocalImport && missingIDs.contains(item.id) else { return true }
+                return playbackStarted && item.id == currentID
+            }
+
+            let newQueue = self.queue.filter(keep)
+            let newOriginalQueue = self.originalQueue.filter(keep)
+            guard newQueue.count != self.queue.count || newOriginalQueue.count != self.originalQueue.count else { return }
+
+            self.queue = newQueue
+            self.originalQueue = newOriginalQueue
+
+            if let currentID, let idx = newQueue.firstIndex(where: { $0.id == currentID }) {
+                self.currentIndex = idx
+            } else if newQueue.isEmpty {
+                self.restoredArtworkTask?.cancel()
+                self.restoredArtworkTask = nil
+                self.currentIndex = 0
+                self.currentTrack = nil
+                self.suppressSyncTintUpdate = true
+                self.currentArtwork = nil
+                self.suppressSyncTintUpdate = false
+                self.currentArtworkTint = nil
+                self.currentTwinLabel = nil
+                self.duration = 0
+                self.currentTime = 0
+                self.pendingResume = nil
+            } else {
+                let nextIndex = min(self.currentIndex, newQueue.count - 1)
+                let nextTrack = newQueue[nextIndex]
+                self.currentIndex = nextIndex
+                self.currentTrack = nextTrack
+                self.pendingResume = nil
+                self.currentTime = 0
+                self.duration = nextTrack.durationSeconds ?? 0
+                self.currentTwinLabel = self.offlineManager?.twinLabel(for: nextTrack)
+                self.applyRestoredArtwork(for: nextTrack)
+            }
+        }
     }
 
     #if DEBUG
@@ -1390,6 +1496,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Estado por faixa zerado ao trocar de música (carregando do zero ou emendando sem pausa).
     private func resetStateForNewTrack(_ track: DriveItem) {
+        restoredArtworkTask?.cancel()
+        restoredArtworkTask = nil
+        sessionValidationTask?.cancel()
+        sessionValidationTask = nil
         cancelSpatialSwitchTask()
         cancelStallWatchdog()
         cancelUnexpectedPauseReconciliation()
@@ -2532,6 +2642,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         queue = queue.map { byID[$0.id] ?? $0 }
         originalQueue = originalQueue.map { byID[$0.id] ?? $0 }
         if let current = currentTrack, let fresh = byID[current.id] {
+            restoredArtworkTask?.cancel()
+            restoredArtworkTask = nil
             currentTrack = fresh
             currentTwinLabel = offlineManager?.twinLabel(for: fresh)
             // Aceita nil: "Restaurar" pode deixar a faixa sem capa.
@@ -2726,6 +2838,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var activePlayerItemForTesting: AVPlayerItem? { player?.currentItem }
     var isGaplessAllowedForTesting: Bool { gaplessAllowed }
     var isSavedMixEmptyForTesting: Bool { savedMix.isEmpty }
+    var originalQueueForTesting: [DriveItem] { originalQueue }
+
+    func waitForRestoredSessionTasksForTesting() async {
+        await sessionValidationTask?.value
+        await restoredArtworkTask?.value
+    }
 
     func setChannelLabelsForTesting(_ labels: [String]) {
         channelLabels = labels

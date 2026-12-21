@@ -76,8 +76,9 @@ struct OctoApp: App {
                 .environment(presetStore)
                 .preferredColorScheme(selectedTheme.colorScheme)
                 .onAppear {
-                    // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo".
-                    OctoShortcuts.updateAppShortcutParameters()
+                    // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo"
+                    // de forma assíncrona e coalescida com a carga inicial da biblioteca.
+                    offlineManager.syncAppShortcutsIfNeeded()
                 }
                 // "Abrir com Octo" / Compartilhar → Octo no app Arquivos, AirDrop, anexos
                 .onOpenURL { url in

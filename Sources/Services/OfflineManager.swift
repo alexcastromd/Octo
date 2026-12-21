@@ -17,7 +17,9 @@ final class OfflineManager {
     private(set) var albums: [AlbumGroup] = []
     /// Últimos álbuns (id → título) enviados para os atalhos da Siri; evita chamar
     /// `updateAppShortcutParameters()` quando nada na lista de álbuns mudou.
-    private var lastShortcutAlbumSignature: [String: String] = [:]
+    /// `nil` indica que os parâmetros ainda não foram enviados nesta sessão.
+    private var lastShortcutAlbumSignature: [String: String]?
+    @ObservationIgnored private var shortcutSyncTask: Task<Void, Never>?
     /// Faixas da biblioteca principal: sem as metades dos pares 7.1.4 do Cavernize, que só
     /// tocam juntas na aba 7.1.4 (aqui apareceriam em dobro, uma delas só com as alturas).
     private(set) var libraryTracks: [DriveItem] = []
@@ -191,7 +193,8 @@ final class OfflineManager {
     /// Aviso da última importação (Compartilhar → Octo, AirDrop, "+"): mostrado no topo da tela.
     var importNotice: ImportNotice?
 
-    private let fileManager = FileManager.default
+    private let fileManager: FileManager
+    private let shortcutUpdater: @MainActor () -> Void
     @ObservationIgnored private var activeTasks: [String: URLSessionDownloadTask] = [:]
     /// Ficha de cada download em andamento. Cancelar e baixar de novo rápido fazia a
     /// limpeza do download antigo apagar o progresso do novo, e um aviso de progresso
@@ -291,16 +294,19 @@ final class OfflineManager {
         documentsDir: URL? = nil,
         appSupportDir: URL? = nil,
         scanOnInit: Bool = true,
-        accessTokenProvider: (@MainActor () async throws -> String)? = nil
+        accessTokenProvider: (@MainActor () async throws -> String)? = nil,
+        fileManager: FileManager = .default,
+        shortcutUpdater: @escaping @MainActor () -> Void = { OctoShortcuts.updateAppShortcutParameters() }
     ) {
         self.sessionConfiguration = sessionConfiguration
         self.customDocumentsDir = documentsDir
         self.customAppSupportDir = appSupportDir
         self.accessTokenProvider = accessTokenProvider
+        self.fileManager = fileManager
+        self.shortcutUpdater = shortcutUpdater
         // Instalações antigas já têm a pasta: marca aqui também.
         Self.excludeFromBackup(driveDownloadsDir)
         loadIndex()
-        rebuildDerivedData()
         if scanOnInit {
             Task {
                 await scanDocumentsFolder()
@@ -334,20 +340,34 @@ final class OfflineManager {
         libraryRevision &+= 1
         // Uma gêmea pode ter chegado (ou saído) com a faixa atual tocando.
         player?.refreshTwinLabel()
-        // Usa o tamanho já conhecido (Drive/varredura); só consulta o disco se faltar.
+        // Usa apenas o tamanho já conhecido em memória (sem I/O síncrono no disco);
+        // faixas sem tamanho preenchido são atualizadas na varredura em segundo plano.
         totalStorageBytes = downloadedTracks.reduce(0) { sum, item in
-            if let size = item.size, size > 0 { return sum + size }
-            guard let url = localURL(for: item),
-                  let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-                  let size = (attrs[.size] as? NSNumber)?.int64Value else { return sum }
-            return sum + size
+            sum + max(item.size ?? 0, 0)
         }
-        // Atualiza os parâmetros da Siri quando álbuns entram, saem ou mudam de nome.
-        let shortcutAlbums = Dictionary(albums.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
-        if shortcutAlbums != lastShortcutAlbumSignature {
-            lastShortcutAlbumSignature = shortcutAlbums
-            OctoShortcuts.updateAppShortcutParameters()
+        // Agenda a atualização dos parâmetros da Siri fora do caminho crítico de abertura.
+        syncAppShortcutsIfNeeded()
+    }
+
+    /// Atualiza os parâmetros da Siri de forma assíncrona apenas quando a lista de álbuns
+    /// mudou ou ainda não foi enviada nesta sessão. Chamadas repetidas antes da execução
+    /// (ex.: `OfflineManager.init` + `OctoApp.onAppear`) são coalescidas em uma única chamada.
+    func syncAppShortcutsIfNeeded() {
+        let signature = currentShortcutAlbumSignature()
+        guard signature != lastShortcutAlbumSignature else { return }
+        guard shortcutSyncTask == nil else { return }
+        shortcutSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.shortcutSyncTask = nil
+            let latest = self.currentShortcutAlbumSignature()
+            guard latest != self.lastShortcutAlbumSignature else { return }
+            self.lastShortcutAlbumSignature = latest
+            self.shortcutUpdater()
         }
+    }
+
+    private func currentShortcutAlbumSignature() -> [String: String] {
+        Dictionary(albums.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: - Artwork Lookup
@@ -429,6 +449,44 @@ final class OfflineManager {
 
     /// Pasta da v1.0: verificada uma vez (antes, cada linha da lista do Drive consultava o disco).
     @ObservationIgnored private lazy var hasLegacyFolder: Bool = fileManager.fileExists(atPath: legacyFolder.path)
+
+    private struct LocalImportCandidate: Sendable {
+        let id: String
+        let relativePath: String?
+        let fileExtension: String
+    }
+
+    /// Verifica fora da thread principal quais importações locais ainda existem no disco.
+    /// Devolve os IDs cujos arquivos sumiram (usado para limpar a fila restaurada após o launch).
+    func missingLocalImportIDs(in items: [DriveItem]) async -> Set<String> {
+        var seen = Set<String>()
+        var candidates: [LocalImportCandidate] = []
+        for item in items where item.isLocalImport && seen.insert(item.id).inserted {
+            let rel = item.localRelativePath ?? relativePathByDriveID[item.id]
+            let ext = item.fileExtension.isEmpty ? "flac" : item.fileExtension
+            candidates.append(LocalImportCandidate(id: item.id, relativePath: rel, fileExtension: ext))
+        }
+        guard !candidates.isEmpty else { return [] }
+        let docsDir = documentsDir
+        let legacyDir = legacyFolder
+        return await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let checkLegacy = fm.fileExists(atPath: legacyDir.path)
+            var missing = Set<String>()
+            for entry in candidates {
+                if let rel = entry.relativePath {
+                    let url = docsDir.appendingPathComponent(rel)
+                    if fm.fileExists(atPath: url.path) { continue }
+                }
+                if checkLegacy {
+                    let legacy = legacyDir.appendingPathComponent("\(entry.id).\(entry.fileExtension)")
+                    if fm.fileExists(atPath: legacy.path) { continue }
+                }
+                missing.insert(entry.id)
+            }
+            return missing
+        }.value
+    }
 
     /// Consulta o índice em memória (sem disco). Chamado para cada linha da lista do Drive
     /// a cada redesenho; o índice é conferido com o disco ao abrir o app e em cada varredura.
@@ -574,6 +632,9 @@ final class OfflineManager {
         for idx in updated.indices {
             let stored = updated[idx].size ?? 0
             let onDisk = updated[idx].localRelativePath.flatMap { sizeByPath[$0] } ?? 0
+            if stored <= 0, onDisk > 0 {
+                updated[idx].size = onDisk
+            }
             let replaced = stored > 0 && onDisk > 0 && stored != onDisk
             if (updated[idx].metadataVersion ?? 0) < Self.currentMetadataVersion || replaced,
                let url = localURL(for: updated[idx]) {
@@ -1252,7 +1313,9 @@ final class OfflineManager {
             downloadedTracks = []
             return
         }
-        downloadedTracks = items.filter { localURL(for: $0) != nil }.map { item in
+        // Não checa `fileExists` por faixa na abertura: a reconciliação assíncrona em
+        // `scanDocumentsFolder()` remove arquivos apagados fora do app após o primeiro frame.
+        downloadedTracks = items.map { item in
             // Reaplica as edições: corrige faixas gravadas antes com número "0".
             var fixed = item
             fixed.applyUserEdits()
@@ -1271,6 +1334,12 @@ final class OfflineManager {
     func flushIndex() {
         indexWriter.flush()
     }
+
+    #if DEBUG
+    func waitForShortcutSyncForTesting() async {
+        await shortcutSyncTask?.value
+    }
+    #endif
 }
 
 /// Grava o índice numa fila própria, em ordem. Pedidos seguidos enquanto uma gravação
