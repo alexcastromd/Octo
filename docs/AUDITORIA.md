@@ -136,27 +136,18 @@ salvar só os **ids** da fila e reidratar a partir da biblioteca.
 
 ## P2 — Ficar mais parecido com o app Música (e com menos código)
 
-### 8. Player de tela cheia: trocar a animação manual pelo zoom nativo
+### 8. Player de tela cheia: manter a abertura própria (decisão já tomada)
 
-`PlayerPresentation.swift` + parte do `ContentView` (~300 linhas) recriam à mão a expansão do mini player:
-`GeometryReader` duplo, medição de `miniFrame`, mola própria, gesto de arrastar, véu, `playerSettled`,
-`accessibilityHidden`, `accessibilityAddTraits(.isModal)` e troca forçada de `preferredColorScheme`
-para a barra de status. O iOS 18+ faz isso nativamente, e é o caminho que a Apple mostra para o mini
-player do `tabViewBottomAccessory`:
+A camada própria em `PlayerPresentation.swift` (+ `ContentView`) é **intencional** e foi validada no
+aparelho depois de testar o caminho nativo (`fullScreenCover` + `navigationTransition(.zoom)`) duas vezes
+(commits `bffb89b` e `69f032d`, 20–21/12/2026). O zoom do sistema tinha dois problemas que o afastam do Música:
+- ignora toques até a mola parar: logo depois de abrir, puxar a capa para baixo não fechava;
+- faz *zoom out* da tela de trás, coisa que o Música não faz.
 
-```swift
-@Namespace private var playerZoom
-// no acessório:
-MiniPlayerBar(...).matchedTransitionSource(id: "player", in: playerZoom)
-// no TabView:
-.fullScreenCover(item: $openPlayer) { kind in
-    fullPlayer(kind)
-        .navigationTransition(.zoom(sourceID: "player", in: playerZoom))
-}
-```
-
-Ganha de graça: arrastar para baixo interativo, VoiceOver modal correto, barra de status, Reduzir
-Movimento e a mesma física do sistema. O app já usa esse mesmo mecanismo no zoom dos álbuns.
+**Não trocar.** Só reavaliar se uma versão futura do iOS mudar esse comportamento do zoom. Melhorias
+pequenas possíveis dentro da solução atual: respeitar Reduzir Movimento
+(`@Environment(\.accessibilityReduceMotion)` → transição em fade) e trocar o `GeometryReader` duplo
+por `onGeometryChange` para ler as áreas seguras.
 
 ### 9. Estrutura de abas
 
@@ -231,6 +222,6 @@ lendo `muteState.readLevels`, que para sozinho quando a view sai da tela e em se
 1. Itens 7 e 4 (correções pequenas, sem risco).
 2. Item 1 começando por `PlaybackQueue` + testes (aproveita para corrigir o histórico do aleatório, 11).
 3. Item 2 (`PlaybackRouter`) junto com 3 e 10 — um só "Tocando agora" para os quatro motores.
-4. Item 8 (zoom nativo) e 9 (abas).
+4. Item 9 (abas).
 5. Item 5 (Swift 6) quando os tipos acima já estiverem isolados — fica muito mais barato.
 6. Itens 6, 12, 13 e P3 conforme houver tempo.
