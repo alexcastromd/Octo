@@ -10,13 +10,20 @@ final class DownloadProgressStoreTests: XCTestCase {
         let store = DownloadProgressStore()
         let emissions = OSAllocatedUnfairLock(initialState: 0)
 
+        // `withObservationTracking` dispara uma única vez, na PRÓXIMA mudança: após uma mutação
+        // no-op o observador ficava pendente e disparava junto com a mutação seguinte, contando
+        // em dobro. Cada observador agora só conta se disparar durante a própria mutação.
         func performTracked(_ mutation: () -> Void) {
+            let active = OSAllocatedUnfairLock(initialState: true)
             withObservationTracking {
                 _ = store.progressByID
             } onChange: {
-                emissions.withLock { $0 += 1 }
+                if active.withLock({ $0 }) {
+                    emissions.withLock { $0 += 1 }
+                }
             }
             mutation()
+            active.withLock { $0 = false }
         }
 
         XCTAssertNil(store.progress(for: "track-1"))
