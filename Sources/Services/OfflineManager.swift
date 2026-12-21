@@ -2,6 +2,7 @@ import AppIntents
 import CryptoKit
 import Foundation
 import Observation
+import os
 import UIKit
 
 @MainActor
@@ -1521,8 +1522,15 @@ private final class LibraryIndexWriter: @unchecked Sendable {
             let job = pending
             pending = nil
             lock.unlock()
-            guard let job, let data = try? JSONEncoder().encode(job.tracks) else { return }
-            try? data.write(to: job.url, options: .atomic)
+            guard let job else { return }
+            // Sem o índice a biblioteca reabre sem as edições e faixas novas: falha
+            // (ex.: disco cheio) precisa ficar registrada, não sumir num `try?`.
+            do {
+                let data = try JSONEncoder().encode(job.tracks)
+                try data.write(to: job.url, options: .atomic)
+            } catch {
+                Logger.storage.error("Falha ao gravar o índice da biblioteca: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

@@ -265,7 +265,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 self?.handleExternalPlayerWillPlay()
             }
         }
-        lifecycle.register(self)
     }
 
     /// Outro player do app (7.1.4 ou Stems) vai assumir o áudio: cancela qualquer
@@ -2581,18 +2580,23 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             }
         }
 
+        // Responde o status real: com a fila vazia, `.success` fazia o iOS achar que o Octo
+        // ainda tinha o que tocar (o MediaRemote usa o status para decidir quem é o "Tocando agora").
+        // A troca de faixa em si é assíncrona (carregar/renovar token), então só ela vai para o Task.
         center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                await self?.handleExternalNextTrack()
+            runOnMain {
+                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
+                Task { await self.handleExternalNextTrack() }
+                return .success
             }
-            return .success
         }
 
         center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                await self?.handleExternalPreviousTrack()
+            runOnMain {
+                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
+                Task { await self.handleExternalPreviousTrack() }
+                return .success
             }
-            return .success
         }
 
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
@@ -2604,6 +2608,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 return .success
             }
         }
+    }
+
+    /// Há para onde mandar um próxima/anterior da tela bloqueada: outro player do app no comando
+    /// ou uma fila (restaurada da última sessão, se o app acordou a frio).
+    private func canHandleRemoteTrackChange() -> Bool {
+        if remoteOverride != nil { return true }
+        restoreSessionIfNeeded()
+        return !queue.isEmpty
     }
 
     func refreshTwinLabel() {
