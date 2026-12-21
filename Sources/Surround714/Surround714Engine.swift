@@ -99,6 +99,9 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     var isMeteringActiveForTesting: Bool { shouldMeter }
     var audioEngineObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(engine) }
     var decoderForTesting: Surround714Decoder { decoder }
+    #if DEBUG
+    var timerToleranceForTesting: TimeInterval? { timer?.tolerance }
+    #endif
 
     private static let crashFlagKey = "s714.connecting3D"
 
@@ -682,6 +685,8 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateClock() }
         }
+        // 20% do intervalo de 0,25 s (4 Hz): permite ao iOS agrupar wake-ups do relógio.
+        timer?.tolerance = 0.05
     }
 
     private func stopTimer() {

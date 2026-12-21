@@ -984,7 +984,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func beginMetering() {
         meteringClients += 1
         guard meteringClients == 1 else { return }
-        muteState.meteringEnabled = true
         updateAudioMix()
         syncMeterTimer()
     }
@@ -992,27 +991,29 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func endMetering() {
         meteringClients = max(0, meteringClients - 1)
         guard meteringClients == 0 else { return }
-        muteState.meteringEnabled = false
         syncMeterTimer()
-        meter.reset()
         updateAudioMix()
     }
 
-    /// Mantém o timer de 15 Hz ativo apenas quando o Palco está aberto, tocando e com o app
-    /// em primeiro plano (economiza CPU e bateria quando pausado ou em segundo plano).
+    /// Mantém o medidor DSP e o timer de 15 Hz ativos apenas quando o Palco está aberto, tocando
+    /// e com o app em primeiro plano (economiza CPU e bateria quando pausado ou em segundo plano).
     private func syncMeterTimer() {
         let shouldRun = meteringClients > 0 && isPlaying && lifecycle.isForeground
+        muteState.meteringEnabled = shouldRun
         if shouldRun {
             guard meterTimer == nil else { return }
             let timer = Timer(timeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pollLevels() }
             }
+            // 15% do intervalo de 15 Hz (~66,7 ms): permite ao iOS agrupar wake-ups sem afetar o VU.
+            timer.tolerance = 0.01
             RunLoop.main.add(timer, forMode: .common)
             meterTimer = timer
-        } else if let timer = meterTimer {
-            timer.invalidate()
+        } else {
+            meterTimer?.invalidate()
             meterTimer = nil
-            if !isPlaying { meter.reset() }
+            muteState.resetLevels()
+            meter.reset()
         }
     }
 
@@ -2722,6 +2723,20 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var activePlayerItemForTesting: AVPlayerItem? { player?.currentItem }
     var isGaplessAllowedForTesting: Bool { gaplessAllowed }
     var isSavedMixEmptyForTesting: Bool { savedMix.isEmpty }
+    var isMeteringEnabledForTesting: Bool { muteState.meteringEnabled }
+    var hasActiveMeterTimerForTesting: Bool { meterTimer != nil }
+    var meterTimerToleranceForTesting: TimeInterval? { meterTimer?.tolerance }
+
+    func publishMuteLevelsForTesting(_ values: [Float]) {
+        values.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            muteState.tryPublishLevels(base, count: buffer.count)
+        }
+    }
+
+    func readMuteLevelsForTesting(count: Int) -> [Float] {
+        muteState.readLevels(count: count)
+    }
 
     func setChannelLabelsForTesting(_ labels: [String]) {
         channelLabels = labels

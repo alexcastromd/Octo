@@ -217,6 +217,113 @@ final class PlaybackLifecycleTests: XCTestCase {
         XCTAssertEqual(saved.time, 1.25, accuracy: 0.1)
     }
 
+    @MainActor
+    func testAudioPlayerManagerMeteringFollowsLifecycleAndPauseAndSetsTimerTolerance() throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: true, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 96_000)
+        let track = DriveItem(id: "track-lc-meter", name: "Meter.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let item = AVPlayerItem(url: url)
+        item.audioMix = AVMutableAudioMix()
+        let installedMix = try XCTUnwrap(item.audioMix)
+        let avPlayer = AVQueuePlayer(items: [item])
+
+        manager.attachPlayerForTesting(avPlayer, track: track, duration: 2.0)
+        defer {
+            if manager.isPlaying { manager.togglePlayPause() }
+            manager.endMetering()
+        }
+
+        // Pausado em primeiro plano: abrir tela medidora não liga o DSP nem o timer.
+        manager.beginMetering()
+        XCTAssertFalse(manager.isPlaying)
+        XCTAssertFalse(manager.isMeteringEnabledForTesting)
+        XCTAssertFalse(manager.hasActiveMeterTimerForTesting)
+        XCTAssertNil(manager.meterTimerToleranceForTesting)
+
+        // Ao iniciar reprodução em primeiro plano com cliente medidor: liga DSP e timer com tolerância.
+        manager.togglePlayPause()
+        XCTAssertTrue(manager.isPlaying)
+        XCTAssertTrue(manager.isMeteringEnabledForTesting)
+        XCTAssertTrue(manager.hasActiveMeterTimerForTesting)
+        let activeTolerance = try XCTUnwrap(manager.meterTimerToleranceForTesting)
+        XCTAssertGreaterThan(activeTolerance, 0)
+        XCTAssertEqual(activeTolerance, 0.01, accuracy: 0.0001)
+
+        // Simula níveis publicados antes de ir para segundo plano.
+        manager.meter.update([0.5, 0.75])
+        manager.publishMuteLevelsForTesting([0.5, 0.75])
+        XCTAssertEqual(manager.readMuteLevelsForTesting(count: 2), [0.5, 0.75])
+
+        // Segundo plano: desliga DSP, para o timer, limpa níveis e mantém o audioMix intacto (sem soluço).
+        coordinator.setForeground(false)
+        XCTAssertTrue(manager.isPlaying)
+        XCTAssertFalse(manager.isMeteringEnabledForTesting)
+        XCTAssertFalse(manager.hasActiveMeterTimerForTesting)
+        XCTAssertNil(manager.meterTimerToleranceForTesting)
+        XCTAssertTrue(manager.meter.levels.isEmpty)
+        XCTAssertEqual(manager.readMuteLevelsForTesting(count: 2), [0, 0])
+        XCTAssertTrue(manager.activePlayerItemForTesting?.audioMix === installedMix)
+
+        // Volta ao primeiro plano: reativa DSP e timer com tolerância, mantendo o audioMix intacto.
+        coordinator.setForeground(true)
+        XCTAssertTrue(manager.isMeteringEnabledForTesting)
+        XCTAssertTrue(manager.hasActiveMeterTimerForTesting)
+        XCTAssertEqual(try XCTUnwrap(manager.meterTimerToleranceForTesting), 0.01, accuracy: 0.0001)
+        XCTAssertTrue(manager.activePlayerItemForTesting?.audioMix === installedMix)
+
+        // Pausar em primeiro plano: desliga DSP, para o timer e limpa níveis.
+        manager.meter.update([0.4, 0.6])
+        manager.publishMuteLevelsForTesting([0.4, 0.6])
+        manager.togglePlayPause()
+        XCTAssertFalse(manager.isPlaying)
+        XCTAssertFalse(manager.isMeteringEnabledForTesting)
+        XCTAssertFalse(manager.hasActiveMeterTimerForTesting)
+        XCTAssertTrue(manager.meter.levels.isEmpty)
+        XCTAssertEqual(manager.readMuteLevelsForTesting(count: 2), [0, 0])
+
+        // Retomar em primeiro plano e depois fechar tela medidora (`endMetering`).
+        manager.togglePlayPause()
+        XCTAssertTrue(manager.isMeteringEnabledForTesting)
+        XCTAssertTrue(manager.hasActiveMeterTimerForTesting)
+
+        manager.meter.update([0.3, 0.3])
+        manager.publishMuteLevelsForTesting([0.3, 0.3])
+        manager.endMetering()
+        XCTAssertFalse(manager.isMeteringEnabledForTesting)
+        XCTAssertFalse(manager.hasActiveMeterTimerForTesting)
+        XCTAssertTrue(manager.meter.levels.isEmpty)
+        XCTAssertEqual(manager.readMuteLevelsForTesting(count: 2), [0, 0])
+    }
+
+    @MainActor
+    func testAudioPlayerManagerBeginMeteringInBackgroundStaysDisabledUntilForeground() throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: false, notificationCenter: NotificationCenter())
+        let manager = AudioPlayerManager(lifecycle: coordinator)
+        let url = try makeTempAudioFile(channels: 2, sampleRate: 48_000, frames: 96_000)
+        let track = DriveItem(id: "track-lc-bg-meter", name: "BgMeter.caf", mimeType: "audio/x-caf", size: 1024, folderName: nil)
+        let avPlayer = AVQueuePlayer(items: [AVPlayerItem(url: url)])
+
+        manager.attachPlayerForTesting(avPlayer, track: track, duration: 2.0)
+        defer {
+            if manager.isPlaying { manager.togglePlayPause() }
+            manager.endMetering()
+        }
+
+        // Tocando em segundo plano: beginMetering mantém DSP e timer desligados.
+        manager.togglePlayPause()
+        XCTAssertTrue(manager.isPlaying)
+        manager.beginMetering()
+        XCTAssertFalse(manager.isMeteringEnabledForTesting)
+        XCTAssertFalse(manager.hasActiveMeterTimerForTesting)
+
+        // Ao entrar em primeiro plano: ativa DSP e timer com tolerância configurada.
+        coordinator.setForeground(true)
+        XCTAssertTrue(manager.isMeteringEnabledForTesting)
+        XCTAssertTrue(manager.hasActiveMeterTimerForTesting)
+        XCTAssertGreaterThan(try XCTUnwrap(manager.meterTimerToleranceForTesting), 0)
+    }
+
     // MARK: - Surround714Player & Surround714Decoder
 
     @MainActor
@@ -237,6 +344,27 @@ final class PlaybackLifecycleTests: XCTestCase {
 
         coordinator.setForeground(true)
         XCTAssertTrue(player.hasActiveTimerForTesting)
+    }
+
+    @MainActor
+    func testSurround714TimerSetsToleranceForEnergyCoalescing() throws {
+        let coordinator = PlaybackLifecycleCoordinator(isForeground: true, notificationCenter: NotificationCenter())
+        let player = Surround714Player(lifecycle: coordinator)
+        player.engineStarter = { _ in }
+
+        let reader = try makeValid714Reader()
+        player.finishLoading(make714Pair(), reader: reader, autoplay: true)
+        defer { player.pause() }
+
+        let tolerance = try XCTUnwrap(player.timerToleranceForTesting)
+        XCTAssertGreaterThan(tolerance, 0)
+        XCTAssertEqual(tolerance, 0.05, accuracy: 0.0001)
+
+        coordinator.setForeground(false)
+        XCTAssertNil(player.timerToleranceForTesting)
+
+        coordinator.setForeground(true)
+        XCTAssertEqual(try XCTUnwrap(player.timerToleranceForTesting), 0.05, accuracy: 0.0001)
     }
 
     @MainActor
