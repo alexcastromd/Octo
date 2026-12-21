@@ -52,7 +52,9 @@ final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
     @ObservationIgnored private var queue: [Surround714Pair] = []
     @ObservationIgnored private var index = 0
     @ObservationIgnored private var soloChannel: Int?
-    @ObservationIgnored private var artwork: UIImage?
+    /// Capa da faixa aberta: a mesma na tela cheia, no mini player e na tela bloqueada.
+    var artwork: UIImage? { cover.image }
+    @ObservationIgnored private let cover = StudioArtwork()
     @ObservationIgnored private var position: Double = 0
     @ObservationIgnored private var sampleRate: Double?
     @ObservationIgnored private var resumeAfterInterruption = false
@@ -261,6 +263,7 @@ final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
             if engine.isRunning { engine.pause() }
             currentReader = nil
             current = nil
+            cover.clear()
             sampleRate = nil
             duration = 0
             position = 0
@@ -398,7 +401,7 @@ final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
         currentReader = nil
         sampleRate = nil
         current = pair
-        artwork = offline?.artworkImage(for: pair.base.artworkFilename)
+        cover.load(pair.base.artworkFilename, from: offline) { [weak self] in self?.updateNowPlaying() }
         duration = 0
         position = 0
         clock.update(0)
@@ -448,7 +451,6 @@ final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
         decoder.setReader(reader)
         pushGains()
         current = pair
-        artwork = offline?.artworkImage(for: pair.base.artworkFilename)
         sampleRate = reader.sampleRate
         duration = Double(reader.length) / reader.sampleRate
         position = 0
@@ -475,7 +477,6 @@ final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
         stopTimer()
         meter.reset()
         current = pair
-        artwork = offline?.artworkImage(for: pair.base.artworkFilename)
         sampleRate = nil
         duration = 0
         position = 0

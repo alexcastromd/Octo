@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import XCTest
 @testable import Octo
 
@@ -146,6 +147,28 @@ final class StudioPlayerTests: PlayerTestCase {
         XCTAssertTrue(main.router.isActive(main))
         XCTAssertFalse(player.isPlaying)
         XCTAssertFalse(player.hasPlayerItem)
+    }
+
+    /// Ler a capa grande ao abrir a música parava a tela durante a animação do player.
+    func testCoverLoadsInBackgroundAndClears() async throws {
+        let folder = dir.appendingPathComponent("Artwork", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
+            UIColor.purple.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        try XCTUnwrap(picture.jpegData(compressionQuality: 0.9)).write(to: folder.appendingPathComponent("capa.jpg"))
+        var item = stems("Com capa").item
+        item.artworkFilename = "capa.jpg"
+        let track = StemsTrack(item: item)
+        player.offline = offline
+
+        player.play(track, in: [track])
+        XCTAssertNil(player.artwork, "a capa foi lida na thread da tela")
+        await wait("capa") { self.player.artwork != nil }
+
+        player.forgetAll()
+        XCTAssertNil(player.artwork)
     }
 
     // MARK: - 7.1.4

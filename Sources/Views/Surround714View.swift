@@ -259,7 +259,6 @@ struct Surround714View: View {
 /// Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls.
 struct Surround714PlayerView: View {
     @Environment(Surround714Player.self) private var player
-    @Environment(OfflineManager.self) private var offline
     @State private var isMetering = false
     /// Capa ou Palco no quadrado do meio, como no player principal. Lembrado entre aberturas.
     @AppStorage("s714.panel") private var panelRaw = Panel.palco.rawValue
@@ -272,13 +271,9 @@ struct Surround714PlayerView: View {
 
     private var panel: Panel { Panel(rawValue: panelRaw) ?? .palco }
 
-    private var artwork: UIImage? {
-        player.current.flatMap { offline.artworkImage(for: $0.base.artworkFilename) }
-    }
-
     var body: some View {
         FullPlayerLayout(
-            artwork: artwork,
+            artwork: player.artwork,
             title: player.current?.title ?? "Nenhuma faixa",
             subtitle: player.current?.artist ?? "",
             isPlaying: player.isPlaying,

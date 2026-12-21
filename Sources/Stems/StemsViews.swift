@@ -7,7 +7,6 @@ import SwiftUI
 /// no lugar do Palco (o arquivo é estéreo: não há canais) o painel é "Stems", a lista dos grupos.
 struct StemsPlayerView: View {
     @Environment(StemsPlayer.self) private var player
-    @Environment(OfflineManager.self) private var offline
     @AppStorage("stems.panel") private var panelRaw = Panel.stems.rawValue
     @State private var levelsGroup: StemsManifest.Group?
 
@@ -19,10 +18,6 @@ struct StemsPlayerView: View {
 
     private var panel: Panel { Panel(rawValue: panelRaw) ?? .stems }
 
-    private var artwork: UIImage? {
-        player.current.flatMap { offline.artworkImage(for: $0.item.artworkFilename) }
-    }
-
     private var subtitle: String {
         guard let track = player.current else { return "" }
         if track.artist.isEmpty { return track.album }
@@ -31,7 +26,7 @@ struct StemsPlayerView: View {
 
     var body: some View {
         FullPlayerLayout(
-            artwork: artwork,
+            artwork: player.artwork,
             title: player.current?.title ?? "Nenhuma faixa",
             subtitle: subtitle,
             isPlaying: player.isPlaying,

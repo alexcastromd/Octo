@@ -319,13 +319,12 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
 /// Mini player da área 7.1.4 (mesmo visual do principal).
 private struct Surround714MiniBar: View {
     @Environment(Surround714Player.self) private var player
-    @Environment(OfflineManager.self) private var offline
     let pair: Surround714Pair
     let onTap: () -> Void
 
     var body: some View {
         PlayerAccessoryBar(
-            artwork: offline.artworkImage(for: pair.base.artworkFilename, size: .thumb),
+            artwork: player.artwork,
             title: pair.title,
             isPlaying: player.isPlaying,
             onTap: onTap,
@@ -344,13 +343,12 @@ private struct Surround714MiniBar: View {
 /// Mini player das músicas em stems (mesmo visual do principal).
 private struct StemsMiniBar: View {
     @Environment(StemsPlayer.self) private var player
-    @Environment(OfflineManager.self) private var offline
     let track: StemsTrack
     let onTap: () -> Void
 
     var body: some View {
         PlayerAccessoryBar(
-            artwork: offline.artworkImage(for: track.item.artworkFilename, size: .thumb),
+            artwork: player.artwork,
             title: track.title,
             isPlaying: player.isPlaying,
             isLoading: player.isLoading,
