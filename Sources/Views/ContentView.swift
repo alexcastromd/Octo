@@ -90,7 +90,7 @@ struct ContentView: View {
         tabs
             .onAppear(perform: openPendingTab)
             .onChange(of: pendingTab) { _, _ in openPendingTab() }
-            .sheet(item: $openPlayer) { kind in
+            .fullScreenCover(item: $openPlayer) { kind in
                 fullPlayer(kind)
             }
             // Aviso de importação (Compartilhar → Octo, AirDrop, "+"): antes não havia retorno nenhum.
