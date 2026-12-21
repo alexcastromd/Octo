@@ -65,27 +65,25 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Pick iPhone Simulator (boot in background)
+      - name: Pick iPhone 18 Pro Simulator (boot in background)
         id: sim
         run: |
           SIM_UDID=$(python3 - <<'PY'
-          import json, subprocess
+          import json, re, subprocess, sys
+          # Nome exato e sem substituto: pegar "o primeiro iPhone" caía no Duo, que tem um iOS só dele.
+          MODELO = "iPhone 18 Pro"
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          ios_runtimes = sorted(
-              [k for k in data["devices"].keys() if "iOS" in k],
-              reverse=True
-          )
-          chosen = None
-          for rt in ios_runtimes:
-              iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
-              if not iphones:
-                  continue
-              pros = [d for d in iphones if "Pro" in d["name"] and "Max" not in d["name"]]
-              chosen = (pros[0] if pros else iphones[0])
-              print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=__import__('sys').stderr)
-              break
-          if not chosen:
-              raise SystemExit("No available iPhone simulator found")
+          achados = []
+          for rt, aparelhos in data["devices"].items():
+              versao = re.search(r"iOS-(\d+)-(\d+)", rt)
+              if versao:
+                  achados += [((int(versao[1]), int(versao[2])), rt, d) for d in aparelhos if "iPhone" in d["name"]]
+          certos = [a for a in achados if a[2]["name"] == MODELO]
+          if not certos:
+              nomes = sorted({a[2]["name"] for a in achados})
+              raise SystemExit(f"::error::Simulador {MODELO} não encontrado. Disponíveis: {', '.join(nomes)}")
+          _, rt, chosen = max(certos, key=lambda a: a[0])
+          print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=sys.stderr)
           print(chosen["udid"])
           PY
           )
