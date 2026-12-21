@@ -313,27 +313,6 @@ final class OctoCoreTests: XCTestCase {
         XCTAssertFalse(item(name: "e.flac").isMP4Container)
     }
 
-    // MARK: - ArtworkTint
-
-    func testArtworkTintReadableReturnsNilForGray() {
-        let gray = Color(red: 0.5, green: 0.5, blue: 0.5)
-        XCTAssertNil(ArtworkTint.readable(gray, dark: true))
-        XCTAssertNil(ArtworkTint.readable(gray, dark: false))
-    }
-
-    func testArtworkTintReadablePreservesColor() {
-        let orange = Color(hue: 0.06, saturation: 0.8, brightness: 0.5)
-        let darkReadable = ArtworkTint.readable(orange, dark: true)
-        let lightReadable = ArtworkTint.readable(orange, dark: false)
-        XCTAssertNotNil(darkReadable)
-        XCTAssertNotNil(lightReadable)
-
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        XCTAssertTrue(UIColor(darkReadable!).getRed(&r, green: &g, blue: &b, alpha: &a))
-        XCTAssertGreaterThan(r, g)
-        XCTAssertGreaterThan(g, b)
-    }
-
     // MARK: - SleekScrubBar accessibility
 
     func testSleekScrubBarClampsDurationAndValue() {

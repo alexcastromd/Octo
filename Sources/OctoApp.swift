@@ -73,9 +73,6 @@ struct OctoApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                // Cor de destaque escolhida em Ajustes (fixa ou a do álbum tocando).
-                // Fica antes dos environment: ela pode ler o ambiente configurado aqui.
-                .appAccent()
                 .environment(authService)
                 .environment(offlineManager)
                 .environment(playerManager)

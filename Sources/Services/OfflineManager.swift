@@ -388,40 +388,10 @@ final class OfflineManager {
         artworkStore.imageSync(for: filename, size: size)
     }
 
-    /// Cor de fundo já calculada em memória (sem disparar leitura de disco na thread principal).
-    func cachedArtworkTint(for filename: String?) -> UIColor? {
-        guard let filename, !filename.isEmpty else { return nil }
-        return artworkTintCache[filename]?.color
-    }
-
-    /// Calcula a cor de fundo da capa de forma assíncrona, decodificando a miniatura fora da main thread.
-    func loadArtworkTint(for filename: String?) async -> UIColor? {
-        guard let filename, !filename.isEmpty else { return nil }
-        if let cached = artworkTintCache[filename] { return cached.color }
-        let thumb = await loadArtworkImage(for: filename, size: .thumb)
-        let color = ArtworkTint.color(from: thumb)
-        artworkTintCache[filename] = TintEntry(color: color)
-        return color
-    }
-
-    /// Cor de fundo da capa (média da imagem), calculada uma vez por arquivo de capa.
-    /// Antes a tela do álbum refazia a conta a cada redesenho (a cada play/pause).
-    func artworkTint(for filename: String?) -> UIColor? {
-        guard let filename, !filename.isEmpty else { return nil }
-        if let cached = artworkTintCache[filename] { return cached.color }
-        let color = ArtworkTint.color(from: artworkImage(for: filename, size: .thumb))
-        artworkTintCache[filename] = TintEntry(color: color)
-        return color
-    }
-
-    /// Tira do cache todas as versões (tamanhos e cor) de uma capa apagada ou regravada.
+    /// Tira do cache todas as versões de uma capa apagada ou regravada.
     private func forgetArtwork(_ filename: String) {
         artworkStore.remove(filename: filename)
-        artworkTintCache[filename] = nil
     }
-
-    private struct TintEntry { let color: UIColor? }
-    private var artworkTintCache: [String: TintEntry] = [:]
 
     // MARK: - File Path Resolution
 
@@ -1086,7 +1056,6 @@ final class OfflineManager {
         }
         try? fileManager.removeItem(at: artworkDir)
         artworkStore.removeAll()
-        artworkTintCache.removeAll()
         rewrittenArtwork.removeAll()
         forgetTrackState(Set(downloadedTracks.map(\.id)))
         downloadedTracks.removeAll()

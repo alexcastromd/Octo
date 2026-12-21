@@ -14,12 +14,7 @@ extension Notification.Name {
 @Observable
 final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     private(set) var currentTrack: DriveItem?
-    private(set) var currentArtwork: UIImage? {
-        didSet { updateCurrentArtworkTint() }
-    }
-    /// Cor marcante da capa atual, calculada uma única vez por troca de capa (reaproveita o
-    /// cache do OfflineManager quando disponível) para evitar recálculo em várias telas.
-    private(set) var currentArtworkTint: UIColor?
+    private(set) var currentArtwork: UIImage?
     /// O que diferencia a faixa atual de outra com as mesmas tags (nil = não tem gêmea).
     private(set) var currentTwinLabel: String?
     private(set) var queue: [DriveItem] = [] {
@@ -981,19 +976,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private func applySpatialSetting(to item: AVPlayerItem?) {
         guard let item else { return }
         item.allowedAudioSpatializationFormats = spatialAllowed ? .monoStereoAndMultichannel : []
-    }
-
-    private func updateCurrentArtworkTint() {
-        let next: UIColor?
-        if let filename = currentTrack?.artworkFilename, !filename.isEmpty,
-           let offlineManager {
-            next = offlineManager.artworkTint(for: filename)
-        } else {
-            next = ArtworkTint.color(from: currentArtwork)
-        }
-        if currentArtworkTint != next {
-            currentArtworkTint = next
-        }
     }
 
     // MARK: - Medidor por canal

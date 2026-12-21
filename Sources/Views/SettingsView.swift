@@ -7,7 +7,6 @@ struct SettingsView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
-    @AppStorage(AppAccent.storageKey) private var accentRaw = AppAccent.system.rawValue
     @AppStorage("libraryShowFileNames") private var showFileNames = false
 
     var body: some View {
@@ -24,14 +23,6 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                }
-
-                Section {
-                    AccentSwatchPicker(selection: $accentRaw)
-                } header: {
-                    Text("Cor de destaque")
-                } footer: {
-                    Text("Vale para abas, botões e seleções do app.")
                 }
 
                 // MARK: Som
