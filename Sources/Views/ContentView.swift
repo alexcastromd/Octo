@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(AudioPlayerManager.self) private var player
     @Environment(Surround714Player.self) private var surround714
     @Environment(StemsPlayer.self) private var stems
+    @Environment(OfflineManager.self) private var offline
     @AppStorage(PlayerBackgroundStyle.storageKey) private var playerBackgroundRaw = PlayerBackgroundStyle.blur.rawValue
     /// Liga o mini player à tela cheia: ela abre crescendo dele e fecha puxando para baixo.
     @Namespace private var playerZoom
@@ -38,6 +39,13 @@ struct ContentView: View {
             Tab("Buscar", systemImage: "magnifyingglass", value: 4, role: .search) {
                 LibrarySearchView()
             }
+        }
+        // Deixa o desfoque do fundo do player pronto antes do toque: com ele já em cache, o fundo
+        // aparece completo no primeiro quadro do zoom (sem faixa preta nem piscada).
+        .task(id: player.currentTrack?.id) { _ = await ArtworkBlur.blurred(from: player.currentArtwork) }
+        .task(id: stems.current?.id) {
+            let art = stems.current.flatMap { offline.artworkImage(for: $0.item.artworkFilename) }
+            _ = await ArtworkBlur.blurred(from: art)
         }
         // Mini player no lugar do sistema (acima da barra de abas), como no app Música:
         // recolhe junto com a barra ao rolar e some quando não há nada tocando.

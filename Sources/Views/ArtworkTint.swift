@@ -276,6 +276,10 @@ struct ArtworkBlurBackground: View {
     var darker: Bool = false
 
     @State private var blurred: UIImage?
+    /// O fade de 0,6 s só vale depois que o player já está aberto. Antes ele rodava no meio do
+    /// zoom do mini player: a animação pegava o tamanho do fundo mudando a cada quadro, o fundo
+    /// ficava para trás e aparecia uma faixa preta (a base `Color.black`) ao lado do cartão.
+    @State private var allowsFade = false
 
     private var artworkID: ObjectIdentifier? {
         artwork.map { ObjectIdentifier($0) }
@@ -332,7 +336,11 @@ struct ArtworkBlurBackground: View {
             guard !Task.isCancelled else { return }
             blurred = result
         }
-        .animation(.easeInOut(duration: 0.6), value: activeBlur.map { ObjectIdentifier($0) })
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            allowsFade = true
+        }
+        .animation(allowsFade ? .easeInOut(duration: 0.6) : nil, value: activeBlur.map { ObjectIdentifier($0) })
         .ignoresSafeArea()
     }
 }
