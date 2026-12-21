@@ -333,13 +333,15 @@ final class PlaybackHardeningTests: XCTestCase {
             .appendingPathComponent("does-not-exist-\(UUID().uuidString).wav")
         let failedItem = AVPlayerItem(asset: AVURLAsset(url: missingURL))
         let probePlayer = AVPlayer(playerItem: failedItem)
-        defer { probePlayer.replaceCurrentItem(with: nil) }
 
-        let reachedFailed = try await waitUntil(timeoutMilliseconds: 3000) {
+        // Sem `defer` aqui: o `defer` nesta função async derrubava o processo de testes no CI
+        // ("freed pointer was not the last allocation", erro do runtime de concorrência).
+        // A limpeza já é feita logo abaixo, nos dois caminhos.
+        let reachedFailed = (try? await waitUntil(timeoutMilliseconds: 3000) {
             failedItem.status == .failed
-        }
-        XCTAssertTrue(reachedFailed)
+        }) ?? false
         probePlayer.replaceCurrentItem(with: nil)
+        XCTAssertTrue(reachedFailed)
 
         player.replaceCurrentItemAndAttachObserversForTesting(with: failedItem)
 
