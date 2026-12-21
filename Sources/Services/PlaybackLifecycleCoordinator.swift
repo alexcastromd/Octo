@@ -5,8 +5,15 @@ import UIKit
 /// segundo plano e reanexa/sincroniza o relógio ao voltar ao primeiro plano.
 @MainActor
 protocol PlaybackLifecycleClient: AnyObject {
+    /// Indica se este player está tocando ou em carregamento/buffer ativo que exige manter
+    /// a `AVAudioSession` ativa em segundo plano.
+    var isPlaybackActiveForLifecycle: Bool { get }
     func handleAppDidEnterBackground()
     func handleAppWillEnterForeground()
+}
+
+extension PlaybackLifecycleClient {
+    var isPlaybackActiveForLifecycle: Bool { false }
 }
 
 /// Coordena as transições de primeiro/segundo plano para todos os players de áudio.
@@ -15,6 +22,9 @@ protocol PlaybackLifecycleClient: AnyObject {
 @MainActor
 final class PlaybackLifecycleCoordinator {
     static let shared = PlaybackLifecycleCoordinator()
+    /// Carência reduzida ao sair do primeiro plano com todos os players pausados:
+    /// preserva retomada rápida pela tela bloqueada, mas libera o hardware antes da suspensão.
+    static let defaultBackgroundDeactivationGracePeriod: Duration = .seconds(5)
 
     private struct WeakClient {
         weak var value: (any PlaybackLifecycleClient)?
@@ -23,10 +33,19 @@ final class PlaybackLifecycleCoordinator {
     private(set) var isForeground: Bool
     private var clients: [WeakClient] = []
     private let notificationCenter: NotificationCenter
+    private let sessionCoordinator: AudioSessionCoordinator
+    private let backgroundDeactivationGracePeriod: Duration
     private var observers: [NSObjectProtocol] = []
 
-    init(isForeground: Bool? = nil, notificationCenter: NotificationCenter = .default) {
+    init(
+        isForeground: Bool? = nil,
+        notificationCenter: NotificationCenter = .default,
+        sessionCoordinator: AudioSessionCoordinator = .shared,
+        backgroundDeactivationGracePeriod: Duration = PlaybackLifecycleCoordinator.defaultBackgroundDeactivationGracePeriod
+    ) {
         self.notificationCenter = notificationCenter
+        self.sessionCoordinator = sessionCoordinator
+        self.backgroundDeactivationGracePeriod = backgroundDeactivationGracePeriod
         self.isForeground = isForeground ?? (UIApplication.shared.applicationState != .background)
 
         observers.append(
@@ -78,6 +97,14 @@ final class PlaybackLifecycleCoordinator {
         } else {
             for client in activeClients {
                 client.handleAppDidEnterBackground()
+            }
+            let hasActivePlayback = activeClients.contains(where: \.isPlaybackActiveForLifecycle)
+            if !hasActivePlayback, sessionCoordinator.isSessionActive {
+                if backgroundDeactivationGracePeriod <= .zero {
+                    sessionCoordinator.deactivateImmediately()
+                } else {
+                    sessionCoordinator.scheduleDeactivation(after: backgroundDeactivationGracePeriod)
+                }
             }
         }
     }

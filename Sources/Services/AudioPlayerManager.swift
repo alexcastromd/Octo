@@ -282,10 +282,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Este player vai tocar: a área 7.1.4 pausa e devolve a tela bloqueada.
     private func takeOverPlayback() {
+        // Assume a posse antes de notificar os outros players para evitar que o player
+        // anterior desative a AVAudioSession no meio da troca de posse.
+        sessionCoordinator.setActiveOwner(self)
         NotificationCenter.default.post(name: .mainPlayerWillPlay, object: nil)
         remoteOverride = nil
         isAudioSessionInterrupted = false
-        sessionCoordinator.setActiveOwner(self)
     }
 
     /// Motor 7.1.4 usado quando uma faixa 7.1.4 é tocada a partir da Biblioteca.
@@ -877,6 +879,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         sleepTimerEnd = nil
         sleepTask = nil
         updateNowPlayingInfo()
+        sessionCoordinator.deactivateImmediately(for: self)
     }
 
     // MARK: - A/B Espacial x Estéreo
@@ -1128,6 +1131,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             player.pause()
             setLoading(false)
             saveSession()
+            sessionCoordinator.scheduleDeactivation(for: self)
         } else {
             takeOverPlayback()
             ensureAudioSessionActive()
@@ -1182,6 +1186,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             isPlaying = false
             setLoading(false)
             updateNowPlayingInfo()
+            sessionCoordinator.deactivateImmediately(for: self)
             return
         }
         // Se a próxima já está preparada na fila do AVQueuePlayer, avança direto sem
@@ -1522,8 +1527,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
             attachTimeObserver()
 
-            takeOverPlayback()
-            ensureAudioSessionActive()
+            if autoplay {
+                takeOverPlayback()
+                ensureAudioSessionActive()
+            }
             // Só toca depois que o tap estiver instalado (instalar com o som rodando dá um
             // soluço) e, com mixer guardado, depois que os canais forem lidos e o mute aplicado.
             waitsForSavedMix = keepMixerBetweenTracks && (!savedMix.isEmpty || activePreset != nil)
@@ -1666,6 +1673,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                         self.seek(to: 0)
                     }
                     self.updateNowPlayingInfo()
+                    self.sessionCoordinator.deactivateImmediately(for: self)
                     return
                 }
                 if self.repeatMode == .one {
@@ -1894,6 +1902,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         setLoading(false)
         updateNowPlayingInfo()
         saveSession()
+        sessionCoordinator.scheduleDeactivation(for: self)
     }
 
     private func scheduleProactiveTokenRefreshIfNeeded() {
@@ -1987,6 +1996,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         let hasNext = currentIndex + 1 < queue.count || (repeatMode == .all && queue.count > 1)
         guard wasPlaying, hasNext, consecutiveLoadFailures < Self.maxAutoSkips else {
             errorMessage = message
+            sessionCoordinator.deactivateImmediately(for: self)
             return
         }
         let title = currentTrack?.displayTitle ?? "A faixa"
@@ -2363,6 +2373,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             setLoading(false)
             saveSession()
             updateNowPlayingInfo()
+            sessionCoordinator.scheduleDeactivation(for: self)
         }
         refreshRouteInfo()
     }
@@ -2389,6 +2400,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             togglePlayPause()
             return
         }
+        if !isPlaying, remoteOverride == nil {
+            sessionCoordinator.scheduleDeactivation(for: self)
+        }
         updateNowPlayingInfo()
     }
 
@@ -2401,6 +2415,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             cancelSpatialSwitchTask()
             saveSession()
             updateNowPlayingInfo()
+            sessionCoordinator.scheduleDeactivation(for: self)
         }
     }
 
@@ -2665,6 +2680,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     // MARK: - PlaybackLifecycleClient
+
+    var isPlaybackActiveForLifecycle: Bool {
+        isPlaying || isLoading || playAfterMixApplied || isReloadingStream
+    }
 
     func handleAppDidEnterBackground() {
         detachTimeObserver()

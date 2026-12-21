@@ -213,6 +213,10 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     // MARK: - PlaybackLifecycleClient
 
+    var isPlaybackActiveForLifecycle: Bool {
+        isPlaying || isLoading || pendingAutoplay || isRestartSeekInProgress
+    }
+
     func handleAppDidEnterBackground() {
         detachTimeObserver()
     }
@@ -320,6 +324,10 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     }
 
     func pause() {
+        performPause(scheduleSessionDeactivation: true)
+    }
+
+    private func performPause(scheduleSessionDeactivation: Bool) {
         commitMix()
         resumeAfterInterruption = false
         if !lifecycle.isForeground { syncClockFromPlayer() }
@@ -327,6 +335,9 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         player.pause()
         isPlaying = false
         updateNowPlaying()
+        if scheduleSessionDeactivation {
+            sessionCoordinator.scheduleDeactivation(for: self)
+        }
     }
 
     func next() {
@@ -336,8 +347,9 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             index += 1
             startLoad(queue[index], autoplay: autoplay)
         } else {
-            pause()
+            performPause(scheduleSessionDeactivation: false)
             seek(to: 0)
+            sessionCoordinator.deactivateImmediately(for: self)
         }
     }
 
@@ -488,6 +500,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             loadState = .idle
             artwork = nil
             isFrontmost = false
+            sessionCoordinator.relinquishOwnership(for: self)
         }
         queue.removeAll()
         index = 0
@@ -897,10 +910,12 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     /// Este player assume: os outros pausam e a tela bloqueada passa a comandar aqui.
     private func takeOverPlayback() {
+        // Assume a posse antes de notificar os outros players para evitar desativação
+        // indevida da sessão durante a transição entre players internos.
+        sessionCoordinator.setActiveOwner(self)
         NotificationCenter.default.post(name: .stemsWillPlay, object: nil)
         mainPlayer?.remoteOverride = self
         isFrontmost = true
-        sessionCoordinator.setActiveOwner(self)
         if let mainPlayer {
             mainPlayer.ensureAudioSessionActive()
         } else {
@@ -966,6 +981,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             isPlaying = false
             clock.update(duration)
             updateNowPlaying()
+            sessionCoordinator.deactivateImmediately(for: self)
         }
     }
 
@@ -980,7 +996,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             loadState = .idle
             artwork = nil
         } else if isPlaying {
-            pause()
+            performPause(scheduleSessionDeactivation: false)
         }
         if mainPlayer?.remoteOverride === self {
             mainPlayer?.remoteOverride = nil
@@ -1029,7 +1045,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     func audioSessionInterruptionDidBegin() {
         if let mainPlayer, mainPlayer.remoteOverride !== self { return }
         if isPlaying {
-            pause()
+            performPause(scheduleSessionDeactivation: false)
             resumeAfterInterruption = true
         }
     }
@@ -1040,6 +1056,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         resumeAfterInterruption = false
         if shouldResume {
             resume()
+        } else {
+            sessionCoordinator.scheduleDeactivation(for: self)
         }
     }
 
@@ -1118,6 +1136,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     var playerObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(player) }
     var hasTimeObserverForTesting: Bool { timeObserver != nil }
     var hasActiveTimeObserverForTesting: Bool { timeObserver != nil }
+    var currentPlayerItemForTesting: AVPlayerItem? { player.currentItem }
     #endif
 }
 

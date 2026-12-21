@@ -25,7 +25,7 @@ protocol RemoteCommandTarget: AnyObject {
 /// it uses AVAudioEngine so the 12 channels can be placed around the listener.
 @MainActor
 @Observable
-final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
+final class Surround714Player: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     enum Mode: String, CaseIterable, Identifiable {
         /// The 12 channels placed around the listener by the app's own 3D renderer (headphones).
         case headphones3D
@@ -83,6 +83,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     @ObservationIgnored private var connectedRate: Double?
     @ObservationIgnored private var connectedMode: Mode?
 
+    @ObservationIgnored private let sessionCoordinator: AudioSessionCoordinator
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
     @ObservationIgnored private var meteringClients = 0
     @ObservationIgnored private var timer: Timer?
@@ -102,7 +103,11 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
 
     private static let crashFlagKey = "s714.connecting3D"
 
-    init(lifecycle: PlaybackLifecycleCoordinator = .shared) {
+    init(
+        sessionCoordinator: AudioSessionCoordinator = .shared,
+        lifecycle: PlaybackLifecycleCoordinator = .shared
+    ) {
+        self.sessionCoordinator = sessionCoordinator
         self.lifecycle = lifecycle
         var initialMode = Mode(rawValue: UserDefaults.standard.string(forKey: "s714.mode") ?? "") ?? .headphones3D
         var fellBack = false
@@ -162,10 +167,17 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             load(pair, autoplay: true)
             return
         }
+        // Assume a posse antes de notificar os outros players para evitar desativação
+        // indevida da sessão durante a transição entre players internos.
+        sessionCoordinator.setActiveOwner(self)
         NotificationCenter.default.post(name: .surround714WillPlay, object: nil)
         mainPlayer?.remoteOverride = self
         isFrontmost = true
-        mainPlayer?.ensureAudioSessionActive()
+        if let mainPlayer {
+            mainPlayer.ensureAudioSessionActive()
+        } else {
+            try? sessionCoordinator.activateForPlayback()
+        }
         let restartFromZero = duration > 0 && position >= duration - 0.3
         if restartFromZero { position = 0 }
         let needsReconnect = (connectedRate != sampleRate || connectedMode != mode)
@@ -183,6 +195,10 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     }
 
     func pause() {
+        performPause(scheduleSessionDeactivation: true)
+    }
+
+    private func performPause(scheduleSessionDeactivation: Bool) {
         cancelPendingConfigChange()
         updateClock()
         pendingAutoplay = false
@@ -194,6 +210,9 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         stopTimer()
         meter.reset()
         updateNowPlaying()
+        if scheduleSessionDeactivation {
+            sessionCoordinator.scheduleDeactivation(for: self)
+        }
     }
 
     func next() {
@@ -203,8 +222,9 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             let shouldAutoplay = isPlaying || pendingAutoplay
             load(queue[index], autoplay: shouldAutoplay)
         } else {
-            pause()
+            performPause(scheduleSessionDeactivation: false)
             seek(to: 0)
+            sessionCoordinator.deactivateImmediately(for: self)
         }
     }
 
@@ -250,7 +270,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             loadTask?.cancel()
             loadTask = nil
             pendingAutoplay = false
-            if isPlaying { pause() }
+            if isPlaying { performPause(scheduleSessionDeactivation: false) }
             decoder.unload()
             if engine.isRunning { engine.pause() }
             currentReader = nil
@@ -262,6 +282,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             isFrontmost = false
             // Nothing left here: the lock screen goes back to the main player.
             NowPlayingCenterHelper.clearIfOwned(by: self, mainPlayer: mainPlayer)
+            sessionCoordinator.relinquishOwnership(for: self)
         }
         if let i = queue.firstIndex(where: { $0.isSame(as: pair) }) {
             queue.remove(at: i)
@@ -271,7 +292,11 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
 
     /// Every local file is about to be deleted ("Apagar todas as músicas locais").
     func forgetAll() {
-        if let current { forget(current) }
+        if let current {
+            forget(current)
+        } else {
+            sessionCoordinator.relinquishOwnership(for: self)
+        }
         queue.removeAll()
         index = 0
     }
@@ -469,6 +494,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         clock.update(0)
         errorMessage = message
         updateNowPlaying()
+        sessionCoordinator.deactivateImmediately(for: self)
     }
 
     // MARK: - Graph
@@ -668,8 +694,15 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             clock.update(duration)
             meter.reset()
             updateNowPlaying()
+            sessionCoordinator.deactivateImmediately(for: self)
         }
     }
+
+    #if DEBUG
+    func simulateTrackFinishedForTesting() {
+        trackFinished()
+    }
+    #endif
 
     // MARK: - Clock / now playing
 
@@ -691,6 +724,10 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
 
     // MARK: - PlaybackLifecycleClient
 
+    var isPlaybackActiveForLifecycle: Bool {
+        isPlaying || pendingAutoplay || loadTask != nil
+    }
+
     func handleAppDidEnterBackground() {
         stopTimer()
         syncMetering()
@@ -702,6 +739,21 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             startTimer()
         }
         syncMetering()
+    }
+
+    // MARK: - AudioSessionLifecycleParticipant
+
+    // Interrupções, mudanças de rota e resets do servidor de mídia já são observados diretamente
+    // em `observe()` para limpar `connectedRate` mesmo quando este player não é o dono ativo.
+    func audioSessionInterruptionDidBegin() {}
+    func audioSessionInterruptionDidEnd(shouldResume: Bool) {}
+    func audioSessionRouteDidChange(reason: AVAudioSession.RouteChangeReason?) {}
+    func audioSessionMediaServicesWereReset() {}
+
+    func audioSessionSecondaryAudioHintDidChange(shouldSilence: Bool) {
+        if shouldSilence, isPlaying {
+            pause()
+        }
     }
 
     private func updateClock() {
@@ -745,8 +797,9 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
                 Task { @MainActor in
                     guard let self else { return }
                     self.pendingAutoplay = false
-                    if self.isPlaying { self.pause() }
+                    if self.isPlaying { self.performPause(scheduleSessionDeactivation: false) }
                     if self.mainPlayer?.remoteOverride === self { self.mainPlayer?.remoteOverride = nil }
+                    self.sessionCoordinator.relinquishOwnership(for: self)
                     self.isFrontmost = false
                 }
             })
@@ -764,7 +817,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
                     self.connectedRate = nil
                     guard self.mainPlayer?.remoteOverride === self else { return }
                     if self.isPlaying {
-                        self.pause()
+                        self.performPause(scheduleSessionDeactivation: false)
                         self.resumeAfterInterruption = true
                     }
                 } else {
@@ -773,6 +826,8 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
                         self.resumeAfterInterruption = false
                         if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
                             self.resume()
+                        } else {
+                            self.sessionCoordinator.scheduleDeactivation(for: self)
                         }
                     }
                 }

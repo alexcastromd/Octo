@@ -182,6 +182,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
         players.forEach { $0.pause() }
         isPlaying = false
         if duration > 0 { currentTime = duration }
+        sessionCoordinator.deactivateImmediately(for: self)
     }
 
     private func syncClockFromPlayer() {
@@ -193,6 +194,8 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
     }
 
     // MARK: - PlaybackLifecycleClient
+
+    var isPlaybackActiveForLifecycle: Bool { isPlaying }
 
     func handleAppDidEnterBackground() {
         detachClock()
@@ -210,6 +213,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
         if isPlaying {
             players.forEach { $0.pause() }
             isPlaying = false
+            sessionCoordinator.scheduleDeactivation(for: self)
         } else {
             rebuildPlayersIfNeeded()
             guard players.count == 2 else { return }
@@ -284,6 +288,8 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
         resumeAfterInterruption = false
         if shouldResumePlayback, shouldResume, !isPlaying {
             togglePlay()
+        } else if !isPlaying {
+            sessionCoordinator.scheduleDeactivation(for: self)
         }
     }
 
@@ -298,6 +304,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
         guard shouldSilence, isPlaying else { return }
         players.forEach { $0.pause() }
         isPlaying = false
+        sessionCoordinator.scheduleDeactivation(for: self)
     }
 
     func audioSessionMediaServicesWereReset() {
@@ -392,6 +399,10 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
 
     func setCurrentTimeForTesting(_ seconds: Double) {
         currentTime = seconds
+    }
+
+    func simulateReachedEndForTesting() {
+        handleReachedEnd()
     }
     #endif
 }
