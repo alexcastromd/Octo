@@ -7,6 +7,51 @@ import XCTest
 @MainActor
 final class StemsPlayerTests: XCTestCase {
 
+    /// Faixa de áudio de silêncio (WAV 8 kHz, 8 bits, 240 s) inserida nas composições do fixture.
+    /// Composição vazia falha no AVPlayer real (e o StemsPlayer trata a falha); um item falso
+    /// com status fixo é dado como terminado na hora. Com mídia de verdade, nenhum dos dois.
+    nonisolated(unsafe) private static var silentSourceTrack: AVAssetTrack?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        if Self.silentSourceTrack == nil {
+            let url = try Self.writeSilentWAV(seconds: 240)
+            Self.silentSourceTrack = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first
+        }
+    }
+
+    /// Composição com uma faixa de silêncio: o AVPlayer real não descarta o item por falta de mídia.
+    nonisolated static func makeSilentComposition() -> AVMutableComposition {
+        let composition = AVMutableComposition()
+        if let source = silentSourceTrack,
+           let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let range = CMTimeRange(start: .zero, duration: CMTime(seconds: 240, preferredTimescale: 8000))
+            try? track.insertTimeRange(range, of: source, at: .zero)
+        }
+        return composition
+    }
+
+    private static func writeSilentWAV(seconds: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("stems-tests-silence.wav")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let sampleRate: UInt32 = 8000
+        let dataSize = UInt32(seconds) * sampleRate
+        var data = Data()
+        func append<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36) + dataSize)
+        data.append(contentsOf: Array("WAVE".utf8))
+        data.append(contentsOf: Array("fmt ".utf8)); append(UInt32(16))
+        append(UInt16(1)); append(UInt16(1))            // PCM, mono
+        append(sampleRate); append(sampleRate)           // taxa, bytes/s
+        append(UInt16(1)); append(UInt16(8))            // alinhamento, bits
+        data.append(contentsOf: Array("data".utf8)); append(dataSize)
+        data.append(Data(repeating: 0x80, count: Int(dataSize))) // 8 bits sem sinal: 0x80 = silêncio
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
     // MARK: - Helpers
 
     private func makeTrack(id: String = UUID().uuidString, title: String) -> StemsTrack {
@@ -40,6 +85,10 @@ final class StemsPlayerTests: XCTestCase {
         var groups: [StemsManifest.Group] = []
         for (i, name) in groupNames.enumerated() {
             if let compTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                if let source = Self.silentSourceTrack {
+                    let range = CMTimeRange(start: .zero, duration: CMTime(seconds: 240, preferredTimescale: 8000))
+                    try? compTrack.insertTimeRange(range, of: source, at: .zero)
+                }
                 tracks[i] = compTrack
             }
             let stem = StemsManifest.Stem(id: "stem-\(i)", nome: name, faixa: i, db: nil)
@@ -94,7 +143,7 @@ final class StemsPlayerTests: XCTestCase {
         private var stubbedStatus: AVPlayerItem.Status
         private var stubbedError: Error?
 
-        init(asset: AVAsset = AVMutableComposition(), status: AVPlayerItem.Status = .unknown, error: Error? = nil) {
+        init(asset: AVAsset = StemsPlayerTests.makeSilentComposition(), status: AVPlayerItem.Status = .unknown, error: Error? = nil) {
             self.stubbedStatus = status
             self.stubbedError = error
             super.init(asset: asset, automaticallyLoadedAssetKeys: nil)

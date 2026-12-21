@@ -1466,6 +1466,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Estado por faixa zerado ao trocar de música (carregando do zero ou emendando sem pausa).
     private func resetStateForNewTrack(_ track: DriveItem) {
+        #if DEBUG
+        clockFrozenForTesting = false
+        #endif
         restoredArtworkTask?.cancel()
         restoredArtworkTask = nil
         sessionValidationTask?.cancel()
@@ -2723,7 +2726,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             Task { @MainActor in
                 guard let self else { return }
                 let secs = CMTimeGetSeconds(time)
-                if secs.isFinite {
+                #if DEBUG
+                let clockFrozen = self.clockFrozenForTesting
+                #else
+                let clockFrozen = false
+                #endif
+                if secs.isFinite, !clockFrozen {
                     self.currentTime = secs
                     if self.isPlaying,
                        self.stallRecoveryAttempts > 0,
@@ -2885,8 +2893,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         scheduleProactiveTokenRefreshIfNeeded()
     }
 
+    /// Posição simulada pelo teste: o observador periódico (0,5 s) sobrescrevia o valor com a
+    /// posição real do AVPlayer no meio do teste, e as asserções falhavam ao acaso no CI.
+    /// Fica congelada até a próxima troca de faixa.
+    var clockFrozenForTesting = false
+
     func setCurrentTimeForTesting(_ seconds: Double) {
         currentTime = seconds
+        clockFrozenForTesting = true
     }
 
     func setLoadingForTesting(_ loading: Bool) {
