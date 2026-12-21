@@ -100,9 +100,14 @@ final class ChannelMuteState {
         lock.unlock()
     }
 
-    /// Thread de áudio: algum canal ainda não chegou ao alvo (rampa pendente)?
-    static func hasPendingRamp(applied: UnsafeMutablePointer<Float>) -> Bool {
-        (0..<maxChannels).contains { applied[$0] != 1 }
+    /// Thread de áudio: algum canal ativo ainda não chegou ao ganho neutro (rampa pendente)?
+    static func hasPendingRamp(applied: UnsafeMutablePointer<Float>, count: Int = maxChannels) -> Bool {
+        let n = min(max(count, 0), maxChannels)
+        guard n > 0 else { return false }
+        for ch in 0..<n where applied[ch] != 1 {
+            return true
+        }
+        return false
     }
 
     /// Thread de áudio: aplica o ganho `target` ao canal, com rampa linear a partir do
@@ -166,16 +171,32 @@ final class ChannelMuteState {
 
     /// Thread de áudio: limitador suave. Abaixo de 0,8 não mexe; acima, curva até no máximo 1,0
     /// em vez de cortar seco (o corte seco do reforço soava como estalo/distorção).
+    /// Usa checagem de pico via vDSP para sair cedo e aproximação racional de tanh sem alocação.
     static func softLimit(_ samples: UnsafeMutablePointer<Float>, stride: Int, frames: Int) {
+        guard frames > 0, stride > 0 else { return }
         let knee: Float = 0.8
         let room: Float = 1 - knee
+        var peak: Float = 0
+        vDSP_maxmgv(samples, vDSP_Stride(stride), &peak, vDSP_Length(frames))
+        guard peak > knee else { return }
+
+        let invRoom: Float = 1 / room
         var i = 0
         let end = frames * stride
         while i < end {
             let x = samples[i]
             let a = abs(x)
             if a > knee {
-                let y = knee + room * tanh((a - knee) / room)
+                let u = (a - knee) * invRoom
+                let y: Float
+                if u >= 3 {
+                    // Padé [3/2] atinge 1,0 com derivada zero em u = 3; saturar antes evita overflow/NaN.
+                    y = 1
+                } else {
+                    let u2 = u * u
+                    let approx = (u * (27 + u2)) / (27 + 9 * u2)
+                    y = min(1, knee + room * approx)
+                }
                 samples[i] = x < 0 ? -y : y
             }
             i += stride
@@ -207,12 +228,28 @@ final class ChannelMuteState {
         set { lock.lock(); _meteringEnabled = newValue; lock.unlock() }
     }
 
-    /// Lê e devolve os níveis RMS lineares (0...1) dos primeiros `count` canais.
-    func readLevels(count: Int) -> [Float] {
+    /// Copia os níveis RMS lineares (0...1) dos primeiros `count` canais para `destination`,
+    /// redimensionando fora da trava para evitar alocação de heap na seção crítica.
+    func readLevels(into destination: inout [Float], count: Int) {
         let n = min(max(count, 0), Self.maxChannels)
-        lock.lock()
-        defer { lock.unlock() }
-        return (0..<n).map { levels[$0] }
+        if destination.count != n {
+            destination = [Float](repeating: 0, count: n)
+        }
+        guard n > 0 else { return }
+        destination.withUnsafeMutableBufferPointer { dst in
+            guard let base = dst.baseAddress else { return }
+            lock.lock()
+            base.update(from: levels, count: n)
+            lock.unlock()
+        }
+    }
+
+    /// Lê e devolve os níveis RMS lineares (0...1) dos primeiros `count` canais,
+    /// pré-alocando o array fora da trava.
+    func readLevels(count: Int) -> [Float] {
+        var result: [Float] = []
+        readLevels(into: &result, count: count)
+        return result
     }
 
     func resetLevels() {
@@ -226,7 +263,7 @@ enum ChannelMixerTap {
     /// Dados de cada tap. Com "Sem pausa entre faixas" a próxima já tem o tap preparado
     /// enquanto a atual toca: número de canais, rampa e cópia dos controles ficam por tap.
     /// (A rampa no estado compartilhado fazia o prepare da próxima zerar a da atual.)
-    private final class TapContext {
+    final class TapContext {
         let state: ChannelMuteState
         /// Quando verdadeiro, `prepare` já começa nos ganhos/mudos atuais (sem rampa a partir de 100%).
         let primeOnPrepare: Bool
@@ -234,6 +271,8 @@ enum ChannelMixerTap {
         var channelCount = 0
         /// Formato que o código espera (Float32 PCM). Outro formato passa sem mexer.
         var formatOK = false
+        /// Algum canal ativo está fora do ganho neutro 1,0 (evita varrer 32 slots em cada bypass).
+        var hasPendingRamp = false
         var snapshot = ChannelControlSnapshot()
         let targets: UnsafeMutablePointer<Float>
         let applied: UnsafeMutablePointer<Float>
@@ -256,6 +295,26 @@ enum ChannelMixerTap {
             applied.deallocate()
             levels.deallocate()
         }
+
+        /// Inicializa ganhos aplicados no `prepare` e sincroniza `hasPendingRamp` apenas nos canais ativos.
+        func resetAppliedForPrepare(channelCount: Int) {
+            self.channelCount = channelCount
+            snapshot = state.prepareSnapshot(targets: targets)
+            for ch in 0..<ChannelMuteState.maxChannels {
+                applied[ch] = primeOnPrepare ? targets[ch] : 1
+            }
+            hasPendingRamp = primeOnPrepare
+                ? ChannelMuteState.hasPendingRamp(applied: applied, count: channelCount)
+                : false
+        }
+
+        /// Recalcula `hasPendingRamp` a partir dos canais ativos (útil após rampas concluídas).
+        func refreshPendingRamp(activeChannels: Int? = nil) {
+            hasPendingRamp = ChannelMuteState.hasPendingRamp(
+                applied: applied,
+                count: activeChannels ?? channelCount
+            )
+        }
     }
 
     static func makeAudioMix(
@@ -277,14 +336,10 @@ enum ChannelMixerTap {
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 let context = Unmanaged<TapContext>.fromOpaque(storage).takeUnretainedValue()
                 let format = processingFormat.pointee
-                context.channelCount = Int(format.mChannelsPerFrame)
                 context.formatOK = format.mFormatID == kAudioFormatLinearPCM
                     && (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
                     && format.mBitsPerChannel == 32
-                context.snapshot = context.state.prepareSnapshot(targets: context.targets)
-                for ch in 0..<ChannelMuteState.maxChannels {
-                    context.applied[ch] = context.primeOnPrepare ? context.targets[ch] : 1
-                }
+                context.resetAppliedForPrepare(channelCount: Int(format.mChannelsPerFrame))
             },
             unprepare: nil,
             process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
@@ -310,7 +365,7 @@ enum ChannelMixerTap {
                 let levels = context.levels
                 // Rampa pendente: ainda terminando a volta a 100% depois de desmutar.
                 guard snap.mask != 0 || snap.metering || snap.customGain
-                        || ChannelMuteState.hasPendingRamp(applied: applied) else { return }
+                        || context.hasPendingRamp else { return }
 
                 // Quadros que vieram de fato (o buffer pode ter espaço sobrando).
                 let framesOut = Int(numberFramesOut.pointee)
@@ -319,14 +374,22 @@ enum ChannelMixerTap {
                 let buffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
                 if buffers.count > 1 {
                     // Não intercalado: um buffer por canal (formato padrão do tap: Float32)
+                    var anyPending = false
                     for (ch, buf) in buffers.enumerated() where ch < ChannelMuteState.maxChannels {
-                        guard let ptr = buf.mData else { continue }
+                        guard let ptr = buf.mData else {
+                            if applied[ch] != 1 { anyPending = true }
+                            continue
+                        }
                         let count = min(Int(buf.mDataByteSize) / MemoryLayout<Float>.size, framesOut)
-                        guard count > 0 else { continue }
+                        guard count > 0 else {
+                            if applied[ch] != 1 { anyPending = true }
+                            continue
+                        }
                         let samples = ptr.assumingMemoryBound(to: Float.self)
                         let target = targets[ch]
                         let needsLimit = ChannelMuteState.shouldSoftLimit(applied: applied[ch], target: target)
                         ChannelMuteState.applyGain(applied: applied, channel: ch, target: target, samples: samples, stride: 1, frames: count)
+                        if applied[ch] != 1 { anyPending = true }
                         if needsLimit { ChannelMuteState.softLimit(samples, stride: 1, frames: count) }
                         if snap.metering {
                             var rms: Float = 0
@@ -335,6 +398,7 @@ enum ChannelMixerTap {
                             measured = ch + 1
                         }
                     }
+                    context.hasPendingRamp = anyPending
                 } else if let buf = buffers.first, let raw = buf.mData {
                     // Intercalado (Float32)
                     let chCount = max(Int(buf.mNumberChannels), context.channelCount)
@@ -343,10 +407,12 @@ enum ChannelMixerTap {
                     let samples = raw.assumingMemoryBound(to: Float.self)
                     let frames = min(floatCount / chCount, framesOut)
                     guard frames > 0 else { return }
+                    var anyPending = false
                     for ch in 0..<min(chCount, ChannelMuteState.maxChannels) {
                         let target = targets[ch]
                         let needsLimit = ChannelMuteState.shouldSoftLimit(applied: applied[ch], target: target)
                         ChannelMuteState.applyGain(applied: applied, channel: ch, target: target, samples: samples + ch, stride: chCount, frames: frames)
+                        if applied[ch] != 1 { anyPending = true }
                         if needsLimit { ChannelMuteState.softLimit(samples + ch, stride: chCount, frames: frames) }
                         if snap.metering {
                             var rms: Float = 0
@@ -355,6 +421,7 @@ enum ChannelMixerTap {
                             measured = ch + 1
                         }
                     }
+                    context.hasPendingRamp = anyPending
                 }
                 if measured > 0 {
                     context.state.tryPublishLevels(levels, count: measured)

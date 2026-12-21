@@ -147,6 +147,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private var loadingIndicatorTask: Task<Void, Never>?
     private var meteringClients = 0
     private var meterTimer: Timer?
+    /// Buffer reutilizado a 15 Hz na leitura dos níveis RMS para evitar alocações repetidas.
+    @ObservationIgnored private var levelScratch: [Float] = []
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
     /// Cache em memória da leitura da caixa `dec3` por faixa (evita repetir Range requests
     /// no Drive toda vez que a mesma faixa Atmos/E-AC-3 toca).
@@ -1049,14 +1051,15 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     private func pollLevels() {
-        let count = max(channelLabels.count, streamInfo.sourceChannels)
+        let count = min(max(channelLabels.count, streamInfo.sourceChannels), ChannelMuteState.maxChannels)
         guard count > 0 else { return }
-        let raw = muteState.readLevels(count: count)
+        muteState.readLevels(into: &levelScratch, count: count)
         let previous = meter.levels
         var next = previous.count == count ? previous : Array(repeating: 0, count: count)
         for i in 0..<count {
             // RMS linear -> 0...1 numa faixa de 60 dB
-            let db = raw[i] > 0.000_001 ? 20 * log10(raw[i]) : -120
+            let sample = levelScratch[i]
+            let db = sample > 0.000_001 ? 20 * log10(sample) : -120
             let target = isPlaying ? min(max((db + 60) / 60, 0), 1) : 0
             // Sobe rápido, desce devagar (como um VU)
             next[i] = target > next[i] ? target : max(target, next[i] * 0.80)

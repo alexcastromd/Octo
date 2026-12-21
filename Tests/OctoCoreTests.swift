@@ -38,6 +38,36 @@ final class OctoCoreTests: XCTestCase {
         XCTAssertNil(AudioFormatInspector.parseDec3([0x00, 0x00]))
     }
 
+    func testFindDec3TagInMagicCookieAndEdgeCases() {
+        let tag: [UInt8] = [0x64, 0x65, 0x63, 0x33] // "dec3"
+        let atmosPayload: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 16]
+
+        // Tag precedida por cabeçalho de caixa no magic cookie.
+        let cookieWithHeader: [UInt8] = [0x00, 0x00, 0x00, 0x0F] + tag + atmosPayload
+        let offset = AudioFormatInspector.find(tag, in: cookieWithHeader)
+        XCTAssertEqual(offset, 4)
+        if let offset {
+            let extracted = Array(cookieWithHeader[(offset + 4)...])
+            let parsed = AudioFormatInspector.parseDec3(extracted)
+            XCTAssertEqual(parsed?.isJOC, true)
+            XCTAssertEqual(parsed?.complexity, 16)
+        }
+
+        // Tag no início (índice 0) e no fim exato do buffer.
+        XCTAssertEqual(AudioFormatInspector.find(tag, in: tag + [0xAA]), 0)
+        XCTAssertEqual(AudioFormatInspector.find(tag, in: [0x01, 0x02] + tag), 2)
+
+        // Múltiplas ocorrências devolvem a primeira.
+        XCTAssertEqual(AudioFormatInspector.find(tag, in: [0xFF] + tag + [0x00] + tag), 1)
+
+        // Ausente, needle vazia, haystack vazio ou needle maior que haystack.
+        XCTAssertNil(AudioFormatInspector.find(tag, in: [0x64, 0x65, 0x63, 0x34, 0x00]))
+        XCTAssertNil(AudioFormatInspector.find([], in: cookieWithHeader))
+        XCTAssertNil(AudioFormatInspector.find([], in: []))
+        XCTAssertNil(AudioFormatInspector.find(tag, in: []))
+        XCTAssertNil(AudioFormatInspector.find(tag, in: [0x64, 0x65, 0x63]))
+    }
+
     // MP4 mínimo em memória: ftyp + moov › trak › mdia › minf › stbl › stsd › ec-3 › dec3.
     private func mp4Box(_ type: String, _ body: [UInt8]) -> [UInt8] {
         let size = body.count + 8

@@ -116,6 +116,174 @@ final class ChannelMixerTapTests: XCTestCase {
         }
     }
 
+    func testSoftLimitPreservesKneeApproximatesTanhAndBoundsExtremes() {
+        // Todos <= 0.8: saída rápida via vDSP_maxmgv preserva exatamente as amostras.
+        var belowKnee: [Float] = [-0.8, -0.5, -0.1, 0.0, 0.25, 0.7999, 0.8]
+        let belowExpected = belowKnee
+        belowKnee.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: buf.count)
+        }
+        XCTAssertEqual(belowKnee, belowExpected)
+
+        // Contíguo com amostras abaixo, dentro do joelho e extremas.
+        var contiguous: [Float] = [
+            -0.8, 0.0, 0.75, 0.8,
+            0.85, 0.95, 1.0, 1.2, -1.1, 1.4, 5.0, -5.0,
+            Float.greatestFiniteMagnitude, -Float.greatestFiniteMagnitude,
+            .infinity, -.infinity
+        ]
+        let original = contiguous
+        contiguous.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: buf.count)
+        }
+
+        // Abaixo/no joelho: inalterado.
+        for i in 0..<4 {
+            XCTAssertEqual(contiguous[i], original[i])
+        }
+        // Acima do joelho: próximo de knee + room * tanh((|x| - knee) / room) e limitado a 1.0.
+        let knee: Float = 0.8
+        let room: Float = 1 - knee
+        for i in 4..<12 {
+            let x = original[i]
+            let ref = (x < 0 ? -1 : 1) * (knee + room * tanh((abs(x) - knee) / room))
+            XCTAssertEqual(contiguous[i], ref, accuracy: 0.006, "Aproximação divergente para x=\(x)")
+            XCTAssertLessThanOrEqual(abs(contiguous[i]), 1.0)
+        }
+        // Extremos positivos/negativos e infinito: sem NaN e exatamente em +-1.0.
+        XCTAssertEqual(contiguous[12], 1.0)
+        XCTAssertEqual(contiguous[13], -1.0)
+        XCTAssertEqual(contiguous[14], 1.0)
+        XCTAssertEqual(contiguous[15], -1.0)
+        for sample in contiguous {
+            XCTAssertFalse(sample.isNaN)
+            XCTAssertTrue(sample.isFinite)
+            XCTAssertLessThanOrEqual(abs(sample), 1.0)
+        }
+
+        // Intercalado (stride: 2): canal 0 <= 0.8 não é alterado mesmo com canal 1 > 0.8;
+        // limitar canal 1 não afeta o canal 0.
+        var interleaved: [Float] = [0.6, 1.5, -0.8, -2.0, 0.4, 0.95]
+        interleaved.withUnsafeMutableBufferPointer { buf in
+            let base = buf.baseAddress!
+            ChannelMuteState.softLimit(base, stride: 2, frames: 3)
+            XCTAssertEqual(base[0], 0.6)
+            XCTAssertEqual(base[2], -0.8)
+            XCTAssertEqual(base[4], 0.4)
+            XCTAssertEqual(base[1], 1.5)
+
+            ChannelMuteState.softLimit(base + 1, stride: 2, frames: 3)
+        }
+        XCTAssertEqual(interleaved[0], 0.6)
+        XCTAssertEqual(interleaved[2], -0.8)
+        XCTAssertEqual(interleaved[4], 0.4)
+        XCTAssertLessThanOrEqual(abs(interleaved[1]), 1.0)
+        XCTAssertLessThanOrEqual(abs(interleaved[3]), 1.0)
+        XCTAssertLessThanOrEqual(abs(interleaved[5]), 1.0)
+        XCTAssertGreaterThan(interleaved[5], 0.8)
+
+        // Buffer vazio (frames == 0) não falha.
+        var single: [Float] = [2.0]
+        single.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: 0)
+        }
+        XCTAssertEqual(single[0], 2.0)
+    }
+
+    // MARK: - Pending ramp tracking
+
+    func testHasPendingRampBoundedAndTapContextTransitions() {
+        let applied = UnsafeMutablePointer<Float>.allocate(capacity: ChannelMuteState.maxChannels)
+        applied.initialize(repeating: 1, count: ChannelMuteState.maxChannels)
+        defer { applied.deallocate() }
+
+        XCTAssertFalse(ChannelMuteState.hasPendingRamp(applied: applied, count: 6))
+
+        // Canal 5 fora de 1.0 não conta quando apenas 2 canais estão ativos.
+        applied[5] = 0
+        XCTAssertFalse(ChannelMuteState.hasPendingRamp(applied: applied, count: 0))
+        XCTAssertFalse(ChannelMuteState.hasPendingRamp(applied: applied, count: -1))
+        XCTAssertFalse(ChannelMuteState.hasPendingRamp(applied: applied, count: 2))
+        XCTAssertTrue(ChannelMuteState.hasPendingRamp(applied: applied, count: 6))
+        XCTAssertTrue(ChannelMuteState.hasPendingRamp(applied: applied, count: ChannelMuteState.maxChannels + 10))
+
+        // TapContext sem primeOnPrepare inicia sempre em 1.0 sem rampa pendente.
+        let state = ChannelMuteState()
+        state.mask = UInt32(1) << 1
+        let unprimed = ChannelMixerTap.TapContext(state: state, primeOnPrepare: false)
+        unprimed.resetAppliedForPrepare(channelCount: 6)
+        XCTAssertFalse(unprimed.hasPendingRamp)
+        XCTAssertEqual(unprimed.applied[1], 1.0)
+
+        // TapContext com primeOnPrepare = true marca rampa pendente se canal ativo estiver mudo.
+        let primed = ChannelMixerTap.TapContext(state: state, primeOnPrepare: true)
+        primed.resetAppliedForPrepare(channelCount: 6)
+        XCTAssertTrue(primed.hasPendingRamp)
+        XCTAssertEqual(primed.applied[1], 0.0)
+
+        // Com channelCount == 0, não marca rampa pendente mesmo com primeOnPrepare = true.
+        primed.resetAppliedForPrepare(channelCount: 0)
+        XCTAssertFalse(primed.hasPendingRamp)
+
+        // Quando canal mudo está fora dos canais ativos (ch 5 em estéreo), não marca rampa pendente.
+        state.mask = UInt32(1) << 5
+        primed.resetAppliedForPrepare(channelCount: 2)
+        XCTAssertFalse(primed.hasPendingRamp)
+
+        // Ao desmutar e concluir a rampa de volta para 1.0, hasPendingRamp volta para false.
+        state.mask = UInt32(1) << 1
+        primed.resetAppliedForPrepare(channelCount: 4)
+        XCTAssertTrue(primed.hasPendingRamp)
+        var samples = [Float](repeating: 0.5, count: 16)
+        samples.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.applyGain(
+                applied: primed.applied,
+                channel: 1,
+                target: 1.0,
+                samples: buf.baseAddress!,
+                stride: 1,
+                frames: buf.count
+            )
+        }
+        primed.refreshPendingRamp()
+        XCTAssertFalse(primed.hasPendingRamp)
+    }
+
+    // MARK: - readLevels buffer reuse
+
+    func testReadLevelsFillsCallerBufferAndClampsCount() {
+        let state = ChannelMuteState()
+        let firstBatch: [Float] = [0.1, 0.25, 0.5, 0.75]
+        firstBatch.withUnsafeBufferPointer { buf in
+            state.tryPublishLevels(buf.baseAddress!, count: buf.count)
+        }
+
+        var scratch: [Float] = []
+        state.readLevels(into: &scratch, count: 4)
+        XCTAssertEqual(scratch, firstBatch)
+        XCTAssertEqual(state.readLevels(count: 4), firstBatch)
+
+        // Reutiliza o mesmo buffer scratch numa nova leitura.
+        let secondBatch: [Float] = [0.9, 0.4, 0.2, 0.05]
+        secondBatch.withUnsafeBufferPointer { buf in
+            state.tryPublishLevels(buf.baseAddress!, count: buf.count)
+        }
+        state.readLevels(into: &scratch, count: 4)
+        XCTAssertEqual(scratch, secondBatch)
+
+        // Limites: count <= 0 esvazia; count > maxChannels limita a maxChannels.
+        state.readLevels(into: &scratch, count: 0)
+        XCTAssertTrue(scratch.isEmpty)
+        state.readLevels(into: &scratch, count: -5)
+        XCTAssertTrue(scratch.isEmpty)
+        XCTAssertTrue(state.readLevels(count: 0).isEmpty)
+
+        state.readLevels(into: &scratch, count: ChannelMuteState.maxChannels + 12)
+        XCTAssertEqual(scratch.count, ChannelMuteState.maxChannels)
+        XCTAssertEqual(scratch[0], 0.9, accuracy: 0.0001)
+        XCTAssertEqual(scratch[ChannelMuteState.maxChannels - 1], 0.0, accuracy: 0.0001)
+    }
+
     // MARK: - Per-tap prepareSnapshot (sem flag compartilhada)
 
     func testPrepareSnapshotIsConsistentAcrossConcurrentTaps() {
