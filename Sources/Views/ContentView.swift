@@ -91,7 +91,9 @@ struct ContentView: View {
                 StemsPlayerView()
             }
             .playerZoomCover(playerZoom)
-            .octoDarkPlayer()
+            // Igual ao "Tocando agora": só o fundo "Simples" segue o modo do sistema.
+            .octoDarkPlayer((PlayerBackgroundStyle(rawValue: playerBackgroundRaw) ?? .blur) != .plain)
+            .overlay(alignment: .top) { ImportNoticeBanner() }
         }
         .fullScreenCover(isPresented: $showNowPlaying) {
             NavigationStack {
