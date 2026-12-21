@@ -921,12 +921,15 @@ struct AlbumDetailView: View {
     @State private var confirmRemoveFromAlbum = false
     @AppStorage("libraryShowFileNames") private var showFileNames = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     /// "Editar": escolher várias faixas e agir sobre elas de uma vez.
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
     @State private var batchAction: BatchAction?
     @State private var confirmDelete = false
+    @State private var loadedTint: UIColor?
+    @State private var loadedTintFilename: String?
 
     private enum BatchAction: String, Identifiable {
         case move, versions, edit
@@ -949,6 +952,10 @@ struct AlbumDetailView: View {
 
     var body: some View {
         let album = liveAlbum
+        let rawTint = offline.cachedArtworkTint(for: album.artworkFilename)
+            ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
+        let tint = ArtworkTint.panelColor(rawTint)
+        let onTint = tint != nil
         List {
             Section {
                 VStack(spacing: 12) {
@@ -959,7 +966,7 @@ struct AlbumDetailView: View {
                         symbolName: "square.stack.fill"
                     )
                     .frame(width: 250, height: 250)
-                    .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
+                    .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
 
                     VStack(spacing: 2) {
                         Text(album.title)
@@ -967,22 +974,22 @@ struct AlbumDetailView: View {
                             .multilineTextAlignment(.center)
                         Text(album.artist)
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(onTint ? Color.white.opacity(0.75) : Color.secondary)
                         if let meta = Self.metaLine(album) {
                             Text(meta)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(onTint ? Color.white.opacity(0.6) : Color.secondary)
                                 .padding(.top, 2)
                         }
                     }
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(onTint ? Color.white : Color.primary)
 
                     OctoGlassContainer(spacing: 12) {
                         HStack(spacing: 12) {
-                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: .primary) {
+                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: onTint ? Color.white : Color.primary) {
                                 Task { await player.playInOrder(list: album.tracks) }
                             }
-                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: .primary) {
+                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: onTint ? Color.white : Color.primary) {
                                 Task { await player.playShuffled(list: album.tracks) }
                             }
                         }
@@ -992,6 +999,7 @@ struct AlbumDetailView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
+                .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
                 .listRowSeparator(.hidden)
             }
 
@@ -1018,7 +1026,7 @@ struct AlbumDetailView: View {
                                 } else if isCurrent && isTrackPlaying {
                                     Image(systemName: "waveform")
                                         .font(.subheadline)
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(onTint ? Color.white : Color.accentColor)
                                         .symbolEffect(.variableColor.iterative)
                                 } else {
                                     Text("\(track.trackNumber ?? (idx + 1))")
@@ -1031,7 +1039,7 @@ struct AlbumDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(showFileNames ? track.name : track.displayTitle)
                                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                                    .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                                    .foregroundStyle(isCurrent ? (onTint ? Color.white : Color.accentColor) : .primary)
                                     .lineLimit(1)
 
                                 if let twin = offline.twinLabel(for: track) {
@@ -1074,7 +1082,8 @@ struct AlbumDetailView: View {
                             .tint(.gray)
                         }
                     }
-                    .listRowBackground(isChosen ? Color.accentColor.opacity(0.10) : nil)
+                    .listRowBackground(isChosen ? (onTint ? Color.white.opacity(0.14) : Color.accentColor.opacity(0.10)) : (onTint ? Color.clear : Color(.systemBackground)))
+                    .listRowSeparatorTint(onTint ? Color.white.opacity(0.16) : nil)
                 }
             }
             .listSectionSeparator(.hidden, edges: .top)
@@ -1083,9 +1092,33 @@ struct AlbumDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
+                .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .task(id: album.artworkFilename) {
+            let filename = album.artworkFilename
+            let tint = await offline.loadArtworkTint(for: filename)
+            guard !Task.isCancelled else { return }
+            loadedTint = tint
+            loadedTintFilename = filename
+        }
+        .environment(\.colorScheme, onTint ? .dark : colorScheme)
+        .background {
+            Group {
+                if let tint {
+                    ZStack {
+                        tint
+                        LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
+                    }
+                } else {
+                    Color(.systemBackground)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar, .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)
