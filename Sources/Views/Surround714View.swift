@@ -119,10 +119,6 @@ struct Surround714View: View {
         .accessibilityLabel("Mostrar e ordenar")
     }
 
-    private var subtitle: String {
-        "\(grouping.rawValue) · \(sort == .recent ? "Recentes" : "A–Z")"
-    }
-
     private var isEmpty: Bool {
         offline.stemsTracks.isEmpty
     }
@@ -194,20 +190,19 @@ struct Surround714View: View {
             }
             .navigationTitle("Estúdio")
             .toolbar {
-                // O título segue no `navigationTitle` (botão voltar, VoiceOver); aqui só a letra dele.
+                // Só o título grande muda de letra. O pequeno, ao rolar, é o do sistema: com um próprio
+                // aqui ele ficava sempre visível e o nome aparecia duas vezes.
                 ToolbarItem(placement: .largeTitle) {
                     Text("Estúdio")
                         .font(StudioTheme.titleFont)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ToolbarItem(placement: .title) {
-                    Text("Estúdio").font(StudioTheme.inlineTitleFont)
-                }
                 if !isEmpty {
                     ToolbarItem(placement: .topBarTrailing) { filterMenu }
                 }
             }
-            .navigationSubtitle(isEmpty ? "" : subtitle)
+            // Sem a faixa com borda marcada no topo: o conteúdo só esmaece sob a barra.
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
         .onChange(of: studioListKey, initial: true) { _, _ in
             refreshStudioLists()

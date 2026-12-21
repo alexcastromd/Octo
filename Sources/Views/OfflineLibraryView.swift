@@ -305,6 +305,7 @@ struct OfflineLibraryView: View {
             }
         }
         .navigationTitle(fixedMode?.rawValue ?? "Biblioteca")
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .trackActionSheets($trackActions)
         .confirmDeleteTrack($pendingDelete)
         .sheet(isPresented: $showBatchEdit) {
@@ -958,8 +959,7 @@ struct AlbumDetailView: View {
         let album = liveAlbum
         let rawTint = offline.cachedArtworkTint(for: album.artworkFilename)
             ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
-        let tint = ArtworkTint.panelColor(rawTint)
-        let onTint = tint != nil
+        let tint = ArtworkTint.pageColor(rawTint, in: colorScheme)
         List {
             Section {
                 VStack(spacing: 12) {
@@ -970,7 +970,7 @@ struct AlbumDetailView: View {
                         symbolName: "square.stack.fill"
                     )
                     .frame(width: 250, height: 250)
-                    .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
+                    .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
 
                     VStack(spacing: 2) {
                         Text(album.title)
@@ -978,22 +978,22 @@ struct AlbumDetailView: View {
                             .multilineTextAlignment(.center)
                         Text(album.artist)
                             .font(.title3)
-                            .foregroundStyle(onTint ? Color.white.opacity(0.75) : Color.secondary)
+                            .foregroundStyle(.secondary)
                         if let meta = Self.metaLine(album) {
                             Text(meta)
                                 .font(.footnote)
-                                .foregroundStyle(onTint ? Color.white.opacity(0.6) : Color.secondary)
+                                .foregroundStyle(.secondary)
                                 .padding(.top, 2)
                         }
                     }
-                    .foregroundStyle(onTint ? Color.white : Color.primary)
+                    .foregroundStyle(.primary)
 
                     OctoGlassContainer(spacing: 12) {
                         HStack(spacing: 12) {
-                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: onTint ? Color.white : Color.primary) {
+                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: .primary) {
                                 Task { await player.playInOrder(list: album.tracks) }
                             }
-                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: onTint ? Color.white : Color.primary) {
+                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: .primary) {
                                 Task { await player.playShuffled(list: album.tracks) }
                             }
                         }
@@ -1003,7 +1003,7 @@ struct AlbumDetailView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
-                .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
 
@@ -1030,7 +1030,7 @@ struct AlbumDetailView: View {
                                 } else if isCurrent && isTrackPlaying {
                                     Image(systemName: "waveform")
                                         .font(.subheadline)
-                                        .foregroundStyle(onTint ? Color.white : Color.accentColor)
+                                        .foregroundStyle(.primary)
                                         .symbolEffect(.variableColor.iterative)
                                 } else {
                                     Text("\(track.trackNumber ?? (idx + 1))")
@@ -1043,7 +1043,7 @@ struct AlbumDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(showFileNames ? track.name : track.displayTitle)
                                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                                    .foregroundStyle(isCurrent ? (onTint ? Color.white : Color.accentColor) : .primary)
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
 
                                 if let twin = offline.twinLabel(for: track) {
@@ -1086,8 +1086,7 @@ struct AlbumDetailView: View {
                             .tint(.gray)
                         }
                     }
-                    .listRowBackground(isChosen ? (onTint ? Color.white.opacity(0.14) : Color.accentColor.opacity(0.10)) : (onTint ? Color.clear : Color(.systemBackground)))
-                    .listRowSeparatorTint(onTint ? Color.white.opacity(0.16) : nil)
+                    .listRowBackground(isChosen ? Color.accentColor.opacity(0.10) : Color.clear)
                 }
             }
             .listSectionSeparator(.hidden, edges: .top)
@@ -1096,7 +1095,7 @@ struct AlbumDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
-                .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
@@ -1108,9 +1107,7 @@ struct AlbumDetailView: View {
             loadedTint = tint
             loadedTintFilename = filename
         }
-        .environment(\.colorScheme, onTint ? .dark : colorScheme)
         .background { AlbumTintBackground(tint: tint) }
-        .darkScreen(onTint)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)

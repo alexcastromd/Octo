@@ -28,19 +28,19 @@ struct AlbumHeaderButton: View {
     }
 }
 
-/// Fundo da página de álbum: a cor da capa, escurecendo para baixo (ou o fundo do sistema sem capa).
+/// Fundo da página de álbum: um toque da cor da capa no topo, que some no fundo do sistema.
 struct AlbumTintBackground: View {
     let tint: Color?
 
     var body: some View {
-        Group {
+        ZStack {
+            Color(.systemBackground)
             if let tint {
-                ZStack {
-                    tint
-                    LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
-                }
-            } else {
-                Color(.systemBackground)
+                LinearGradient(
+                    stops: [.init(color: tint, location: 0), .init(color: tint.opacity(0), location: 0.7)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
         }
         .ignoresSafeArea()

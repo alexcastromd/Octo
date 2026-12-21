@@ -4,7 +4,6 @@ import SwiftUI
 /// fundo e componentes são os mesmos da Biblioteca.
 enum StudioTheme {
     static let titleFont = Font.system(.largeTitle, design: .monospaced, weight: .bold)
-    static let inlineTitleFont = Font.system(.headline, design: .monospaced, weight: .semibold)
 }
 
 /// Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca.
@@ -60,8 +59,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
         let album = liveAlbum(offline)
         let rawTint = offline.cachedArtworkTint(for: album.artworkFilename)
             ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
-        let tint = ArtworkTint.panelColor(rawTint)
-        let onTint = tint != nil
+        let tint = ArtworkTint.pageColor(rawTint, in: colorScheme)
         List {
             Section {
                 VStack(spacing: 12) {
@@ -72,7 +70,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                         symbolName: "square.stack.fill"
                     )
                     .frame(width: 250, height: 250)
-                    .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
+                    .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
 
                     VStack(spacing: 4) {
                         Text(album.title)
@@ -80,18 +78,18 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                             .multilineTextAlignment(.center)
                         Text(album.artist)
                             .font(.title3)
-                            .foregroundStyle(onTint ? Color.white.opacity(0.75) : Color.secondary)
+                            .foregroundStyle(.secondary)
                         StudioBadge(style: badge)
                             .padding(.top, 2)
                     }
-                    .foregroundStyle(onTint ? Color.white : Color.primary)
+                    .foregroundStyle(.primary)
 
                     OctoGlassContainer(spacing: 12) {
                         HStack(spacing: 12) {
-                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: onTint ? Color.white : Color.primary) {
+                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: .primary) {
                                 if let first = album.items.first { onPlay(first, album.items) }
                             }
-                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: onTint ? Color.white : Color.primary) {
+                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: .primary) {
                                 let shuffled = album.items.shuffled()
                                 if let first = shuffled.first { onPlay(first, shuffled) }
                             }
@@ -149,7 +147,6 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                         }
                     }
                     .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(onTint ? Color.white.opacity(0.16) : nil)
                 }
             }
             .listSectionSeparator(.hidden, edges: .top)
@@ -170,9 +167,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
             loadedTint = tint
             loadedTintFilename = filename
         }
-        .environment(\.colorScheme, onTint ? .dark : colorScheme)
         .background { AlbumTintBackground(tint: tint) }
-        .darkScreen(onTint)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

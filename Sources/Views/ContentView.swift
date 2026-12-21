@@ -25,8 +25,6 @@ struct ContentView: View {
     @State private var miniIsCompact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    /// Telas abertas com fundo escuro (álbum pintado com a cor da capa), mesmo com o app no modo claro.
-    @State private var backdrop = ScreenBackdrop()
     @State private var statusBar = PlayerStatusBar()
     @State private var selectedTab = 0
     /// Aba pedida por um atalho ("Abrir o Estúdio"), lida ao abrir e quando muda.
@@ -57,12 +55,6 @@ struct ContentView: View {
         .modifier(PlayerTabAccessoryModifier(isEnabled: hasActiveTrack) { accessory })
         .tabBarMinimizeBehavior(.onScrollDown)
         .accessibilityHidden(playerSettled)
-    }
-
-    /// Aparência do que está atrás do mini player. O vidro do sistema a descobre sozinho; o cartão da
-    /// transição precisa ser avisado, senão nasce claro (e com texto preto) sobre um álbum escuro.
-    private var backdropScheme: ColorScheme {
-        backdrop.isDark ? .dark : colorScheme
     }
 
     private func presentPlayer(_ kind: FullPlayerKind) {
@@ -181,7 +173,6 @@ struct ContentView: View {
 
     var body: some View {
         tabs
-            .environment(backdrop)
             .onAppear(perform: openPendingTab)
             .onChange(of: pendingTab) { _, _ in openPendingTab() }
             // Player de tela cheia por cima das abas: expande direto do mini player sem dar zoom out no fundo.
@@ -193,7 +184,7 @@ struct ContentView: View {
                         isClosing: playerClosing,
                         isResting: playerSettled,
                         isOpening: playerMorphing && !playerClosing,
-                        backdropScheme: backdropScheme,
+                        backdropScheme: colorScheme,
                         miniFrame: miniFrame,
                         onDragBegan: {
                             guard !playerClosing else { return }

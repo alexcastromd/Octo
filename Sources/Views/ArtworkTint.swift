@@ -74,6 +74,17 @@ enum ArtworkTint {
         return UIColor(hue: h, saturation: min(1, s * 1.15 + 0.05), brightness: min(max(b, 0.38), 0.86), alpha: 1)
     }
 
+    /// Toque da cor da capa no topo da página do álbum: quase branco no modo claro, quase preto no
+    /// escuro. O texto continua na cor do sistema, e álbuns claros e escuros ficam com o mesmo peso.
+    static func pageColor(_ ui: UIColor?, in scheme: ColorScheme) -> Color? {
+        guard let ui else { return nil }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return scheme == .dark
+            ? Color(uiColor: UIColor(hue: h, saturation: s * 0.42, brightness: 0.21, alpha: 1))
+            : Color(uiColor: UIColor(hue: h, saturation: s * 0.14, brightness: 0.97, alpha: 1))
+    }
+
     /// Cor da capa escurecida o bastante para texto branco por cima (matiz da capa, brilho até 42%).
     static func panelColor(_ ui: UIColor?) -> Color? {
         guard let ui else { return nil }
