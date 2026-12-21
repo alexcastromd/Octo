@@ -133,7 +133,7 @@ final class TrackCancellationTests: XCTestCase {
         }
 
         let task1 = Task {
-            try await AudioPlayerManager.cachedDolbyFile(
+            try await DriveStreamSource.cachedDolbyFile(
                 for: makeTrack("track-1"),
                 from: URL(string: "https://example.invalid/track-1.ec3")!,
                 token: "test-token",
@@ -145,7 +145,7 @@ final class TrackCancellationTests: XCTestCase {
         task1.cancel()
 
         let task2 = Task {
-            try await AudioPlayerManager.cachedDolbyFile(
+            try await DriveStreamSource.cachedDolbyFile(
                 for: makeTrack("track-2"),
                 from: URL(string: "https://example.invalid/track-2.ec3")!,
                 token: "test-token",
@@ -157,7 +157,7 @@ final class TrackCancellationTests: XCTestCase {
         task2.cancel()
 
         let task3 = Task {
-            try await AudioPlayerManager.cachedDolbyFile(
+            try await DriveStreamSource.cachedDolbyFile(
                 for: makeTrack("track-3"),
                 from: URL(string: "https://example.invalid/track-3.ec3")!,
                 token: "test-token",

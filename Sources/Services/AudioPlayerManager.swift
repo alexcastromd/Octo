@@ -54,11 +54,16 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private(set) var duration: Double = 0
     private(set) var streamInfo = AudioStreamInfo()
     private(set) var channelLabels: [String] = []
-    private(set) var mutedChannels: Set<Int> = []
+    /// Mudo, volume, solo e predefinição por canal: as regras ficam em `ChannelMix`
+    /// (testadas à parte); aqui o estado é levado ao tap de áudio.
+    private(set) var mix = ChannelMix() {
+        didSet { scheduleGaplessRevalidation() }
+    }
+    var mutedChannels: Set<Int> { mix.muted }
     /// Nível de cada canal: objeto separado para não redesenhar o app inteiro a cada atualização.
     let meter = ChannelMeter()
     /// Volume de cada canal no mixer (0...1). Canal ausente = 100%.
-    private(set) var channelGains: [Int: Float] = [:]
+    var channelGains: [Int: Float] { mix.gains }
     /// A/B: quando falso, o iOS não espacializa (o 7.1 vira estéreo comum).
     private(set) var spatialAllowed: Bool = true
     /// Verdadeiro quando o app desligou o Spatial sozinho porque mudo/ganho por canal
@@ -103,9 +108,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     static func boostGain(db: Int) -> Float { db <= 0 ? 1 : Float(pow(10, Double(db) / 20)) }
     /// Predefinição aplicada (some ao mexer num canal à mão). Com "Manter ao trocar de faixa",
     /// é ela que vale na próxima faixa: "Só alturas" continua certo numa faixa com mais canais.
-    private(set) var activePreset: ChannelPreset? {
-        didSet { scheduleGaplessRevalidation() }
-    }
+    var activePreset: ChannelPreset? { mix.activePreset }
     var errorMessage: String?
 
     /// Ajustes → Som. Ligado por padrão.
@@ -201,11 +204,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// em vez de criar um segundo AVPlayer tocando por cima do novo.
     private var loadGeneration = 0
     /// Mixer guardado para as próximas faixas (por nome de canal).
-    private var savedMix = SavedChannelMix() {
-        didSet { scheduleGaplessRevalidation() }
-    }
-    /// Canal em que o usuário usou o gesto de solo (nil = não está em solo).
-    private var soloChannel: Int?
     /// A faixa nova espera o mixer guardado ser aplicado antes de tocar
     /// (senão o canal mudo "vazava" por um instante no começo).
     private var playAfterMixApplied = false
@@ -369,7 +367,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             && mutedChannels.isEmpty
             && channelGains.isEmpty
             && activePreset == nil
-            && !(keepMixerBetweenTracks && !savedMix.isEmpty)
+            && !(keepMixerBetweenTracks && !mix.remembered.isEmpty)
     }
 
     /// Prepara a próxima faixa (só arquivos no iPhone) e põe na fila do player, já com o
@@ -576,15 +574,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     // MARK: - Última sessão (reabrir o app onde parou)
 
-    private static let sessionKey = "playerSession.v1"
-
-    private struct SavedSession: Codable {
-        var queue: [DriveItem]
-        var originalQueue: [DriveItem]
-        var index: Int
-        var time: Double
-        var shuffled: Bool
-    }
+    @ObservationIgnored private let sessionStore = PlaybackSessionStore()
 
     /// Guarda fila, faixa e posição. Chamado ao pausar, ao trocar de faixa e quando o app
     /// vai para o segundo plano.
@@ -594,16 +584,13 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         let savedTime = livePlaybackTime()
         // Filas enormes (biblioteca inteira): guarda só um trecho em volta da faixa atual.
         let snapshot = playback.sessionSnapshot(currentID: current.id)
-        let session = SavedSession(
+        sessionStore.save(PlaybackSession(
             queue: snapshot.items,
             originalQueue: snapshot.original,
             index: snapshot.index,
             time: savedTime,
             shuffled: isShuffled
-        )
-        if let data = try? JSONEncoder().encode(session) {
-            UserDefaults.standard.set(data, forKey: Self.sessionKey)
-        }
+        ))
     }
 
     /// Mostra a última faixa no mini player, pausada. Não abre o áudio aqui: ativar a sessão
@@ -613,10 +600,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// importações locais e carrega a capa de forma assíncrona após o primeiro frame.
     func restoreSession() {
         guard currentTrack == nil, queue.isEmpty,
-              let data = UserDefaults.standard.data(forKey: Self.sessionKey),
-              let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
-              saved.queue.indices.contains(saved.index) else { return }
-        let track = saved.queue[saved.index]
+              let saved = sessionStore.load(),
+              let track = saved.currentTrack else { return }
 
         playback.restore(items: saved.queue, original: saved.originalQueue, index: saved.index, isShuffled: saved.shuffled)
         currentTrack = track
@@ -941,11 +926,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Limpa apenas as edições por canal (mantendo o volume geral/master) ao religar o Espacial em Atmos/E-AC-3.
     private func clearChannelEditsForSpatial() {
-        activePreset = nil
-        soloChannel = nil
-        savedMix = SavedChannelMix()
-        mutedChannels.removeAll()
-        channelGains.removeAll()
+        mix.clearForSpatial()
         muteState.mask = 0
         muteState.setSoloMakeup(1)
         muteState.resetGains()
@@ -1010,13 +991,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     // MARK: - Volume por canal (mixer)
 
     func setGain(_ value: Float, channel: Int, remember: Bool = true) {
-        activePreset = nil
-        let clamped = min(max(value, 0), 1)
-        if clamped >= 0.999 {
-            channelGains.removeValue(forKey: channel)
-        } else {
-            channelGains[channel] = clamped
-        }
+        let clamped = mix.setGain(value, channel: channel)
         muteState.setGain(clamped, channel: channel)
         updateAudioMix()
         if remember {
@@ -1026,12 +1001,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Volta todos os canais a 100% e sem mudo.
     func resetMixer() {
-        activePreset = nil
-        soloChannel = nil
-        savedMix = SavedChannelMix()
-        channelGains.removeAll()
+        mix.reset()
         muteState.resetGains()
-        mutedChannels.removeAll()
         applyChannelMuteMask()
     }
 
@@ -1235,29 +1206,14 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     func toggleMute(channel: Int) {
-        activePreset = nil
-        soloChannel = nil
-        if mutedChannels.contains(channel) {
-            mutedChannels.remove(channel)
-        } else {
-            mutedChannels.insert(channel)
-        }
+        mix.toggleMute(channel)
         applyChannelMuteMask()
         rememberMix()
     }
 
     func solo(channel: Int) {
-        activePreset = nil
         let total = max(channelLabels.count, streamInfo.sourceChannels)
-        guard total > 1 else { return }
-        let allExcept = Set((0..<total).filter { $0 != channel })
-        if mutedChannels == allExcept {
-            mutedChannels.removeAll()
-            soloChannel = nil
-        } else {
-            mutedChannels = allExcept
-            soloChannel = channel
-        }
+        guard mix.solo(channel, totalChannels: total) else { return }
         applyChannelMuteMask()
         rememberMix()
     }
@@ -1266,20 +1222,23 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Aplica uma predefinição (mudos e volumes pelo nome do canal) na faixa atual.
     func applyPreset(_ preset: ChannelPreset) {
-        soloChannel = nil
+        mix.soloChannel = nil
         applyPresetToCurrentChannels(preset)
         rememberMix()
         // Depois de rememberMix: a predefinição continua valendo nas próximas faixas.
-        activePreset = preset
+        mix.activePreset = preset
     }
 
     private func applyPresetToCurrentChannels(_ preset: ChannelPreset, primeOnPrepare: Bool = false) {
-        let mix = preset.apply(to: channelLabels)
-        mutedChannels = mix.muted
-        channelGains = mix.gains
+        mix.apply(preset, to: channelLabels)
+        pushChannelGainsToTap()
+        applyChannelMuteMask(primeOnPrepare: primeOnPrepare)
+    }
+
+    /// Leva os volumes por canal de `mix` ao tap de áudio (zera e regrava todos).
+    private func pushChannelGainsToTap() {
         muteState.resetGains()
         for (ch, g) in mix.gains { muteState.setGain(g, channel: ch) }
-        applyChannelMuteMask(primeOnPrepare: primeOnPrepare)
     }
 
     /// Guarda o mixer atual como predefinição do usuário.
@@ -1290,13 +1249,13 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             labels: channelLabels, muted: mutedChannels, gains: channelGains
         )
         (presetStore ?? ChannelPresetStore.shared).add(preset)
-        activePreset = preset
+        mix.activePreset = preset
     }
 
     /// Guarda o mixer atual por nome de canal (para as próximas faixas).
     private func rememberMix() {
-        guard keepMixerBetweenTracks, !channelLabels.isEmpty else { return }
-        savedMix = SavedChannelMix.capture(labels: channelLabels, muted: mutedChannels, gains: channelGains, soloChannel: soloChannel)
+        guard keepMixerBetweenTracks else { return }
+        mix.remember(labels: channelLabels)
     }
 
     /// Reaplica o mixer guardado nos canais da faixa atual (chamado quando eles são lidos).
@@ -1306,14 +1265,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             applyPresetToCurrentChannels(preset, primeOnPrepare: true)
             return
         }
-        guard keepMixerBetweenTracks, !savedMix.isEmpty, !channelLabels.isEmpty else { return }
-        let mix = savedMix.apply(to: channelLabels)
-        guard !mix.muted.isEmpty || !mix.gains.isEmpty else { return }
-        if let solo = savedMix.soloLabel, let idx = channelLabels.firstIndex(of: solo) { soloChannel = idx }
-        mutedChannels = mix.muted
-        channelGains = mix.gains
-        muteState.resetGains()
-        for (ch, g) in mix.gains { muteState.setGain(g, channel: ch) }
+        guard keepMixerBetweenTracks, mix.applyRemembered(to: channelLabels) else { return }
+        pushChannelGainsToTap()
         applyChannelMuteMask(primeOnPrepare: true)
     }
 
@@ -1393,9 +1346,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         currentTrack = track
         currentAudioTrack = nil
         channelLabels = []
-        if !keepMixerBetweenTracks { activePreset = nil }
-        mutedChannels.removeAll()
-        soloChannel = nil
+        mix.clearForNewTrack(keepingPreset: keepMixerBetweenTracks)
         muteState.mask = 0
         muteState.setSoloMakeup(1)
         // Zera o `streamInfo` antes de restaurar `spatialAllowed`: evita que o HUD de
@@ -1407,7 +1358,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         spatialAllowed = true
         muteState.resetLevels()
         muteState.resetGains()
-        channelGains.removeAll()
         meter.reset()
         currentArtwork = offlineManager?.artworkImage(for: track.artworkFilename)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
@@ -1475,11 +1425,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 if track.isRawDolbyStream {
                     // AC-3/E-AC-3 cru não toca por streaming no AVFoundation (só como arquivo):
                     // baixa para um cache temporário e toca localmente.
-                    let cached = try await Self.cachedDolbyFile(for: track, from: url, token: token)
+                    let cached = try await DriveStreamSource.cachedDolbyFile(for: track, from: url, token: token)
                     guard !Task.isCancelled, generation == loadGeneration else { return }
                     asset = AVURLAsset(url: cached)
                 } else {
-                    asset = Self.streamingAsset(url: url, token: token, track: track)
+                    asset = DriveStreamSource.streamingAsset(url: url, token: token, track: track)
                     streamTokenExpiry = authService.accessTokenExpiry
                 }
             }
@@ -1518,7 +1468,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             ensureAudioSessionActive()
             // Só toca depois que o tap estiver instalado (instalar com o som rodando dá um
             // soluço) e, com mixer guardado, depois que os canais forem lidos e o mute aplicado.
-            waitsForSavedMix = keepMixerBetweenTracks && (!savedMix.isEmpty || activePreset != nil)
+            waitsForSavedMix = keepMixerBetweenTracks && (!mix.remembered.isEmpty || activePreset != nil)
             playAfterMixApplied = autoplay
             isPlaying = autoplay
             if autoplay {
@@ -1547,22 +1497,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         } catch {
             // Cancelamento por troca de faixa não é erro: não mostra alerta nem limpa `isLoading` da nova faixa.
             // Só ignora URLError(.cancelled) se esta tarefa foi de fato cancelada ou substituída.
-            if Task.isCancelled || (Self.isCancellationError(error) && generation != loadGeneration) { return }
+            if Task.isCancelled || (DriveStreamSource.isCancellationError(error) && generation != loadGeneration) { return }
             guard generation == loadGeneration else { return }
             loadTask = nil
             await failCurrentTrack(message: error.localizedDescription, generation: generation, wasPlaying: true)
         }
-    }
-
-    /// Asset de streaming do Drive com o token no cabeçalho.
-    private static func streamingAsset(url: URL, token: String, track: DriveItem) -> AVURLAsset {
-        var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]
-        ]
-        if let mime = track.streamingMIMEType {
-            options[AVURLAssetOverrideMIMETypeKey] = mime
-        }
-        return AVURLAsset(url: url, options: options)
     }
 
     /// Observa o item atual: pronto ou com erro, buffer/stall, fim da faixa e falha no meio da faixa.
@@ -2009,7 +1948,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         guard let track = currentTrack, let player, let authService, let driveService,
               let token = try? await authService.validAccessToken(minValidity: minValidity),
               generation == loadGeneration, self.player === player else { return false }
-        let asset = Self.streamingAsset(url: driveService.mediaURL(for: track.id), token: token, track: track)
+        let asset = DriveStreamSource.streamingAsset(url: driveService.mediaURL(for: track.id), token: token, track: track)
         // Abre o arquivo antes de trocar: sem conexão, falha aqui e a faixa atual fica como está.
         guard let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first,
               generation == loadGeneration, self.player === player else { return false }
@@ -2120,7 +2059,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             startDeferredPlaybackIfNeeded()
             return StartupInspectionResult(audioTrack: audioTrack, formatAlreadyInspected: false)
         } catch {
-            if !Self.isCancellationError(error), isCurrent() {
+            if !DriveStreamSource.isCancellationError(error), isCurrent() {
                 if currentAudioTrack == nil, let loadedAudioTrack {
                     currentAudioTrack = loadedAudioTrack
                     updateAudioMix(primeOnPrepare: waitsForSavedMix)
@@ -2219,7 +2158,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             guard isCurrent() else { return }
             await prepareGaplessNext()
         } catch {
-            if !Self.isCancellationError(error), isCurrent() {
+            if !DriveStreamSource.isCancellationError(error), isCurrent() {
                 streamInfo.isInspected = true
             }
         }
@@ -2557,65 +2496,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         )
     }
 
-    /// Cópia temporária de um AC-3/E-AC-3 do Drive (Caches/DolbyStream). Mantém só os
-    /// últimos arquivos tocados, para não encher o armazenamento.
-    /// `nonisolated` para manter todo o I/O de `FileManager` fora da main thread.
-    nonisolated static func cachedDolbyFile(
-        for track: DriveItem,
-        from url: URL,
-        token: String,
-        session: URLSession = .shared,
-        cacheDirectory: URL? = nil
-    ) async throws -> URL {
-        try Task.checkCancellation()
-        let fm = FileManager.default
-        let dir = cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("DolbyStream", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let safeID = track.id.replacingOccurrences(of: "/", with: "_")
-        let dest = dir.appendingPathComponent("\(safeID).\(track.fileExtension)")
-        if fm.fileExists(atPath: dest.path) {
-            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
-            return dest
-        }
-
-        try Task.checkCancellation()
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (temp, response) = try await session.download(for: request)
-        if Task.isCancelled {
-            try? fm.removeItem(at: temp)
-            throw CancellationError()
-        }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            try? fm.removeItem(at: temp)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw NSError(domain: "DolbyStream", code: code, userInfo: [
-                NSLocalizedDescriptionKey: "Erro HTTP \(code) ao carregar \(track.name)"
-            ])
-        }
-        try? fm.removeItem(at: dest)
-        try fm.moveItem(at: temp, to: dest)
-
-        // Limpa: fica com os 5 mais recentes.
-        if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
-            let sorted = files.sorted {
-                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return a > b
-            }
-            for old in sorted.dropFirst(5) { try? fm.removeItem(at: old) }
-        }
-        return dest
-    }
-
-    private nonisolated static func isCancellationError(_ error: Error) -> Bool {
-        if error is CancellationError { return true }
-        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
-        let nsError = error as NSError
-        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
-    }
-
     private func cancelInspectionTasks() {
         inspectTask?.cancel()
         inspectTask = nil
@@ -2742,7 +2622,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var hasScheduledTokenRefreshForTesting: Bool { tokenRefreshTask != nil }
     var activePlayerItemForTesting: AVPlayerItem? { player?.currentItem }
     var isGaplessAllowedForTesting: Bool { gaplessAllowed }
-    var isSavedMixEmptyForTesting: Bool { savedMix.isEmpty }
+    var isSavedMixEmptyForTesting: Bool { mix.remembered.isEmpty }
     var originalQueueForTesting: [DriveItem] { playback.original }
 
     func waitForRestoredSessionTasksForTesting() async {
