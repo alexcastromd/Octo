@@ -50,11 +50,11 @@ struct ContentView: View {
         Group {
             switch kind {
             case .surround714:
-                NavigationStack { Surround714PlayerView() }
+                Surround714PlayerView()
             case .stems:
-                NavigationStack { StemsPlayerView() }
+                StemsPlayerView()
             case .nowPlaying:
-                NavigationStack { NowPlayingView() }
+                NowPlayingView()
             }
         }
         .preferredColorScheme(.dark)
@@ -91,7 +91,7 @@ struct ContentView: View {
         tabs
             .onAppear(perform: openPendingTab)
             .onChange(of: pendingTab) { _, _ in openPendingTab() }
-            .fullScreenCover(item: $openPlayer) { kind in
+            .sheet(item: $openPlayer) { kind in
                 fullPlayer(kind)
             }
             // Aviso de importação (Compartilhar → Octo, AirDrop, "+"): antes não havia retorno nenhum.

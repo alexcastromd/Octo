@@ -222,11 +222,18 @@ struct NowPlayingView: View {
         .onDisappear {
             syncMetering(false)
         }
-        .navigationDestination(isPresented: $showSignalInspector) {
-            AudioSignalInspectorSheet()
+        .sheet(isPresented: $showSignalInspector) {
+            NavigationStack {
+                AudioSignalInspectorSheet()
+            }
+            .presentationDragIndicator(.visible)
         }
-        .navigationDestination(isPresented: $showQueue) {
-            QueueView()
+        .sheet(isPresented: $showQueue) {
+            NavigationStack {
+                QueueView()
+            }
+            .preferredColorScheme(.dark)
+            .presentationDragIndicator(.visible)
         }
         .mixerSheet(isPresented: $showMixer, player: player)
     }

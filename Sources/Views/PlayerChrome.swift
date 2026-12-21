@@ -359,7 +359,5 @@ struct FullPlayerLayout<
             ArtworkBlurBackground(artwork: artwork)
         }
         .tint(.white)
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
     }
 }

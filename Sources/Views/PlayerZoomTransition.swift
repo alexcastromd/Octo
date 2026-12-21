@@ -11,11 +11,9 @@ private let playerZoomID = "player"
 
 extension View {
     /// Marca o mini player como origem do zoom: o player abre crescendo dele e, ao fechar,
-    /// encolhe de volta para ele.
+    /// encolhe de volta para ele (sem clipShape manual, para o acessório de vidro do iOS 26 coordenar a cápsula).
     func playerZoomSource(_ namespace: Namespace.ID) -> some View {
-        matchedTransitionSource(id: playerZoomID, in: namespace) { source in
-            source.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        }
+        matchedTransitionSource(id: playerZoomID, in: namespace)
     }
 
     /// Transição de zoom nativa do iOS saindo do mini player, com puxar para baixo para fechar.
