@@ -53,6 +53,13 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   Se os canais 7–8 são traseiros, o iOS toca na frente. Exportar como 7.1 surround
   (ex.: `afconvert -l MPEG_7_1_C`) ou em ALAC/FLAC.
 - **Pequenos**: apagar um campo na edição não volta ao valor do arquivo (só "Restaurar").
+- **Teste que derruba a suíte (desde 21/12/2026, já na `main`)**:
+  `PlaybackHardeningTests.testPromotedItemAlreadyFailedTriggersFailureViaInitialObservation`
+  trava o processo de testes no CI (~1 min) e o Xcode reinicia ("freed pointer was not the last
+  allocation", erro do runtime de concorrência do Swift). Tirar o `defer` da função não resolveu.
+  Suspeitas: o `AVPlayer` de sonda com item inexistente ou o KVO `.initial` de status em
+  `attachItemObservers` disparando `handlePlaybackFailure` → `failCurrentTrack`. Para investigar:
+  rodar só esse teste (`gh workflow run tests.yml -f only_testing=OctoTests/PlaybackHardeningTests`).
 
 ## 3. Stems (em andamento)
 
