@@ -295,8 +295,8 @@ final class AudioSessionLifecycleTests: XCTestCase {
         player.setCurrentTimeForTesting(1.2)
         player.setLoadingForTesting(true)
         player.setSleepTimer(minutes: 5)
-        let spatialTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(10))
+        let spatialTask = Task<Void, Never> { @MainActor in
+            _ = try? await Task.sleep(for: .seconds(10))
         }
         player.installSpatialSwitchTaskForTesting(spatialTask)
 
@@ -354,8 +354,8 @@ final class AudioSessionLifecycleTests: XCTestCase {
         player.setCurrentTimeForTesting(2.5)
         player.setLoadingForTesting(true)
         player.setSleepTimer(minutes: 5)
-        let spatialTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(10))
+        let spatialTask = Task<Void, Never> { @MainActor in
+            _ = try? await Task.sleep(for: .seconds(10))
         }
         player.installSpatialSwitchTaskForTesting(spatialTask)
 
