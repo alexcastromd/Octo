@@ -201,6 +201,13 @@ final class OfflineManager {
     /// Caminhos já escolhidos por downloads em andamento (dois "Intro.flac" baixados ao
     /// mesmo tempo para a mesma pasta caíam no mesmo arquivo).
     @ObservationIgnored private var reservedPaths: Set<String> = []
+    /// Caminhos reservados durante importações externas (Arquivos, AirDrop, Abrir com Octo),
+    /// evitando que duas cópias escolham o mesmo destino e se sobrescrevam via `replaceItemAt`.
+    @ObservationIgnored private var reservedImportPaths: Set<String> = []
+    /// Fila serial FIFO de importações externas: evita cópias concorrentes e impede que uma
+    /// segunda chamada sobrescreva `importNotice` no meio da importação anterior.
+    @ObservationIgnored private var pendingImportQueue: [(urls: [URL], continuation: CheckedContinuation<Void, Never>)] = []
+    @ObservationIgnored private var isImportingExternalFiles = false
     private let delegateProxy = DownloadDelegateProxy()
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
     /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
@@ -219,6 +226,7 @@ final class OfflineManager {
     private let customDocumentsDir: URL?
     private let customAppSupportDir: URL?
     private let accessTokenProvider: (@MainActor () async throws -> String)?
+    private let fileCopier: @Sendable (URL, URL) throws -> Void
 
     @ObservationIgnored private lazy var downloadSession: URLSession = {
         let config = sessionConfiguration ?? {
@@ -291,12 +299,16 @@ final class OfflineManager {
         documentsDir: URL? = nil,
         appSupportDir: URL? = nil,
         scanOnInit: Bool = true,
-        accessTokenProvider: (@MainActor () async throws -> String)? = nil
+        accessTokenProvider: (@MainActor () async throws -> String)? = nil,
+        fileCopier: @escaping @Sendable (URL, URL) throws -> Void = { src, dst in
+            try LinkedFoldersManager.coordinatedCopy(from: src, to: dst)
+        }
     ) {
         self.sessionConfiguration = sessionConfiguration
         self.customDocumentsDir = documentsDir
         self.customAppSupportDir = appSupportDir
         self.accessTokenProvider = accessTokenProvider
+        self.fileCopier = fileCopier
         // Instalações antigas já têm a pasta: marca aqui também.
         Self.excludeFromBackup(driveDownloadsDir)
         loadIndex()
@@ -637,20 +649,83 @@ final class OfflineManager {
 
     // MARK: - Import from iOS Files Picker
 
+    struct ImportableAudioFile: Sendable, Equatable {
+        let url: URL
+        let relativeDir: String
+        let isCloudOnly: Bool
+    }
+
     func importExternalFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            pendingImportQueue.append((urls: urls, continuation: continuation))
+            if !isImportingExternalFiles {
+                isImportingExternalFiles = true
+                Task { @MainActor in
+                    await self.drainExternalImportQueue()
+                }
+            }
+        }
+    }
+
+    /// Processa a fila de importações em ordem FIFO, sem cópias concorrentes e consolidando
+    /// o aviso final (`importNotice`) quando chegam vários itens em sequência (ex.: AirDrop).
+    private func drainExternalImportQueue() async {
         errorMessage = nil
         let importDir = documentsDir.appendingPathComponent("Importadas", isDirectory: true)
         if !fileManager.fileExists(atPath: importDir.path) {
             try? fileManager.createDirectory(at: importDir, withIntermediateDirectories: true)
         }
+
         // Para o aviso: o que entrou, o que já existia e o que falhou (caminhos em Documents).
         var added: [URL] = []
         var existing: [URL] = []
         var failed = 0
-        let firstName = urls.first.map { ($0.lastPathComponent as NSString).deletingPathExtension } ?? ""
-        importNotice = ImportNotice(kind: .importing, title: "Importando…", detail: urls.count == 1 ? firstName : "\(urls.count) itens")
+        var continuations: [CheckedContinuation<Void, Never>] = []
+
+        let initialCount = pendingImportQueue.reduce(0) { $0 + $1.urls.count }
+        let firstName = pendingImportQueue.first?.urls.first.map {
+            let logical = Self.logicalURL(for: $0).url
+            return (logical.lastPathComponent as NSString).deletingPathExtension
+        } ?? ""
+        importNotice = ImportNotice(
+            kind: .importing,
+            title: "Importando…",
+            detail: initialCount == 1 ? firstName : "\(initialCount) itens"
+        )
 
         let docsPath = documentsDir.standardizedFileURL.path
+        while !pendingImportQueue.isEmpty {
+            let batch = pendingImportQueue.removeFirst()
+            continuations.append(batch.continuation)
+            await processImportBatch(
+                batch.urls,
+                importDir: importDir,
+                docsPath: docsPath,
+                added: &added,
+                existing: &existing,
+                failed: &failed
+            )
+            if pendingImportQueue.isEmpty {
+                await scanDocumentsFolder()
+            }
+        }
+
+        importNotice = makeImportNotice(added: added, existing: existing, failed: failed)
+        isImportingExternalFiles = false
+        for continuation in continuations {
+            continuation.resume()
+        }
+    }
+
+    private func processImportBatch(
+        _ urls: [URL],
+        importDir: URL,
+        docsPath: String,
+        added: inout [URL],
+        existing: inout [URL],
+        failed: inout Int
+    ) async {
         for url in urls {
             // Já está dentro do app: AirDrop/Mail/"Copiar para" deixam em Documents/Inbox.
             // Move para Importadas (senão a faixa aparecia duas vezes e o Inbox nunca era limpo);
@@ -659,7 +734,8 @@ final class OfflineManager {
             if path.hasPrefix(docsPath + "/") {
                 if path.hasPrefix(docsPath + "/Inbox/") {
                     let isAudio = DriveItem.supportedAudioExtensions.contains(url.pathExtension.lowercased())
-                    if isAudio, let dest = importDestination(for: url, in: importDir) {
+                    if isAudio, let dest = reserveImportDestination(for: url, in: importDir) {
+                        defer { releaseImportDestination(dest) }
                         if (try? fileManager.moveItem(at: url, to: dest)) != nil { added.append(dest) } else { failed += 1 }
                     } else {
                         // Não é áudio, ou é o mesmo arquivo que já foi importado.
@@ -676,32 +752,37 @@ final class OfflineManager {
 
             var isDir: ObjCBool = false
             if fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                // Pasta: entra com as subpastas (ex.: "Álbum/CD 1", "Álbum/CD 2"), até 6 níveis.
-                // Antes só o primeiro nível era copiado e um álbum duplo chegava vazio.
+                // Pasta: enumera fora do MainActor com NSFileCoordinator (enxerga placeholders .icloud
+                // e evita travar a interface em pastas grandes com subpastas até 6 níveis).
                 let folderName = sanitizeFilename(url.lastPathComponent)
                 let destRoot = importDir.appendingPathComponent(folderName, isDirectory: true)
-                for (child, relativeDir) in audioFiles(in: url, depth: 0, relativeDir: "") {
+                let collected = await Task.detached(priority: .userInitiated) {
+                    Self.collectImportableAudioFiles(in: url)
+                }.value
+                for item in collected {
                     var destFolder = destRoot
-                    for part in relativeDir.split(separator: "/") {
+                    for part in item.relativeDir.split(separator: "/") {
                         destFolder.appendPathComponent(sanitizeFilename(String(part)), isDirectory: true)
                     }
-                    if let dest = importDestination(for: child, in: destFolder) {
-                        if await copyInBackground(from: child, to: dest) { added.append(dest) } else { failed += 1 }
+                    if let dest = reserveImportDestination(for: item.url, in: destFolder) {
+                        defer { releaseImportDestination(dest) }
+                        if await copyInBackground(from: item.url, to: dest) { added.append(dest) } else { failed += 1 }
                     } else {
-                        existing.append(destFolder.appendingPathComponent(sanitizeFilename(child.lastPathComponent)))
+                        existing.append(destFolder.appendingPathComponent(sanitizeFilename(item.url.lastPathComponent)))
                     }
                 }
-            } else if DriveItem.supportedAudioExtensions.contains(url.pathExtension.lowercased()) {
-                if let dest = importDestination(for: url, in: importDir) {
-                    if await copyInBackground(from: url, to: dest) { added.append(dest) } else { failed += 1 }
-                } else {
-                    existing.append(importDir.appendingPathComponent(sanitizeFilename(url.lastPathComponent)))
+            } else {
+                let (logicalSource, _) = Self.logicalURL(for: url)
+                if DriveItem.supportedAudioExtensions.contains(logicalSource.pathExtension.lowercased()) {
+                    if let dest = reserveImportDestination(for: logicalSource, in: importDir) {
+                        defer { releaseImportDestination(dest) }
+                        if await copyInBackground(from: logicalSource, to: dest) { added.append(dest) } else { failed += 1 }
+                    } else {
+                        existing.append(importDir.appendingPathComponent(sanitizeFilename(logicalSource.lastPathComponent)))
+                    }
                 }
             }
         }
-
-        await scanDocumentsFolder()
-        importNotice = makeImportNotice(added: added, existing: existing, failed: failed)
     }
 
     /// Monta o aviso a partir dos arquivos e das faixas que a varredura criou para eles.
@@ -744,21 +825,93 @@ final class OfflineManager {
         return ImportNotice(kind: .failed, title: "Nenhuma música encontrada", detail: "Formatos aceitos: FLAC, WAV, M4A, MP3 e outros de áudio.")
     }
 
+    /// Converte placeholder antigo do iCloud (".Nome.ext.icloud") para a URL lógica ("Nome.ext"),
+    /// permitindo que a cópia coordenada baixe o arquivo sob demanda.
+    nonisolated static func logicalURL(for url: URL) -> (url: URL, isCloudPlaceholder: Bool) {
+        let name = url.lastPathComponent
+        if name.hasPrefix("."), name.hasSuffix(".icloud") {
+            let logicalName = String(name.dropFirst().dropLast(".icloud".count))
+            if !logicalName.isEmpty {
+                return (url.deletingLastPathComponent().appendingPathComponent(logicalName), true)
+            }
+        }
+        return (url, false)
+    }
+
     /// Arquivos de áudio de uma pasta escolhida no app Arquivos, com o caminho da subpasta.
-    private func audioFiles(in folder: URL, depth: Int, relativeDir: String) -> [(URL, String)] {
-        guard let contents = try? fileManager.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
-        ) else { return [] }
-        var result: [(URL, String)] = []
-        for child in contents.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
-            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-            if isDir {
-                if depth < 6 {
-                    let sub = relativeDir.isEmpty ? child.lastPathComponent : "\(relativeDir)/\(child.lastPathComponent)"
-                    result += audioFiles(in: child, depth: depth + 1, relativeDir: sub)
+    /// Roda fora do MainActor com `NSFileCoordinator` (sem `.skipsHiddenFiles`) para enxergar
+    /// placeholders `.icloud` e itens ainda não baixados do iCloud Drive.
+    nonisolated static func collectImportableAudioFiles(
+        in folder: URL,
+        depth: Int = 0,
+        relativeDir: String = ""
+    ) -> [ImportableAudioFile] {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .ubiquitousItemDownloadingStatusKey]
+        var urls: [URL] = []
+        var coordError: NSError?
+        // Sem coordenação o iCloud pode omitir itens ainda não baixados (mesmo padrão de LinkedFolders.swift).
+        NSFileCoordinator().coordinate(readingItemAt: folder, options: [.immediatelyAvailableMetadataOnly], error: &coordError) { readURL in
+            urls = (try? FileManager.default.contentsOfDirectory(
+                at: readURL,
+                includingPropertiesForKeys: keys,
+                options: []
+            )) ?? []
+        }
+
+        struct Candidate {
+            let url: URL
+            let name: String
+            let isDir: Bool
+            let isCloudOnly: Bool
+        }
+
+        var candidatesByName: [String: Candidate] = [:]
+        for child in urls {
+            let rawName = child.lastPathComponent
+            let (logical, isPlaceholder) = logicalURL(for: child)
+            let name = logical.lastPathComponent
+            if !isPlaceholder && rawName.hasPrefix(".") {
+                continue
+            }
+
+            let values = try? child.resourceValues(forKeys: Set(keys))
+            let isDir = isPlaceholder ? false : (values?.isDirectory ?? false)
+            if !isDir && !DriveItem.supportedAudioExtensions.contains(logical.pathExtension.lowercased()) {
+                continue
+            }
+
+            var cloudOnly = isPlaceholder
+            if let status = values?.ubiquitousItemDownloadingStatus, status == .notDownloaded {
+                cloudOnly = true
+            }
+
+            // Se existir tanto o placeholder quanto o arquivo já baixado, mantém o local.
+            if let existing = candidatesByName[name] {
+                if existing.isCloudOnly && !cloudOnly {
+                    candidatesByName[name] = Candidate(url: logical, name: name, isDir: isDir, isCloudOnly: cloudOnly)
                 }
-            } else if DriveItem.supportedAudioExtensions.contains(child.pathExtension.lowercased()) {
-                result.append((child, relativeDir))
+            } else {
+                candidatesByName[name] = Candidate(url: logical, name: name, isDir: isDir, isCloudOnly: cloudOnly)
+            }
+        }
+
+        let sorted = candidatesByName.values.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+
+        var result: [ImportableAudioFile] = []
+        for candidate in sorted {
+            if candidate.isDir {
+                if depth < 6 {
+                    let sub = relativeDir.isEmpty ? candidate.name : "\(relativeDir)/\(candidate.name)"
+                    result += collectImportableAudioFiles(in: candidate.url, depth: depth + 1, relativeDir: sub)
+                }
+            } else {
+                result.append(ImportableAudioFile(
+                    url: candidate.url,
+                    relativeDir: relativeDir,
+                    isCloudOnly: candidate.isCloudOnly
+                ))
             }
         }
         return result
@@ -766,29 +919,49 @@ final class OfflineManager {
 
     /// Onde gravar um arquivo importado sem apagar outro de mesmo nome: "Nome (2).flac"…
     /// nil = já existe um arquivo igual (mesmo nome e tamanho), não precisa importar de novo.
-    private func importDestination(for source: URL, in folder: URL) -> URL? {
+    /// Reserva o caminho em `reservedImportPaths` antes de iniciar a cópia em segundo plano.
+    func reserveImportDestination(for source: URL, in folder: URL) -> URL? {
         let name = sanitizeFilename(source.lastPathComponent)
         var dest = folder.appendingPathComponent(name)
-        guard fileManager.fileExists(atPath: dest.path) else { return dest }
-        let size = { (u: URL) in (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }
-        if let a = size(source), a == size(dest) { return nil }
-        let ext = (name as NSString).pathExtension
-        let stem = (name as NSString).deletingPathExtension
-        var copy = 2
-        repeat {
-            dest = folder.appendingPathComponent(ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)")
-            copy += 1
-        } while fileManager.fileExists(atPath: dest.path)
+        let reservationKey: (URL) -> String = { $0.standardizedFileURL.path.lowercased() }
+        let isOccupied: (URL) -> Bool = { url in
+            self.reservedImportPaths.contains(reservationKey(url))
+                || self.fileManager.fileExists(atPath: url.path)
+        }
+
+        if isOccupied(dest) {
+            // Deduplicação por mesmo nome e mesmo tamanho só vale para arquivo já presente no disco
+            // (um destino apenas reservado ainda está sendo copiado e não pode ser reutilizado).
+            if !reservedImportPaths.contains(reservationKey(dest)),
+               fileManager.fileExists(atPath: dest.path) {
+                let size = { (u: URL) in (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }
+                if let a = size(source), a == size(dest) { return nil }
+            }
+            let ext = (name as NSString).pathExtension
+            let stem = (name as NSString).deletingPathExtension
+            var copy = 2
+            repeat {
+                dest = folder.appendingPathComponent(ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)")
+                copy += 1
+            } while isOccupied(dest)
+        }
+
+        reservedImportPaths.insert(reservationKey(dest))
         return dest
+    }
+
+    func releaseImportDestination(_ dest: URL) {
+        reservedImportPaths.remove(dest.standardizedFileURL.path.lowercased())
     }
 
     /// Copia fora da thread principal (arquivos 7.1 grandes travavam a tela) e com
     /// coordenação: se o arquivo estiver só no iCloud, o iOS baixa antes.
     @discardableResult
     private func copyInBackground(from src: URL, to dst: URL) async -> Bool {
+        let copier = fileCopier
         let failed: Bool = await Task.detached(priority: .userInitiated) {
             do {
-                try LinkedFoldersManager.coordinatedCopy(from: src, to: dst)
+                try copier(src, dst)
                 return false
             } catch {
                 return true
