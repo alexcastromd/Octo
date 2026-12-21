@@ -153,9 +153,12 @@ final class StemsPlayerTests: XCTestCase {
         }
     }
 
+    /// Dois `Task.yield()` não bastavam no simulador do CI: carga concluída → commit e
+    /// KVO → Task @MainActor às vezes levavam mais saltos, e os testes falhavam ao acaso.
     private func yieldToMainActor() async {
-        await Task.yield()
-        await Task.yield()
+        for _ in 0..<20 {
+            await Task.yield()
+        }
     }
 
     // MARK: - Rapid track switching
