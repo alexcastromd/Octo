@@ -215,7 +215,7 @@ final class OfflineManager {
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
     /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
     /// e limpeza automática em avisos de memória.
-    @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDir)
+    @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDirURL)
     /// Varreduras em fila: duas varreduras ao mesmo tempo (ex.: vários envios Wi-Fi
     /// terminando juntos) liam a mesma lista antiga e a última apagava o que a outra achou.
     @ObservationIgnored private var scanChain: Task<Void, Never>?
@@ -270,22 +270,30 @@ final class OfflineManager {
         try? url.setResourceValues(values)
     }
 
+    /// Só o caminho, sem tocar no disco (para quem apenas lê, como o cache de capas).
+    private var appSupportDirURL: URL {
+        if let customAppSupportDir { return customAppSupportDir }
+        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Drive71Library", isDirectory: true)
+    }
+
     private var appSupportDir: URL {
-        let dir: URL
-        if let customAppSupportDir {
-            dir = customAppSupportDir
-        } else {
-            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            dir = base.appendingPathComponent("Drive71Library", isDirectory: true)
-        }
+        let dir = appSupportDirURL
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
     }
 
+    /// Caminho da pasta de capas sem `fileExists`/criação: o `ArtworkStore` só lê dela e
+    /// quem grava usa `artworkDir`, que cria a pasta. Assim a primeira consulta ao cache
+    /// (ex.: `restoreSession()` na abertura) não faz I/O síncrono na thread principal.
+    private var artworkDirURL: URL {
+        appSupportDirURL.appendingPathComponent("Artwork", isDirectory: true)
+    }
+
     private var artworkDir: URL {
-        let dir = appSupportDir.appendingPathComponent("Artwork", isDirectory: true)
+        let dir = artworkDirURL
         if !fileManager.fileExists(atPath: dir.path) {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }

@@ -336,7 +336,9 @@ final class ChannelMixerTapTests: XCTestCase {
                 target: 0.0,
                 samples: buf.baseAddress!,
                 stride: 1,
-                frames: finishBlock.count
+                // `buf.count`, não `finishBlock.count`: ler o array dentro do próprio
+                // `withUnsafeMutableBufferPointer` viola o acesso exclusivo (não compila).
+                frames: buf.count
             )
         }
         XCTAssertEqual(rampState.applied[0], 0.0)
