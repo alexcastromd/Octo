@@ -1131,6 +1131,22 @@ struct StemsMix: Codable, Equatable {
 
     var isEmpty: Bool { muted.isEmpty && solo == nil && groupGains.isEmpty && stemGains.isEmpty }
 
+    /// O que mudou, em até duas palavras, para a lista do Estúdio (nil = como veio).
+    var shortSummary: String? {
+        if let solo { return "Só \(Self.shortName(solo))" }
+        if muted.count == 1, let group = muted.first { return "Sem \(Self.shortName(group))" }
+        return isEmpty ? nil : "Editada"
+    }
+
+    private static func shortName(_ group: String) -> String {
+        switch group {
+        case "Voz principal": return "voz"
+        case "Teclados e synth": return "teclados"
+        case "Cordas e sopros": return "cordas"
+        default: return group.lowercased()
+        }
+    }
+
     /// Remove referências a grupos ausentes no manifesto atual para que um solo órfão
     /// não silencie a música inteira ao carregar.
     func sanitized(for manifest: StemsManifest) -> StemsMix {

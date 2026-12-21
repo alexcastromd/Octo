@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-21T22:11:51+00:00`
+- **Gerado em:** `2026-12-21T22:55:00+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -61,7 +61,7 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 55 |
+| `.caption` | 56 |
 | `.title3` | 19 |
 | `.footnote` | 15 |
 | `.caption.weight(.semibold)` | 12 |
@@ -72,10 +72,10 @@ Cor personalizada padrão: `—`.
 | `.body.weight(.medium)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
 | `.title3.weight(.bold)` | 5 |
+| `.caption.weight(.medium)` | 5 |
 | `.caption2.weight(.semibold)` | 5 |
 | `.body.weight(.semibold)` | 4 |
 | `.caption2` | 4 |
-| `.caption.weight(.medium)` | 4 |
 | `.body` | 3 |
 | `.title2` | 3 |
 | `.footnote.weight(.semibold)` | 3 |
@@ -181,12 +181,13 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `GoogleDriveSettingsView` | View | `Sources/Views/SettingsView.swift:129` | — |
 | `StorageSettingsView` | View | `Sources/Views/SettingsView.swift:187` | — |
 | `AudioDiagnosticsView` | View | `Sources/Views/SettingsView.swift:231` | — |
+| `StudioShelf` | View | `Sources/Views/StudioShelf.swift:5` | Prateleira do Estúdio: a capa de um lado e as músicas do álbum do outro. No Estúdio se escolhe uma |
+| `StudioShelfTrack` | View | `Sources/Views/StudioShelf.swift:82` | Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz"). |
 | `StudioBadge` | View | `Sources/Views/StudioTheme.swift:10` | Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca. |
 | `StudioAlbumDetailView` | View | `Sources/Views/StudioTheme.swift:43` | Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca. |
 | `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:166` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
 | `Surround714View` | View | `Sources/Views/Surround714View.swift:6` | Aba "Estúdio": músicas em stems ("[stems]"), uma faixa por instrumento, para ir tirando instrumentos. |
-| `AlbumCard` | View | `Sources/Views/Surround714View.swift:267` | Cartão de álbum do Estúdio, no mesmo desenho da grade da Biblioteca. |
-| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:306` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
+| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:260` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
 | `TrackDetailsView` | View | `Sources/Views/TrackDetailsView.swift:8` | Tudo sobre uma faixa: arquivo, formato real, informações exibidas (com o que foi editado) |
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:168` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:204` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |

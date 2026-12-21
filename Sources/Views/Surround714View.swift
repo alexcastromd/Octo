@@ -45,7 +45,7 @@ struct Surround714View: View {
         var id: String { rawValue }
         var symbol: String {
             switch self {
-            case .albums: return "square.grid.2x2"
+            case .albums: return "rectangle.grid.1x2"
             case .tracks: return "list.bullet"
             }
         }
@@ -123,11 +123,6 @@ struct Surround714View: View {
         offline.stemsTracks.isEmpty
     }
 
-    private let albumColumns = [
-        GridItem(.flexible(), spacing: 16),
-        GridItem(.flexible(), spacing: 16)
-    ]
-
     var body: some View {
         NavigationStack {
             Group {
@@ -135,45 +130,19 @@ struct Surround714View: View {
                     List { emptySection }
                 } else if grouping == .albums {
                     ScrollView {
-                        LazyVGrid(columns: albumColumns, spacing: 20) {
-                            ForEach(sortedAlbums) { a in
-                                let activeStemsPlayer = stemsPlayer
-                                NavigationLink {
-                                    StudioAlbumDetailView(
-                                        badge: .stems,
-                                        liveAlbum: { offline in
-                                            let live = offline.stemsAlbums.first { $0.id == a.id }
-                                            return StudioAlbumSnapshot(
-                                                title: live?.title ?? a.title,
-                                                artist: live?.artist ?? a.artist,
-                                                artworkFilename: live?.artworkFilename ?? a.artworkFilename,
-                                                items: live?.tracks ?? []
-                                            )
-                                        },
-                                        itemTitle: \.title,
-                                        itemTrackNumber: \.item.trackNumber,
-                                        itemDuration: \.duration,
-                                        isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
-                                        isPlaying: { activeStemsPlayer.isPlaying },
-                                        onPlay: playStems,
-                                        onDelete: { pendingStemsDelete = $0 }
-                                    )
-                                    .navigationTransition(.zoom(sourceID: a.id, in: albumZoom))
-                                } label: {
-                                    AlbumCard(
-                                        title: a.title,
-                                        artist: a.artist,
-                                        artworkFilename: a.artworkFilename,
-                                        badge: .stems,
-                                        zoomID: a.id,
-                                        zoomNamespace: albumZoom
-                                    )
-                                }
-                                .buttonStyle(.plain)
+                        LazyVStack(spacing: 28) {
+                            ForEach(sortedAlbums) { album in
+                                StudioShelf(
+                                    album: album,
+                                    zoomNamespace: albumZoom,
+                                    onPlay: { playStems($0, album.tracks) },
+                                    onDelete: { pendingStemsDelete = $0 },
+                                    albumPage: { albumPage(album) }
+                                )
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
                     }
                 } else {
                     let list = sortedStemsTracks
@@ -221,6 +190,30 @@ struct Surround714View: View {
         }
     }
 
+    private func albumPage(_ album: StemsAlbum) -> some View {
+        let activeStemsPlayer = stemsPlayer
+        return StudioAlbumDetailView(
+            badge: .stems,
+            liveAlbum: { offline in
+                let live = offline.stemsAlbums.first { $0.id == album.id }
+                return StudioAlbumSnapshot(
+                    title: live?.title ?? album.title,
+                    artist: live?.artist ?? album.artist,
+                    artworkFilename: live?.artworkFilename ?? album.artworkFilename,
+                    items: live?.tracks ?? []
+                )
+            },
+            itemTitle: \.title,
+            itemTrackNumber: \.item.trackNumber,
+            itemDuration: \.duration,
+            isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
+            isPlaying: { activeStemsPlayer.isPlaying },
+            onPlay: playStems,
+            onDelete: { pendingStemsDelete = $0 }
+        )
+        .navigationTransition(.zoom(sourceID: album.id, in: albumZoom))
+    }
+
     private func playStems(_ track: StemsTrack, _ list: [StemsTrack]) {
         stemsPlayer.play(track, in: list)
         onOpenStemsPlayer()
@@ -262,45 +255,6 @@ struct Surround714View: View {
         }
     }
 }
-
-/// Cartão de álbum do Estúdio, no mesmo desenho da grade da Biblioteca.
-private struct AlbumCard: View {
-    @Environment(OfflineManager.self) private var offline
-    let title: String
-    let artist: String
-    let artworkFilename: String?
-    let badge: StudioBadge.Style
-    let zoomID: String
-    let zoomNamespace: Namespace.ID
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(
-                filename: artworkFilename,
-                size: .medium,
-                cornerRadius: 10,
-                symbolName: "square.stack.fill"
-            )
-            .aspectRatio(1, contentMode: .fit)
-            .matchedTransitionSource(id: zoomID, in: zoomNamespace)
-            .task { _ = await offline.loadBackdropImage(for: artworkFilename) }
-            .overlay(alignment: .bottomTrailing) {
-                ArtworkFormatBadge(text: badge.text)
-            }
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Text(artist)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-}
-
 
 /// Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls.
 struct Surround714PlayerView: View {
