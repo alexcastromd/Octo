@@ -41,6 +41,7 @@ final class ArtworkStore: @unchecked Sendable {
     }
 
     private let directory: URL
+    private let baseCostLimit: Int
     private let cache: NSCache<NSString, UIImage>
     private let notificationCenter: NotificationCenter
     private let decoder: ThumbnailDecoder
@@ -51,7 +52,9 @@ final class ArtworkStore: @unchecked Sendable {
     private var generation: UInt64 = 0
 
     var totalCostLimit: Int {
-        cache.totalCostLimit
+        lock.lock()
+        defer { lock.unlock() }
+        return cache.totalCostLimit
     }
 
     init(
@@ -61,8 +64,9 @@ final class ArtworkStore: @unchecked Sendable {
         decoder: @escaping ThumbnailDecoder = ArtworkStore.decodeThumbnail
     ) {
         self.directory = directory
+        self.baseCostLimit = max(1, costLimit)
         let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = costLimit
+        cache.totalCostLimit = self.baseCostLimit
         self.cache = cache
         self.notificationCenter = notificationCenter
         self.decoder = decoder
@@ -169,6 +173,19 @@ final class ArtworkStore: @unchecked Sendable {
         }
     }
 
+    /// Ajusta o teto de memória do cache conforme o perfil energético/térmico ativo.
+    /// Em estado térmico crítico, reduz o teto temporariamente e libera bitmaps decodificados;
+    /// ao voltar para `.normal`, restaura o limite base original.
+    func applyPowerProfile(_ profile: PowerProfile) {
+        let targetLimit = max(1, Int((Double(baseCostLimit) * profile.artworkCacheCostLimitFactor).rounded()))
+        lock.lock()
+        cache.totalCostLimit = targetLimit
+        lock.unlock()
+        if profile == .critical {
+            removeAll()
+        }
+    }
+
     /// Decodifica e reduz a imagem direto pelo ImageIO (o JPEG nem chega a ser aberto em
     /// tamanho cheio) e devolve o bitmap pronto para desenhar junto ao custo real em bytes.
     static func decodeThumbnail(at url: URL, size: ArtworkSize) -> (image: UIImage, cost: Int)? {
@@ -256,5 +273,17 @@ final class ArtworkStore: @unchecked Sendable {
         if generation == expectedGeneration {
             cache.setObject(image, forKey: key as NSString, cost: cost)
         }
+    }
+}
+
+extension ArtworkStore: PowerAndMemoryClient {
+    @MainActor
+    func powerProfileDidChange(_ profile: PowerProfile) {
+        applyPowerProfile(profile)
+    }
+
+    @MainActor
+    func handleMemoryWarning() {
+        removeAll()
     }
 }

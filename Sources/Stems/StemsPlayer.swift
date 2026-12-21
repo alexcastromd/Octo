@@ -14,7 +14,7 @@ extension Notification.Name {
 /// Assim a sincronia é a do próprio arquivo e avançar/voltar não desalinha nada.
 @MainActor
 @Observable
-final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient, PowerAndMemoryClient {
     /// Pacote atômico de tudo que pertence a uma música em stems pronta para tocar.
     struct LoadedStems {
         let track: StemsTrack
@@ -64,7 +64,17 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     }
 
     private(set) var loadState: LoadState = .idle
-    private(set) var isPlaying = false
+    private(set) var isPlaying = false {
+        didSet {
+            if oldValue != isPlaying {
+                if isPlaying {
+                    powerMonitor.beginPlaybackSession(.stems)
+                } else {
+                    powerMonitor.endPlaybackSession(.stems)
+                }
+            }
+        }
+    }
     /// Mistura da música atual (lembrada por música).
     private(set) var mix = StemsMix()
     /// Esta área é a que toca agora (tocou por último): o mini player mostra ela.
@@ -139,13 +149,13 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     @ObservationIgnored var seekHandlerForTesting: SeekHandler?
     @ObservationIgnored var onPlayForTesting: (() -> Void)?
     @ObservationIgnored var currentTimeForTesting: (() -> Double)?
-    /// Limita reconstruções do AVMutableAudioMix durante arrasto contínuo (~30 Hz).
-    private static let mixApplyInterval: TimeInterval = 1.0 / 30.0
     @ObservationIgnored private var mixDirty = false
     @ObservationIgnored private var audioMixPending = false
     @ObservationIgnored private var lastAudioMixApplyTime: TimeInterval = 0
     @ObservationIgnored nonisolated(unsafe) private var pendingAudioMixTask: Task<Void, Never>?
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
+    @ObservationIgnored private let powerMonitor: PowerAndMemoryMonitor
+    @ObservationIgnored private var activeTimeObserverInterval: TimeInterval?
     @ObservationIgnored nonisolated(unsafe) private var timeObserver: Any?
     @ObservationIgnored nonisolated(unsafe) private var timeControlObservation: NSKeyValueObservation?
     @ObservationIgnored nonisolated(unsafe) private var itemStatusObservation: NSKeyValueObservation?
@@ -160,17 +170,20 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         player: AVPlayer = AVPlayer(),
         sessionCoordinator: AudioSessionCoordinator = .shared,
         lifecycle: PlaybackLifecycleCoordinator = .shared,
+        powerMonitor: PowerAndMemoryMonitor = .shared,
         assetLoader: AssetLoader? = nil
     ) {
         self.player = player
         self.sessionCoordinator = sessionCoordinator
         self.lifecycle = lifecycle
+        self.powerMonitor = powerMonitor
         self.customAssetLoader = assetLoader
         // Com ~20–30 faixas AAC tocando juntas na AVMutableComposition, deixar o AVPlayer
         // aguardar o buffer dos decodificadores evita engasgos no início e logo após arrastar.
         player.automaticallyWaitsToMinimizeStalling = true
         sessionCoordinator.register(self)
         lifecycle.register(self)
+        powerMonitor.register(self)
         observeTimeControlStatus()
         observe()
     }
@@ -185,15 +198,19 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     }
 
     private func attachTimeObserver() {
-        guard lifecycle.isForeground, player.currentItem != nil, timeObserver == nil else { return }
+        guard lifecycle.isForeground, player.currentItem != nil else { return }
+        let targetSeconds = powerMonitor.profile.stemsTimeObserverInterval
+        if timeObserver != nil, activeTimeObserverInterval == targetSeconds { return }
+        detachTimeObserver()
         timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
+            forInterval: CMTime(seconds: targetSeconds, preferredTimescale: 600), queue: .main
         ) { [weak self] time in
             Task { @MainActor in
                 guard let self, !self.isSeekInProgress, time.seconds.isFinite else { return }
                 self.clock.update(time.seconds)
             }
         }
+        activeTimeObserverInterval = targetSeconds
     }
 
     private func detachTimeObserver() {
@@ -201,6 +218,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
         }
+        activeTimeObserverInterval = nil
     }
 
     private func syncClockFromPlayer() {
@@ -220,6 +238,14 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     func handleAppWillEnterForeground() {
         syncClockFromPlayer()
         attachTimeObserver()
+    }
+
+    // MARK: - PowerAndMemoryClient
+
+    func powerProfileDidChange(_ profile: PowerProfile) {
+        if lifecycle.isForeground, player.currentItem != nil {
+            attachTimeObserver()
+        }
     }
 
     deinit {
@@ -606,7 +632,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     private func scheduleApplyMix() {
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = now - lastAudioMixApplyTime
-        if elapsed >= Self.mixApplyInterval {
+        let interval = powerMonitor.profile.stemsMixApplyInterval
+        if elapsed >= interval {
             pendingAudioMixTask?.cancel()
             pendingAudioMixTask = nil
             if case .ready(let loaded) = loadState {
@@ -615,7 +642,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         } else {
             audioMixPending = true
             guard pendingAudioMixTask == nil else { return }
-            let remaining = max(0, Self.mixApplyInterval - elapsed)
+            let remaining = max(0, interval - elapsed)
             pendingAudioMixTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
                 guard !Task.isCancelled, let self else { return }
@@ -1118,6 +1145,8 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     var playerObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(player) }
     var hasTimeObserverForTesting: Bool { timeObserver != nil }
     var hasActiveTimeObserverForTesting: Bool { timeObserver != nil }
+    var activeTimeObserverIntervalForTesting: TimeInterval? { activeTimeObserverInterval }
+    var currentMixApplyIntervalForTesting: TimeInterval { powerMonitor.profile.stemsMixApplyInterval }
     #endif
 }
 

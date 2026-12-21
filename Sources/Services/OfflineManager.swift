@@ -210,9 +210,16 @@ final class OfflineManager {
     @ObservationIgnored private var reservedPaths: Set<String> = []
     private let delegateProxy = DownloadDelegateProxy()
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
-    /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
-    /// e limpeza automática em avisos de memória.
-    @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDir)
+    /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread,
+    /// limpeza automática em avisos de memória e adaptação ao perfil térmico/energético.
+    @ObservationIgnored private(set) lazy var artworkStore: ArtworkStore = {
+        let store = ArtworkStore(directory: artworkDir)
+        powerMonitor.register(store)
+        if powerMonitor.profile != .normal {
+            store.applyPowerProfile(powerMonitor.profile)
+        }
+        return store
+    }()
     /// Varreduras em fila: duas varreduras ao mesmo tempo (ex.: vários envios Wi-Fi
     /// terminando juntos) liam a mesma lista antiga e a última apagava o que a outra achou.
     @ObservationIgnored private var scanChain: Task<Void, Never>?
@@ -226,6 +233,7 @@ final class OfflineManager {
     private let customDocumentsDir: URL?
     private let customAppSupportDir: URL?
     private let accessTokenProvider: (@MainActor () async throws -> String)?
+    @ObservationIgnored private let powerMonitor: PowerAndMemoryMonitor
 
     @ObservationIgnored private lazy var downloadSession: URLSession = {
         let config = sessionConfiguration ?? {
@@ -298,12 +306,14 @@ final class OfflineManager {
         documentsDir: URL? = nil,
         appSupportDir: URL? = nil,
         scanOnInit: Bool = true,
-        accessTokenProvider: (@MainActor () async throws -> String)? = nil
+        accessTokenProvider: (@MainActor () async throws -> String)? = nil,
+        powerMonitor: PowerAndMemoryMonitor = .shared
     ) {
         self.sessionConfiguration = sessionConfiguration
         self.customDocumentsDir = documentsDir
         self.customAppSupportDir = appSupportDir
         self.accessTokenProvider = accessTokenProvider
+        self.powerMonitor = powerMonitor
         // Instalações antigas já têm a pasta: marca aqui também.
         Self.excludeFromBackup(driveDownloadsDir)
         loadIndex()

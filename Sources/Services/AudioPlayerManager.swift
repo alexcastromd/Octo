@@ -12,7 +12,7 @@ extension Notification.Name {
 
 @MainActor
 @Observable
-final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient, PowerAndMemoryClient {
     private(set) var currentTrack: DriveItem?
     private(set) var currentArtwork: UIImage?
     /// O que diferencia a faixa atual de outra com as mesmas tags (nil = não tem gêmea).
@@ -28,8 +28,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             if oldValue != isPlaying {
                 syncMeterTimer()
                 if isPlaying {
+                    powerMonitor.beginPlaybackSession(.mainPlayer)
                     scheduleProactiveTokenRefreshIfNeeded()
                 } else {
+                    powerMonitor.endPlaybackSession(.mainPlayer)
                     cancelProactiveTokenRefresh()
                     cancelStallWatchdog()
                     cancelUnexpectedPauseReconciliation()
@@ -142,7 +144,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private var loadingIndicatorTask: Task<Void, Never>?
     private var meteringClients = 0
     private var meterTimer: Timer?
+    @ObservationIgnored private var activeMeterInterval: TimeInterval?
+    @ObservationIgnored private var activeTimeObserverInterval: TimeInterval?
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
+    @ObservationIgnored private let powerMonitor: PowerAndMemoryMonitor
     /// Cache em memória da leitura da caixa `dec3` por faixa (evita repetir Range requests
     /// no Drive toda vez que a mesma faixa Atmos/E-AC-3 toca).
     private var dec3Cache: [String: (isJOC: Bool, complexity: Int)] = [:]
@@ -232,10 +237,12 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     init(
         sessionCoordinator: AudioSessionCoordinator = .shared,
-        lifecycle: PlaybackLifecycleCoordinator = .shared
+        lifecycle: PlaybackLifecycleCoordinator = .shared,
+        powerMonitor: PowerAndMemoryMonitor = .shared
     ) {
         self.sessionCoordinator = sessionCoordinator
         self.lifecycle = lifecycle
+        self.powerMonitor = powerMonitor
         muteState.setBoost(Self.boostGain(db: volumeBoostDB))
         // Lê a rota atual sem ativar a AVAudioSession: ativar ao abrir o app (ou ao acordar
         // em segundo plano para AlbumQuery / OpenStudioIntent) pausaria outros apps.
@@ -246,6 +253,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             sessionCoordinator.setActiveOwner(self)
         }
         lifecycle.register(self)
+        powerMonitor.register(self)
         surroundObserver = NotificationCenter.default.addObserver(
             forName: .surround714WillPlay, object: nil, queue: .main
         ) { [weak self] _ in
@@ -984,7 +992,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     func beginMetering() {
         meteringClients += 1
         guard meteringClients == 1 else { return }
-        muteState.meteringEnabled = true
+        muteState.meteringEnabled = !powerMonitor.profile.isMeteringSuspended
         updateAudioMix()
         syncMeterTimer()
     }
@@ -998,21 +1006,34 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         updateAudioMix()
     }
 
-    /// Mantém o timer de 15 Hz ativo apenas quando o Palco está aberto, tocando e com o app
-    /// em primeiro plano (economiza CPU e bateria quando pausado ou em segundo plano).
+    /// Mantém o timer de metering ativo apenas quando o Palco está aberto, tocando, em primeiro
+    /// plano e fora de estresse térmico crítico (15 Hz normal, 5 Hz econômico, suspenso em `.critical`).
     private func syncMeterTimer() {
-        let shouldRun = meteringClients > 0 && isPlaying && lifecycle.isForeground
-        if shouldRun {
-            guard meterTimer == nil else { return }
-            let timer = Timer(timeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
+        let targetInterval = powerMonitor.profile.audioPlayerMeterInterval
+        let shouldEnableTapMetering = meteringClients > 0 && !powerMonitor.profile.isMeteringSuspended
+        if muteState.meteringEnabled != shouldEnableTapMetering {
+            muteState.meteringEnabled = shouldEnableTapMetering
+        }
+
+        let shouldRun = meteringClients > 0 && isPlaying && lifecycle.isForeground && targetInterval != nil
+        if shouldRun, let interval = targetInterval {
+            if meterTimer != nil, activeMeterInterval == interval { return }
+            meterTimer?.invalidate()
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pollLevels() }
             }
             RunLoop.main.add(timer, forMode: .common)
             meterTimer = timer
-        } else if let timer = meterTimer {
-            timer.invalidate()
-            meterTimer = nil
-            if !isPlaying { meter.reset() }
+            activeMeterInterval = interval
+        } else {
+            if let timer = meterTimer {
+                timer.invalidate()
+                meterTimer = nil
+                activeMeterInterval = nil
+            }
+            if !isPlaying || targetInterval == nil {
+                meter.reset()
+            }
         }
     }
 
@@ -2617,8 +2638,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     private func attachTimeObserver() {
-        guard lifecycle.isForeground, let avPlayer = player, timeObserver == nil else { return }
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        guard lifecycle.isForeground, let avPlayer = player else { return }
+        let targetSeconds = powerMonitor.profile.audioPlayerTimeObserverInterval
+        if timeObserver != nil, activeTimeObserverInterval == targetSeconds { return }
+        detachTimeObserver()
+        let interval = CMTime(seconds: targetSeconds, preferredTimescale: 600)
         timeObserver = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self else { return }
@@ -2641,6 +2665,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 }
             }
         }
+        activeTimeObserverInterval = targetSeconds
     }
 
     private func detachTimeObserver() {
@@ -2648,6 +2673,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             player.removeTimeObserver(observer)
         }
         timeObserver = nil
+        activeTimeObserverInterval = nil
     }
 
     private func syncClockFromPlayer() {
@@ -2675,6 +2701,15 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         syncClockFromPlayer()
         attachTimeObserver()
         syncMeterTimer()
+    }
+
+    // MARK: - PowerAndMemoryClient
+
+    func powerProfileDidChange(_ profile: PowerProfile) {
+        syncMeterTimer()
+        if player != nil, lifecycle.isForeground {
+            attachTimeObserver()
+        }
     }
 
     private func cleanupPlayerObservers() {
@@ -2705,6 +2740,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var hasActivePlayerForTesting: Bool { player != nil }
     var activePlayerObjectIDForTesting: ObjectIdentifier? { player.map(ObjectIdentifier.init) }
     var hasActiveTimeObserverForTesting: Bool { timeObserver != nil }
+    var activeTimeObserverIntervalForTesting: TimeInterval? { activeTimeObserverInterval }
+    var isMeterTimerActiveForTesting: Bool { meterTimer != nil }
+    var activeMeterIntervalForTesting: TimeInterval? { activeMeterInterval }
+    var isTapMeteringEnabledForTesting: Bool { muteState.meteringEnabled }
     var activePlayerRateForTesting: Float { player?.rate ?? 0 }
     var activePlayerVolumeForTesting: Float? { player?.volume }
     var isPlayerTimeControlPlayingForTesting: Bool { player?.timeControlStatus == .playing }
@@ -2755,6 +2794,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     func setLoadingForTesting(_ loading: Bool) {
         isLoading = loading
+    }
+
+    func setPlayingForTesting(_ playing: Bool) {
+        isPlaying = playing
     }
 
     func setLoadTaskForTesting(_ task: Task<Void, Never>?) {

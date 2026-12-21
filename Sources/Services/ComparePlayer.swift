@@ -9,10 +9,20 @@ import Observation
 /// Vive só enquanto a tela de comparação está aberta.
 @MainActor
 @Observable
-final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient, PowerAndMemoryClient {
     /// 0 = A, 1 = B (posição na tela).
     private(set) var selected = 0
-    private(set) var isPlaying = false
+    private(set) var isPlaying = false {
+        didSet {
+            if oldValue != isPlaying {
+                if isPlaying {
+                    powerMonitor.beginPlaybackSession(.compare)
+                } else {
+                    powerMonitor.endPlaybackSession(.compare)
+                }
+            }
+        }
+    }
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
     /// Teste cego: A e B são sorteados e os nomes ficam escondidos até revelar.
@@ -23,6 +33,8 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
     private(set) var errorMessage: String?
 
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
+    @ObservationIgnored private let powerMonitor: PowerAndMemoryMonitor
+    @ObservationIgnored private var activeClockInterval: TimeInterval?
     @ObservationIgnored private var players: [AVPlayer] = []
     @ObservationIgnored private var loadedURLs: [URL] = []
     @ObservationIgnored private var needsRebuildAfterReset = false
@@ -40,12 +52,15 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
 
     init(
         sessionCoordinator: AudioSessionCoordinator = .shared,
-        lifecycle: PlaybackLifecycleCoordinator = .shared
+        lifecycle: PlaybackLifecycleCoordinator = .shared,
+        powerMonitor: PowerAndMemoryMonitor = .shared
     ) {
         self.sessionCoordinator = sessionCoordinator
         self.lifecycle = lifecycle
+        self.powerMonitor = powerMonitor
         sessionCoordinator.register(self)
         lifecycle.register(self)
+        powerMonitor.register(self)
     }
 
     deinit {
@@ -103,15 +118,17 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
             detachClock()
             return
         }
-        guard audible !== observerOwner else { return }
+        let targetSeconds = powerMonitor.profile.compareTimeObserverInterval
+        guard audible !== observerOwner || activeClockInterval != targetSeconds else { return }
         detachClock()
         timeObserver = audible.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            forInterval: CMTime(seconds: targetSeconds, preferredTimescale: 600),
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         observerOwner = audible
+        activeClockInterval = targetSeconds
     }
 
     private func detachClock() {
@@ -120,6 +137,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
         }
         timeObserver = nil
         observerOwner = nil
+        activeClockInterval = nil
     }
 
     /// Para as duas faixas no fim da menor duração mesmo em segundo plano, sem polling periódico.
@@ -204,6 +222,14 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
             alignFollower()
         }
         attachClock()
+    }
+
+    // MARK: - PowerAndMemoryClient
+
+    func powerProfileDidChange(_ profile: PowerProfile) {
+        if lifecycle.isForeground, audiblePlayer != nil {
+            attachClock()
+        }
     }
 
     func togglePlay() {
@@ -386,6 +412,7 @@ final class ComparePlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant
     var hasClockObserverForTesting: Bool { timeObserver != nil && observerOwner != nil }
     var loadedURLsForTesting: [URL] { loadedURLs }
     var hasActiveClockObserverForTesting: Bool { timeObserver != nil }
+    var activeClockIntervalForTesting: TimeInterval? { activeClockInterval }
     var hasActiveBoundaryObserverForTesting: Bool { boundaryObserver != nil }
     var endObserverCountForTesting: Int { endObservers.count }
     var audibleItemForTesting: AVPlayerItem? { audiblePlayer?.currentItem }

@@ -25,7 +25,7 @@ protocol RemoteCommandTarget: AnyObject {
 /// it uses AVAudioEngine so the 12 channels can be placed around the listener.
 @MainActor
 @Observable
-final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
+final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient, PowerAndMemoryClient {
     enum Mode: String, CaseIterable, Identifiable {
         /// The 12 channels placed around the listener by the app's own 3D renderer (headphones).
         case headphones3D
@@ -37,7 +37,16 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
 
     private(set) var current: Surround714Pair?
     private(set) var isPlaying = false {
-        didSet { if oldValue != isPlaying { syncMetering() } }
+        didSet {
+            if oldValue != isPlaying {
+                syncMetering()
+                if isPlaying {
+                    powerMonitor.beginPlaybackSession(.surround714)
+                } else {
+                    powerMonitor.endPlaybackSession(.surround714)
+                }
+            }
+        }
     }
     private(set) var duration: Double = 0
     private(set) var mutedChannels: Set<Int> = []
@@ -84,8 +93,10 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     @ObservationIgnored private var connectedMode: Mode?
 
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
+    @ObservationIgnored private let powerMonitor: PowerAndMemoryMonitor
     @ObservationIgnored private var meteringClients = 0
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var activeTimerInterval: TimeInterval?
     @ObservationIgnored private var pendingConfigChangeTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var engineConfigObserver: NSObjectProtocol?
@@ -96,14 +107,19 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     @ObservationIgnored var onPushGainsForTesting: (() -> Void)?
     var connectedRateForTesting: Double? { connectedRate }
     var hasActiveTimerForTesting: Bool { timer != nil }
+    var activeTimerIntervalForTesting: TimeInterval? { activeTimerInterval }
     var isMeteringActiveForTesting: Bool { shouldMeter }
     var audioEngineObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(engine) }
     var decoderForTesting: Surround714Decoder { decoder }
 
     private static let crashFlagKey = "s714.connecting3D"
 
-    init(lifecycle: PlaybackLifecycleCoordinator = .shared) {
+    init(
+        lifecycle: PlaybackLifecycleCoordinator = .shared,
+        powerMonitor: PowerAndMemoryMonitor = .shared
+    ) {
         self.lifecycle = lifecycle
+        self.powerMonitor = powerMonitor
         var initialMode = Mode(rawValue: UserDefaults.standard.string(forKey: "s714.mode") ?? "") ?? .headphones3D
         var fellBack = false
         if UserDefaults.standard.bool(forKey: Self.crashFlagKey) {
@@ -125,6 +141,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         attachAndBindCurrentGraph()
         observe()
         lifecycle.register(self)
+        powerMonitor.register(self)
     }
 
     deinit {
@@ -347,11 +364,14 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     }
 
     private var shouldMeter: Bool {
-        meteringClients > 0 && isPlaying && lifecycle.isForeground
+        meteringClients > 0 && isPlaying && lifecycle.isForeground && !powerMonitor.profile.isMeteringSuspended
     }
 
     private func syncMetering() {
         let active = shouldMeter
+        if let interval = powerMonitor.profile.surround714MeterInterval {
+            decoder.setLevelPushInterval(interval)
+        }
         decoder.setMeteringEnabled(active)
         if !active {
             meter.reset()
@@ -678,15 +698,19 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             stopTimer()
             return
         }
+        let interval = powerMonitor.profile.surround714ClockInterval
+        if timer != nil, activeTimerInterval == interval { return }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateClock() }
         }
+        activeTimerInterval = interval
     }
 
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+        activeTimerInterval = nil
     }
 
     // MARK: - PlaybackLifecycleClient
@@ -702,6 +726,15 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             startTimer()
         }
         syncMetering()
+    }
+
+    // MARK: - PowerAndMemoryClient
+
+    func powerProfileDidChange(_ profile: PowerProfile) {
+        syncMetering()
+        if isPlaying, lifecycle.isForeground {
+            startTimer()
+        }
     }
 
     private func updateClock() {

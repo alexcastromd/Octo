@@ -41,6 +41,8 @@ final class Surround714Decoder: @unchecked Sendable {
     private var startFrame: AVAudioFramePosition = 0
     /// Medição RMS e envio para o Palco só rodam quando há tela visível em primeiro plano.
     private var meteringEnabled = false
+    /// Intervalo mínimo entre publicações de níveis RMS (adaptado conforme o perfil energético).
+    private var levelPushInterval: TimeInterval = PowerProfile.normal.surround714MeterInterval ?? (1.0 / 15.0)
 
     /// Serializa apenas `playerNode.scheduleBuffer` e `playerNode.stop()` (microssegundos, nunca durante I/O).
     /// Ordem de locks quando combinados: sempre `nodeLock` antes de `stateLock`.
@@ -167,6 +169,20 @@ final class Surround714Decoder: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return meteringEnabled
+    }
+
+    /// Ajusta dinamicamente o intervalo de publicação de níveis RMS (ex.: 15 Hz normal, 5 Hz econômico).
+    func setLevelPushInterval(_ interval: TimeInterval) {
+        let clamped = max(1.0 / 60.0, interval)
+        stateLock.lock()
+        levelPushInterval = clamped
+        stateLock.unlock()
+    }
+
+    var currentLevelPushInterval: TimeInterval {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return levelPushInterval
     }
 
     /// Esta geração ainda é a atual? (Leitura imediata sem esperar a fila de decodificação.)
@@ -373,7 +389,8 @@ final class Surround714Decoder: @unchecked Sendable {
             levelSmoothing[i] = target > levelSmoothing[i] ? target : max(target, levelSmoothing[i] * 0.8)
         }
         let now = Date()
-        guard now.timeIntervalSince(lastLevelPush) > 1.0 / 15 else { return }
+        let interval = currentLevelPushInterval
+        guard now.timeIntervalSince(lastLevelPush) >= interval else { return }
         lastLevelPush = now
         let levels = levelSmoothing
         let callback = onLevels

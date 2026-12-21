@@ -11,10 +11,16 @@ struct OctoApp: App {
     @State private var surround714: Surround714Player
     @State private var stems: StemsPlayer
     @State private var presetStore: ChannelPresetStore
+    private let powerMonitor: PowerAndMemoryMonitor
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
 
     init() {
+        // Registra o assinante MetricKit e os observadores de energia/temperatura/memória logo
+        // na partida do app, inclusive em ativações em segundo plano.
+        let monitor = PowerAndMemoryMonitor.shared
+        self.powerMonitor = monitor
+
         // Dicas do sistema (TipKit), ex.: a do Palco.
         try? Tips.configure()
 
