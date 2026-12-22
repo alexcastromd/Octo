@@ -99,8 +99,8 @@ Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arqui
   `AVAudioMix` com o volume de cada uma; pausa os outros players (`.stemsWillPlay`), tela bloqueada,
   mini player e mistura lembrada por música (`StemsMixStore`).
 - `StemsPlayerView`: mesma cara do Tocando agora, com **Capa | Stems** na barra de baixo. Lista dos
-  grupos: tocar tira/coloca, segurar deixa só ele. Grupo de um stem só: deslizar na linha muda o
-  volume. Com mais de um, o ícone de controles abre uma janela com eles (mesmos gestos).
+  grupos: tocar tira/coloca, segurar deixa só ele. O ícone de controles abre uma janela com os stems
+  do grupo: tocar liga/desliga, deslizar para os lados muda o volume.
 - Falta: medidor de nível real por grupo (hoje o ícone só anima enquanto toca); se a troca de volume
   tiver atraso ou estalo, passar para `AVAudioEngine` com um `AVAudioPlayerNode` por faixa.
 

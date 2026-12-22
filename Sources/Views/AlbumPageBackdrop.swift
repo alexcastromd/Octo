@@ -113,11 +113,23 @@ private struct AlbumPageBackground: View {
         .accessibilityHidden(true)
     }
 
-    /// Curva suave nas duas pontas e longa (a altura da capa): num trecho curto aparecia uma faixa.
-    private static let fade = Gradient(stops: (0...10).map { step -> Gradient.Stop in
-        let t = Double(step) / 10
-        return Gradient.Stop(color: .black.opacity(1 - t * t * (3 - 2 * t)), location: t)
-    })
+    /// Máscara do fundo: opaca até o trecho final, que some numa curva suave nas duas pontas.
+    ///
+    /// Um degradê só, e não uma cor lisa em cima de um degradê: a emenda dos dois caía entre dois pixels
+    /// na animação de zoom e aparecia como uma linha fina na borda de cima da capa.
+    private static func fadeOut(height: CGFloat, fadeLength: CGFloat) -> LinearGradient {
+        let start = solidPart(height: height, fadeLength: fadeLength)
+        let stops = (0...10).map { step -> Gradient.Stop in
+            let t = Double(step) / 10
+            return Gradient.Stop(color: .black.opacity(1 - t * t * (3 - 2 * t)), location: start + (1 - start) * t)
+        }
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+    }
+
+    /// Fração da altura antes de o degradê começar.
+    private static func solidPart(height: CGFloat, fadeLength: CGFloat) -> CGFloat {
+        height > 0 ? max(0, 1 - fadeLength / height) : 0
+    }
 
     /// Cor cheia no topo, sumindo atrás da capa: o nome do álbum já fica sobre o fundo do sistema.
     /// (Transparente pelo cabeçalho todo, qualquer cor virava tom pastel no modo claro.)
@@ -129,22 +141,15 @@ private struct AlbumPageBackground: View {
                 let bottom = header.minY - geo.frame(in: .global).minY + coverTop + fadeLength
                 // Sobe junto com o cabeçalho; puxando a lista para baixo, a cor cheia acompanha até o topo.
                 let height = max(bottom, coverTop + fadeLength)
-                VStack(spacing: 0) {
-                    Color(uiColor: tint)
-                    LinearGradient(
-                        colors: [Color(uiColor: tint), ArtworkTint.washColor(tint)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: fadeLength)
-                }
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(gradient: Self.fade, startPoint: .top, endPoint: .bottom)
-                            .frame(height: fadeLength)
-                    }
-                }
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(uiColor: tint), location: Self.solidPart(height: height, fadeLength: fadeLength)),
+                        .init(color: ArtworkTint.washColor(tint), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .mask { Self.fadeOut(height: height, fadeLength: fadeLength) }
                 .frame(height: height)
                 .offset(y: min(bottom - height, 0))
             }
@@ -167,13 +172,7 @@ private struct AlbumPageBackground: View {
                         LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
                             .frame(height: AlbumPageBackdrop.barHeight)
                     }
-                    .mask {
-                        VStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(gradient: Self.fade, startPoint: .top, endPoint: .bottom)
-                                .frame(height: side * 0.5)
-                        }
-                    }
+                    .mask { Self.fadeOut(height: height, fadeLength: side * 0.5) }
                     .offset(y: min(bottom - side, 0))
             }
         }
