@@ -3,7 +3,6 @@ import UIKit
 
 struct ContentView: View {
     @Environment(AudioPlayerManager.self) private var player
-    @Environment(Surround714Player.self) private var surround714
     @Environment(StemsPlayer.self) private var stems
     @Environment(OfflineManager.self) private var offline
     /// Player de tela cheia aberto (nil = só o mini player). Ver `PlayerPresentation.swift`.
@@ -38,7 +37,7 @@ struct ContentView: View {
                 OfflineLibraryView()
             }
             Tab("Estúdio", systemImage: "slider.horizontal.3", value: 3) {
-                Surround714View(
+                StudioView(
                     onOpenStemsPlayer: { presentPlayer(.stems) }
                 )
             }
@@ -128,8 +127,6 @@ struct ContentView: View {
     @ViewBuilder
     private func fullPlayer(_ kind: FullPlayerKind) -> some View {
         switch kind {
-        case .surround714:
-            Surround714PlayerView()
         case .stems:
             StemsPlayerView()
         case .nowPlaying:
@@ -138,8 +135,7 @@ struct ContentView: View {
     }
 
     private var hasActiveTrack: Bool {
-        (surround714.isFrontmost && surround714.current != nil)
-            || (stems.isFrontmost && stems.current != nil)
+        (stems.isFrontmost && stems.current != nil)
             || player.currentTrack != nil
     }
 
@@ -154,9 +150,7 @@ struct ContentView: View {
     /// Conteúdo do mini player, usado na barra de abas e no topo do cartão durante a transição.
     private var miniBar: some View {
         ZStack {
-            if surround714.isFrontmost, let pair = surround714.current {
-                Surround714MiniBar(pair: pair) { presentPlayer(.surround714) }
-            } else if stems.isFrontmost, let track = stems.current {
+            if stems.isFrontmost, let track = stems.current {
                 StemsMiniBar(track: track) { presentPlayer(.stems) }
             } else if let track = player.currentTrack {
                 MiniPlayerBar(track: track) { presentPlayer(.nowPlaying) }
@@ -232,7 +226,7 @@ private struct MiniPlayerPlacementReader: ViewModifier {
     }
 }
 
-/// Layout compartilhado dos três mini players no acessório da barra de abas do iOS 26.
+/// Layout compartilhado dos mini players no acessório da barra de abas do iOS 26.
 /// Recolhido (`.inline`, ao rolar), esconde subtítulo e avançar para o título não truncar.
 private struct PlayerAccessoryBar<Subtitle: View>: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
@@ -313,30 +307,6 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
         .padding(.horizontal, MiniPlayerMetrics.horizontalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Capsule())
-    }
-}
-
-/// Mini player da área 7.1.4 (mesmo visual do principal).
-private struct Surround714MiniBar: View {
-    @Environment(Surround714Player.self) private var player
-    let pair: Surround714Pair
-    let onTap: () -> Void
-
-    var body: some View {
-        PlayerAccessoryBar(
-            artwork: player.artwork,
-            title: pair.title,
-            isPlaying: player.isPlaying,
-            onTap: onTap,
-            onPlayPause: { player.togglePlayPause() },
-            onNext: { player.next() }
-        ) {
-            HStack(spacing: 5) {
-                if !pair.artist.isEmpty { Text(pair.artist).lineLimit(1) }
-                Text(pair.artist.isEmpty ? "7.1.4" : "• 7.1.4")
-                    .fontWeight(.semibold)
-            }
-        }
     }
 }
 

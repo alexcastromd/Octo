@@ -1,5 +1,8 @@
 import Foundation
 
+// O player 7.1.4 está arquivado em `Arquivo/7.1.4`. Aqui fica só o que reconhece os dois arquivos do
+// par: o "base" toca como 7.1 comum, o "alturas" fica escondido e os dois são apagados juntos.
+
 /// A 7.1.4 track exported by Cavernize as two FLACs, because FLAC holds at most 8 channels:
 /// "<nome> [7.1.4 base].flac" (7.1 bed: L R C LFE Rls Rrs Ls Rs) and
 /// "<nome> [7.1.4 alturas].flac" (heights: Ltf Rtf Ltb Rtb).
@@ -38,15 +41,6 @@ struct Surround714Pair: Identifiable, Hashable {
     }
 }
 
-/// 7.1.4 pairs of one album (same album tag and album artist).
-struct Surround714Album: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let artist: String
-    let artworkFilename: String?
-    let pairs: [Surround714Pair]
-}
-
 enum Surround714Library {
     static let baseTag = "[7.1.4 base]"
     static let heightsTag = "[7.1.4 alturas]"
@@ -54,6 +48,11 @@ enum Surround714Library {
     /// Is this file half of a 7.1.4 pair?
     static func isPairFile(_ item: DriveItem) -> Bool {
         role(of: item) != nil
+    }
+
+    /// Só a metade das alturas: sozinha não é música para ouvir, então nunca aparece na Biblioteca.
+    static func isHeightsFile(_ item: DriveItem) -> Bool {
+        role(of: item)?.0 == .heights
     }
 
     private enum Role { case base, heights }
@@ -132,17 +131,5 @@ enum Surround714Library {
         }
         orphans.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return (pairs, orphans)
-    }
-
-    /// Groups the pairs into albums, like the main library (album tag + album artist).
-    static func albums(from pairs: [Surround714Pair]) -> [Surround714Album] {
-        LibraryGrouping.groupAlbums(
-            from: pairs,
-            albumTitle: \.albumTitle,
-            albumArtist: \.albumArtist,
-            driveItem: \.base
-        ) { id, title, artist, artworkFilename, sorted in
-            Surround714Album(id: id, title: title, artist: artist, artworkFilename: artworkFilename, pairs: sorted)
-        }
     }
 }

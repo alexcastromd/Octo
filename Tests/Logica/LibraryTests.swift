@@ -63,6 +63,9 @@ final class LibraryTests: XCTestCase {
         ])
         XCTAssertEqual(Set(result.pairs.map { "\($0.base.id)+\($0.heights.id)" }), ["a1+a2", "b1+b2"])
         XCTAssertEqual(result.orphans.map(\.id), ["solo"])
+        // O "base" toca como 7.1 comum; só o "alturas" fica fora da Biblioteca.
+        XCTAssertEqual(result.pairs.map { Surround714Library.isHeightsFile($0.heights) }, [true, true])
+        XCTAssertFalse(Surround714Library.isHeightsFile(result.orphans[0]))
     }
 
     // MARK: - FLAC

@@ -329,7 +329,7 @@ def parse_navigation(repo_root: Path) -> dict[str, Any]:
         nav["bottomAccessory"] = {
             "modifier": "PlayerTabAccessoryModifier",
             "behavior": ".tabBarMinimizeBehavior(.onScrollDown)",
-            "players": ["Surround714MiniBar", "StemsMiniBar", "MiniPlayerBar"],
+            "players": ["StemsMiniBar", "MiniPlayerBar"],
         }
 
     return nav

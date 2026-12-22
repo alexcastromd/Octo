@@ -21,24 +21,18 @@ final class OfflineManager {
     /// `nil` indica que os parâmetros ainda não foram enviados nesta sessão.
     private var lastShortcutAlbumSignature: [String: String]?
     @ObservationIgnored private var shortcutSyncTask: Task<Void, Never>?
-    /// Faixas da biblioteca principal: sem as metades dos pares 7.1.4 do Cavernize, que só
-    /// tocam juntas na aba 7.1.4 (aqui apareceriam em dobro, uma delas só com as alturas).
+    /// Faixas da biblioteca principal: sem o arquivo de alturas dos pares 7.1.4 do Cavernize,
+    /// que apareceria em dobro e só com os canais de cima.
     private(set) var libraryTracks: [DriveItem] = []
     private(set) var artists: [ArtistGroup] = []
     /// Muda sempre que as listas derivadas (álbuns, artistas, versões…) são refeitas.
     /// As telas guardam suas listas filtradas/ordenadas e só refazem quando ele muda.
     private(set) var libraryRevision = 0
-    /// Pares 7.1.4 do Cavernize, seus álbuns e as metades sem par. Em cache como os álbuns:
-    /// a aba 7.1.4 recalculava os pares a cada redesenho (a cada play/pause/mute).
+    /// Pares 7.1.4 do Cavernize e os arquivos de alturas que ficaram sem a música.
     private(set) var surroundPairs: [Surround714Pair] = []
-    private(set) var surroundAlbums: [Surround714Album] = []
     private(set) var surroundOrphans: [DriveItem] = []
     private(set) var surroundPairByBaseID: [String: Surround714Pair] = [:]
 
-    /// Retorna o par 7.1.4 associado a uma faixa da Biblioteca, se houver.
-    func surroundPair(for track: DriveItem) -> Surround714Pair? {
-        surroundPairByBaseID[track.id]
-    }
     /// Músicas em stems ("[stems]" no nome) e seus álbuns: só no Estúdio, fora da Biblioteca.
     private(set) var stemsTracks: [StemsTrack] = []
     private(set) var stemsAlbums: [StemsAlbum] = []
@@ -341,18 +335,18 @@ final class OfflineManager {
         stemsAlbums = StemsLibrary.albums(from: stemsTracks)
         let surround = Surround714Library.pairs(from: downloadedTracks)
         surroundPairs = surround.pairs
-        surroundOrphans = surround.orphans
-        surroundAlbums = Surround714Library.albums(from: surround.pairs)
+        surroundOrphans = surround.orphans.filter(Surround714Library.isHeightsFile)
+        // Um "base" sem as alturas é um 7.1 completo: entra na Biblioteca como qualquer música.
+        let loneBaseIDs = Set(surround.orphans.filter { !Surround714Library.isHeightsFile($0) }.map(\.id))
         surroundPairByBaseID = Dictionary(uniqueKeysWithValues: surround.pairs.map { ($0.base.id, $0) })
-        // Pares 7.1.4 entram naturalmente na Biblioteca usando o arquivo base como faixa de 12 canais;
-        // só Stems ficam no Estúdio.
+        // O player 7.1.4 está arquivado: do par, entra na Biblioteca só o "base", que toca como 7.1.
+        // Stems ficam no Estúdio.
         let regularTracks = downloadedTracks.filter {
-            !Surround714Library.isPairFile($0) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
+            (!Surround714Library.isPairFile($0) || loneBaseIDs.contains($0.id)) && !StemsLibrary.isStemsFile($0) && !hiddenTrackIDs.contains($0.id)
         }
         let surroundLibraryTracks: [DriveItem] = surround.pairs.compactMap { pair in
             guard !hiddenTrackIDs.contains(pair.base.id) else { return nil }
             var item = pair.base
-            item.channelCount = 12
             if item.metaTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
                 item.metaTitle = pair.key
             }

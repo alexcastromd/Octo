@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import UIKit
 
-/// Player das músicas em stems. Separado do AudioPlayerManager (como o do 7.1.4): lá cada
+/// Player das músicas em stems. Separado do AudioPlayerManager: lá cada
 /// item tem uma faixa de áudio e o tap do Palco; aqui o arquivo tem uma faixa por stem, todas
 /// postas numa AVMutableComposition e tocadas juntas, com o volume de cada uma no AVAudioMix.
 /// Assim a sincronia é a do próprio arquivo e avançar/voltar não desalinha nada.

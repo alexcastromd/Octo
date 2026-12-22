@@ -8,7 +8,6 @@ struct OctoApp: App {
     @State private var offlineManager: OfflineManager
     @State private var playerManager: AudioPlayerManager
     @State private var wifiServer = WiFiUploadServer()
-    @State private var surround714: Surround714Player
     @State private var stems: StemsPlayer
     @State private var presetStore: ChannelPresetStore
     @Environment(\.scenePhase) private var scenePhase
@@ -32,7 +31,6 @@ struct OctoApp: App {
         let offline = OfflineManager()
         #endif
         let player = AudioPlayerManager()
-        let surround = Surround714Player()
         let stemsPlayer = StemsPlayer()
         let presets = ChannelPresetStore()
         player.bind(auth: auth, offline: offline)
@@ -49,15 +47,11 @@ struct OctoApp: App {
         #else
         player.restoreSession()
         #endif
-        surround.offline = offline
-        surround.mainPlayer = player
-        player.surround714Player = surround
         stemsPlayer.offline = offline
         stemsPlayer.mainPlayer = player
         _authService = State(initialValue: auth)
         _offlineManager = State(initialValue: offline)
         _playerManager = State(initialValue: player)
-        _surround714 = State(initialValue: surround)
         _stems = State(initialValue: stemsPlayer)
         _presetStore = State(initialValue: presets)
 
@@ -77,7 +71,6 @@ struct OctoApp: App {
                 .environment(offlineManager)
                 .environment(playerManager)
                 .environment(wifiServer)
-                .environment(surround714)
                 .environment(stems)
                 .environment(presetStore)
                 .preferredColorScheme(selectedTheme.colorScheme)

@@ -6,7 +6,7 @@ enum RemoteCommand {
     case play, pause, toggle, next, previous, seek
 }
 
-/// Um dos players do app (principal, 7.1.4, Stems, Comparar). Só um toca por vez:
+/// Um dos players do app (principal ou Stems). Só um toca por vez:
 /// quem tem a vez é o `PlaybackRouter.active`.
 @MainActor
 protocol PlaybackEngine: AnyObject {
@@ -49,7 +49,7 @@ final class PlaybackRouter {
 
     /// Player principal: tem a vez quando nenhum outro está tocando.
     private(set) weak var main: AudioPlayerManager?
-    /// Outro player com a vez (7.1.4, Stems, Comparar). nil = o principal.
+    /// Outro player com a vez (Stems). nil = o principal.
     private(set) weak var override: (any PlaybackEngine)?
     private var engines: [WeakEngine] = []
     private var commandsConfigured = false

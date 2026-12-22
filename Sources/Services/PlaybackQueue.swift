@@ -67,8 +67,7 @@ struct PlaybackQueue: Equatable {
         }
     }
 
-    /// "Aleatório" do álbum: `order` já embaralhada (o player olha a primeira antes, para
-    /// mandar pares 7.1.4 ao motor certo).
+    /// "Aleatório" do álbum: `order` já vem embaralhada.
     mutating func startShuffled(original list: [DriveItem], order: [DriveItem]) {
         isShuffled = true
         original = list

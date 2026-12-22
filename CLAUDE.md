@@ -25,6 +25,7 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
 - Cor por álbum: `ArtworkTint.color(from:)` (cor marcante da capa) e `ArtworkTint.readable(_:dark:)`
   (versão legível para ícones/textos). Personalização em `Sources/Views/AppAppearance.swift`.
 - Pendências e ideias: `docs/PLANOS.md`.
+- `Arquivo/` guarda código tirado do app (player 7.1.4) e não é compilado: não editar nem usar como referência.
 
 ## Design (referência visual para agentes)
 

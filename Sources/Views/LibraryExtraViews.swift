@@ -119,7 +119,6 @@ struct VersionDetailView: View {
     @Environment(AudioPlayerManager.self) private var player
     let groupID: String
     @Environment(\.dismiss) private var dismiss
-    @State private var compareFrom: DriveItem?
     @State private var editing: DriveItem?
     @State private var moving: [DriveItem]?
     @State private var adding = false
@@ -156,15 +155,6 @@ struct VersionDetailView: View {
         }
         .navigationTitle(group?.title ?? "Versões")
         .toolbar {
-            if let group, group.count >= 2 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        compareFrom = group.all.first
-                    } label: {
-                        Label("Comparar A/B", systemImage: "arrow.left.arrow.right")
-                    }
-                }
-            }
             if let group {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -202,9 +192,6 @@ struct VersionDetailView: View {
         } message: {
             Text("Só muda o nome do grupo; as faixas continuam como estão.")
         }
-        .sheet(item: $compareFrom) { first in
-            CompareFlowView(first: first, suggested: group?.all)
-        }
         .sheet(isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
             if let moving {
                 VersionPickerView(tracks: moving, excludingGroupID: groupID)
@@ -226,9 +213,6 @@ struct VersionDetailView: View {
         .buttonStyle(.plain)
         .contextMenu {
             QueueContextMenu(track: track)
-            Button { compareFrom = track } label: {
-                Label("Comparar com…", systemImage: "arrow.left.arrow.right")
-            }
             Button { editing = track } label: {
                 Label("Editar informações", systemImage: "pencil")
             }

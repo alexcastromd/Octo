@@ -150,7 +150,7 @@ enum PendingTab {
 
 struct OpenStudioIntent: AppIntent {
     static let title: LocalizedStringResource = "Abrir o Estúdio"
-    static let description = IntentDescription("Abre o Octo na aba Estúdio (7.1.4 e stems).")
+    static let description = IntentDescription("Abre o Octo na aba Estúdio (stems).")
     static let openAppWhenRun = true
 
     @MainActor

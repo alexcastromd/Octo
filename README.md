@@ -1,13 +1,13 @@
 # Octo
 
-Player de música nativo para iPhone (**iOS 26+**, SwiftUI) focado em áudio multicanal (**5.1, 7.1, 7.1.4 e Dolby Atmos / E-AC-3 JOC**), biblioteca offline, streaming do **Google Drive**, importação via **Arquivos / iCloud Drive, Compartilhar, AirDrop e servidor Wi-Fi**, e **Estúdio** para álbuns 7.1.4 e **Stems** multifaixa.
+Player de música nativo para iPhone (**iOS 26+**, SwiftUI) focado em áudio multicanal (**5.1, 7.1 e Dolby Atmos / E-AC-3 JOC**), biblioteca offline, streaming do **Google Drive**, importação via **Arquivos / iCloud Drive, Compartilhar, AirDrop e servidor Wi-Fi**, e **Estúdio** para **Stems** multifaixa.
 
 ## Principais recursos
 
 - **Reprodução multicanal e Áudio Espacial**: detecção real do layout de canais em FLAC, ALAC, WAV, M4A e Dolby Atmos (E-AC-3 JOC via caixa `dec3`), suporte nativo a Áudio Espacial nos AirPods e reprodução contínua sem pausa entre faixas (*gapless* via `AVQueuePlayer`).
 - **Mixer por canal e Palco**: controles de *mute*, *solo* e ganho por canal, com visualização de palco e opção para manter a mixagem entre faixas pelo nome do canal.
-- **Estúdio (7.1.4 e Stems)**: suporte a pares de arquivos `7.1.4` (`[7.1.4 base]` / `[7.1.4 alturas]`) e arquivos `[stems].m4a` multifaixa gerados com `tools/octo-stems.py`, com controle de volume, *mute* e *solo* por grupo e por stem.
-- **Biblioteca offline e organização**: importação por Arquivos/iCloud Drive (pastas vinculadas), menu Compartilhar, AirDrop ou upload pelo navegador via Wi-Fi local; edição de metadados e capas no app (com busca no iTunes e Deezer) sem alterar os arquivos originais; comparação A/B entre versões; detecção de faixas gêmeas/duplicadas; e integração com **Siri e Atalhos** (`AppIntents`).
+- **Estúdio (Stems)**: suporte a arquivos `[stems].m4a` multifaixa gerados com `tools/octo-stems.py`, com controle de volume, *mute* e *solo* por grupo e por stem.
+- **Biblioteca offline e organização**: importação por Arquivos/iCloud Drive (pastas vinculadas), menu Compartilhar, AirDrop ou upload pelo navegador via Wi-Fi local; edição de metadados e capas no app (com busca no iTunes e Deezer) sem alterar os arquivos originais; detecção de faixas gêmeas/duplicadas; e integração com **Siri e Atalhos** (`AppIntents`).
 
 ## 1. Gerar o `.ipa` grátis no GitHub Actions (sem Xcode no Mac)
 

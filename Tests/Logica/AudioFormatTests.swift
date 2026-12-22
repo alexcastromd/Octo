@@ -2,7 +2,7 @@ import AVFoundation
 import XCTest
 @testable import Octo
 
-/// Leitura do formato real: Dolby Atmos, nomes dos canais e o par 7.1.4.
+/// Leitura do formato real: Dolby Atmos, e nomes dos canais.
 final class AudioFormatTests: XCTestCase {
 
     // MARK: - Dolby Atmos (caixa dec3)
@@ -97,31 +97,5 @@ final class AudioFormatTests: XCTestCase {
         // O iOS às vezes informa 0 ou 2 canais para Atmos: não pode virar "estéreo" nem "multicanal real".
         XCTAssertEqual(info(0, 2, atmos: true).verdictLevel, .downmixed)
         XCTAssertEqual(info(2, 2, atmos: true).verdictLevel, .downmixed)
-    }
-
-    // MARK: - Par 7.1.4
-
-    private func audioFile(channels: AVAudioChannelCount, rate: Double = 48_000) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("s714-\(UUID().uuidString).caf")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels))
-        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: layout)
-        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 512))
-        buffer.frameLength = 512
-        try file.write(from: buffer)
-        return url
-    }
-
-    func testSurroundReaderReadsPairAndRejectsMismatchedFiles() throws {
-        let base = try audioFile(channels: 8)
-        let reader = try Merged714Reader(base: base, heights: try audioFile(channels: 4), chunk: 256)
-        var channels = Array(repeating: [Float](repeating: 0, count: 256), count: 12)
-        XCTAssertEqual(try reader.read(into: &channels), 256)
-        XCTAssertEqual(try reader.read(into: &channels), 256)
-        XCTAssertEqual(try reader.read(into: &channels), 0)
-
-        XCTAssertThrowsError(try Merged714Reader(base: base, heights: try audioFile(channels: 2), chunk: 256))
-        XCTAssertThrowsError(try Merged714Reader(base: base, heights: try audioFile(channels: 4, rate: 44_100), chunk: 256))
     }
 }

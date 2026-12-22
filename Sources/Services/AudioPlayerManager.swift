@@ -5,11 +5,6 @@ import MediaPlayer
 import Observation
 import UIKit
 
-extension Notification.Name {
-    /// O reforço de volume (Mixer → Reforço de volume) mudou: o player 7.1.4 atualiza o ganho.
-    static let volumeBoostDidChange = Notification.Name("Octo.volumeBoostDidChange")
-}
-
 @MainActor
 @Observable
 final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
@@ -94,9 +89,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             UserDefaults.standard.set(volumeBoostDB, forKey: "volumeBoostDB")
             muteState.setBoost(Self.boostGain(db: volumeBoostDB))
             updateAudioMix()
-            if volumeBoostDB != oldValue {
-                NotificationCenter.default.post(name: .volumeBoostDidChange, object: nil)
-            }
         }
     }
     /// Compensa o volume quando sobra um canal só tocando (solo ou todos os outros mudos).
@@ -223,7 +215,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     /// Os outros players o acham por aqui (`mainPlayer.router`).
     @ObservationIgnored let router = PlaybackRouter()
 
-    /// Área 7.1.4/Stems/Comparar tocando: os comandos da tela bloqueada vão para ela, e este
+    /// Stems tocando: os comandos da tela bloqueada vão para ela, e este
     /// player não mexe no "Tocando agora" do sistema nem responde a interrupções em nome dela.
     /// Guardado no `router`; gravar aqui troca a vez sem parar ninguém.
     var remoteOverride: (any PlaybackEngine)? {
@@ -255,7 +247,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         lifecycle.register(self)
     }
 
-    /// Outro player do app (7.1.4, Stems ou Comparar) vai assumir o áudio: cancela qualquer
+    /// Outro player do app (Stems) vai assumir o áudio: cancela qualquer
     /// carregamento ou troca espacial pendente (mesmo antes de `isPlaying` virar true)
     /// para evitar que um `await` em andamento retome e tome a reprodução de volta.
     func yieldPlayback() {
@@ -278,9 +270,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         sessionCoordinator.setActiveOwner(self)
     }
 
-    /// Motor 7.1.4 usado quando uma faixa 7.1.4 é tocada a partir da Biblioteca.
-    @ObservationIgnored weak var surround714Player: Surround714Player?
-
     func bind(auth: GoogleAuthService, offline: OfflineManager) {
         self.authService = auth
         self.driveService = GoogleDriveService(auth: auth)
@@ -300,7 +289,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         do {
             try sessionCoordinator.activateForPlayback()
         } catch {
-            // Não polui a mensagem de erro do player principal quando Stems/7.1.4 está tocando.
+            // Não polui a mensagem de erro do player principal quando o Stems está tocando.
             if remoteOverride == nil {
                 errorMessage = "Erro ao configurar sessão 7.1: \(error.localizedDescription)"
             }
@@ -308,11 +297,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     }
 
     func play(track: DriveItem, in list: [DriveItem]) async {
-        if let pair = offlineManager?.surroundPair(for: track), let surround714Player {
-            let pairs = list.compactMap { offlineManager?.surroundPair(for: $0) }
-            surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)
-            return
-        }
         consecutiveLoadFailures = 0
         playback.start(track, in: list)
         await loadAndPlayCurrent()
@@ -330,11 +314,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         let audioItems = list.filter { !$0.isFolder }
         guard !audioItems.isEmpty else { return }
         let shuffled = audioItems.shuffled()
-        if let first = shuffled.first, let pair = offlineManager?.surroundPair(for: first), let surround714Player {
-            let pairs = shuffled.compactMap { offlineManager?.surroundPair(for: $0) }
-            surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)
-            return
-        }
         consecutiveLoadFailures = 0
         playback.startShuffled(original: audioItems, order: shuffled)
         await loadAndPlayCurrent()
@@ -1024,7 +1003,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     }
 
     /// Ponto único para comandos externos de tocar/pausar (App Intents, Botão de Ação, Atalhos):
-    /// respeita o `remoteOverride` ativo (7.1.4, Stems, Comparar) sem tirar a vez dele,
+    /// respeita o `remoteOverride` ativo (Stems) sem tirar a vez dele,
     /// restaura a sessão no arranque a frio e só retorna depois que o áudio realmente começa.
     func handleExternalTogglePlayPause() async {
         if let other = remoteOverride {

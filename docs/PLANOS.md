@@ -34,7 +34,7 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Abrir com Octo** (Compartilhar → Octo no Arquivos, AirDrop, anexos), um arquivo por vez, com
   **aviso de importação** (`ImportNoticeBanner`: importada, já existia, erro + botão Tocar).
 - **Importação pelo +** copia em segundo plano e baixa do iCloud antes (antes travava a tela).
-- **Comparar A/B** entre duas versões: troca instantânea no mesmo ponto, teste cego; sugere versões
+- *(removido em 22/12/2026)* **Comparar A/B** entre duas versões: troca instantânea no mesmo ponto, teste cego; sugere versões
   com mesmo título+artista+álbum, ou, sem artista/álbum, mesmo título + duração até 3 s, além de
   escolha manual de versões.
 - **Sem informações**: filtro das faixas sem artista/álbum + **editar várias juntas**
@@ -105,6 +105,9 @@ Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arqui
 - **Mixer salvo por faixa individual** (hoje pode ser mantido entre faixas pelo nome do canal).
 
 ### Compartilhar mais código entre os players (anotado em 21/12/2026, sem data para fazer)
+**Atualização de 22/12/2026:** o player 7.1.4 foi arquivado em `Arquivo/7.1.4` (com instruções para voltar).
+O que se lê abaixo sobre ele só vale se ele voltar.
+
 **Por que há três players:** cada um abre um tipo de arquivo. Biblioteca (`AudioPlayerManager`): um
 arquivo com todos os canais. 7.1.4 (`Surround714Player`): dois FLACs (base de 8 canais + alturas de 4),
 porque FLAC aceita no máximo 8 canais. Stems (`StemsPlayer`): um `.m4a` com uma faixa por stem. Para

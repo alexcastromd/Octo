@@ -10,7 +10,7 @@ struct StemsTrack: Identifiable, Hashable {
     var title: String { item.metaTitle ?? StemsLibrary.nameWithoutTag(item.name) }
     var artist: String { item.metaArtist ?? "" }
     var album: String { item.metaAlbum ?? "" }
-    /// Álbum mostrado no Estúdio (sem tag, "Sem Álbum": não o nome da pasta, como no 7.1.4).
+    /// Álbum mostrado no Estúdio (sem tag, "Sem Álbum": não o nome da pasta).
     var albumTitle: String {
         let tag = album.trimmingCharacters(in: .whitespacesAndNewlines)
         return tag.isEmpty ? DriveItem.noAlbumTitle : tag

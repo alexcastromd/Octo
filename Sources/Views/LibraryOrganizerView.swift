@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// "Organizar biblioteca": músicas repetidas e metades de pares 7.1.4 sem o outro arquivo.
+/// "Organizar biblioteca": músicas repetidas e alturas 7.1.4 que ficaram sem a música.
 struct LibraryOrganizerView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
-    @Environment(Surround714Player.self) private var surround714
     @State private var confirmDeleteExtras = false
     @State private var pendingCopy: DuplicateCopy?
 
@@ -82,9 +81,9 @@ struct LibraryOrganizerView: View {
                         }
                     }
                 } header: {
-                    Text("7.1.4 sem a outra metade")
+                    Text("Alturas 7.1.4 sem a música")
                 } footer: {
-                    Text("Cada faixa 7.1.4 precisa do arquivo [7.1.4 base] e do [7.1.4 alturas]. Envie a metade que falta ou deslize para apagar.")
+                    Text("Estes arquivos só têm os canais de altura e não tocam sozinhos. Deslize para apagar e liberar espaço.")
                 }
             }
         }
@@ -175,15 +174,10 @@ struct LibraryOrganizerView: View {
     }
 
     private func play(_ copy: DuplicateCopy) {
-        if let pair = copy.pair {
-            surround714.play(pair, in: [pair])
-        } else {
-            Task { await player.play(track: copy.main, in: [copy.main]) }
-        }
+        Task { await player.play(track: copy.main, in: [copy.main]) }
     }
 
     private func delete(_ copies: [DuplicateCopy]) {
-        for pair in copies.compactMap(\.pair) { surround714.forget(pair) }
         offline.delete(copies.flatMap(\.files))
     }
 }

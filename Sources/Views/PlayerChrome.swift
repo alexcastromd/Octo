@@ -227,7 +227,7 @@ struct PlayerGrabber: View {
     }
 }
 
-/// Molde único dos 3 players em tela cheia (Biblioteca, Stems e 7.1.4).
+/// Molde único dos players em tela cheia (Biblioteca e Stems).
 /// Mantém espaçamentos, fundo desfocado, animação da capa, progresso, transporte e barra inferior
 /// idênticos entre eles; cada player injeta só suas particularidades.
 struct FullPlayerLayout<

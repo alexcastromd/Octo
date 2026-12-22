@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import Octo
 
-/// Players do Estúdio (Stems e 7.1.4): trocas durante o carregamento e falhas.
+/// Player do Estúdio (Stems): trocas durante o carregamento e falhas.
 @MainActor
 final class StudioPlayerTests: PlayerTestCase {
 
@@ -172,34 +172,5 @@ final class StudioPlayerTests: PlayerTestCase {
 
         player.forgetAll()
         XCTAssertNil(player.artwork)
-    }
-
-    // MARK: - 7.1.4
-
-    func testSurroundEngineFailureStopsAndShowsError() throws {
-        func file(channels: AVAudioChannelCount) throws -> URL {
-            let url = dir.appendingPathComponent("\(channels).caf")
-            let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels))
-            let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout)
-            let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 512))
-            buffer.frameLength = 512
-            try file.write(from: buffer)
-            return url
-        }
-        let reader = try Merged714Reader(base: try file(channels: 8), heights: try file(channels: 4), chunk: 256)
-        let pair = Surround714Pair(
-            key: "Faixa",
-            base: DriveItem(id: "base", name: "Faixa [7.1.4 base].flac", mimeType: "audio/flac", size: 1, folderName: nil),
-            heights: DriveItem(id: "alturas", name: "Faixa [7.1.4 alturas].flac", mimeType: "audio/flac", size: 1, folderName: nil)
-        )
-        let surround = Surround714Player()
-        surround.engineStarter = { _ in throw LoadError() }
-        surround.finishLoading(pair, reader: reader, autoplay: false)
-        surround.resume()
-
-        XCTAssertFalse(surround.isPlaying)
-        XCTAssertFalse(surround.hasActiveTimerForTesting)
-        XCTAssertNotNil(surround.errorMessage)
     }
 }

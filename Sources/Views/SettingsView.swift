@@ -195,7 +195,6 @@ private struct GoogleDriveSettingsView: View {
 
 private struct StorageSettingsView: View {
     @Environment(OfflineManager.self) private var offline
-    @Environment(Surround714Player.self) private var surround714
     @Environment(StemsPlayer.self) private var stems
     @State private var confirmClearOffline = false
 
@@ -225,8 +224,6 @@ private struct StorageSettingsView: View {
             titleVisibility: .visible
         ) {
             Button("Apagar tudo", role: .destructive) {
-                // O player 7.1.4 lê os dois arquivos aos poucos: para antes de apagá-los.
-                surround714.forgetAll()
                 stems.forgetAll()
                 offline.deleteAll()
             }

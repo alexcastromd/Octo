@@ -6,9 +6,9 @@ import UIKit
 // e largura reais até preencher 100% da tela. Puxar para baixo desliza o cartão inteiro com o dedo;
 // só ao soltar ele encolhe para o mini player. O desenho fica em `PlayerMorph.swift`.
 
-/// Qual player de tela cheia está aberto. Os três saem do mesmo mini player.
+/// Qual player de tela cheia está aberto. Os dois saem do mesmo mini player.
 enum FullPlayerKind: String, Identifiable, Equatable {
-    case nowPlaying, stems, surround714
+    case nowPlaying, stems
     var id: String { rawValue }
 }
 

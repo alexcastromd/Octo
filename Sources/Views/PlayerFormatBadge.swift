@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Selo do formato embaixo do título nos players ("7.1.4 · 12 canais", "Stems").
+/// Selo do formato embaixo do título nos players ("Stems").
 /// Vidro discreto, monocromático, como os rótulos nativos do iOS.
 struct PlayerFormatBadge: View {
     let icon: String

@@ -1,7 +1,7 @@
 import Observation
 import UIKit
 
-/// Capa da faixa aberta num player do Estúdio (Stems ou 7.1.4), lida fora da thread da tela.
+/// Capa da faixa aberta no player do Estúdio (Stems), lida fora da thread da tela.
 ///
 /// Os players e as telas liam a capa grande na hora de abrir a música: numa capa de 3000 px isso
 /// parava a tela por dezenas de ms, justamente durante a animação de abertura.

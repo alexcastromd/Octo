@@ -6,15 +6,13 @@ enum StudioTheme {
     static let titleFont = Font.system(.largeTitle, design: .monospaced, weight: .bold)
 }
 
-/// Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca.
+/// Selo do que o arquivo do Estúdio é (`Stems`), no desenho do selo de canais da Biblioteca.
 struct StudioBadge: View {
     enum Style {
-        case surround
         case stems
 
         var text: String {
             switch self {
-            case .surround: return "7.1.4"
             case .stems: return "Stems"
             }
         }
@@ -31,7 +29,7 @@ struct StudioBadge: View {
     }
 }
 
-/// Dados vivos de um álbum do Estúdio (7.1.4 ou stems) para a tela de detalhe compartilhada.
+/// Dados vivos de um álbum do Estúdio para a tela de detalhe compartilhada.
 struct StudioAlbumSnapshot<Item> {
     let title: String
     let artist: String
@@ -39,7 +37,7 @@ struct StudioAlbumSnapshot<Item> {
     let items: [Item]
 }
 
-/// Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca.
+/// Tela de álbum do Estúdio, pintada com a cor da capa como na Biblioteca.
 struct StudioAlbumDetailView<Item: Identifiable>: View {
     @Environment(OfflineManager.self) private var offline
     @State private var backdrop = AlbumPageBackdrop()
@@ -152,7 +150,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
     }
 }
 
-/// Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems).
+/// Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio.
 struct StudioTrackRow: View {
     let artworkFilename: String?
     let title: String

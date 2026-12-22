@@ -919,7 +919,6 @@ struct OfflineLibraryView: View {
 struct AlbumDetailView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
-    @Environment(Surround714Player.self) private var surround714
     /// Álbum recebido na navegação (cópia congelada).
     private let initialAlbum: AlbumGroup
     @State private var trackIDs: Set<String>
@@ -998,9 +997,7 @@ struct AlbumDetailView: View {
 
             Section {
                 ForEach(Array(album.tracks.enumerated()), id: \.element.id) { idx, track in
-                    let isCurrent714 = surround714.isFrontmost && surround714.current?.base.id == track.id
-                    let isCurrent = isCurrent714 || (!surround714.isFrontmost && player.currentTrack?.id == track.id)
-                    let isTrackPlaying = isCurrent714 ? surround714.isPlaying : player.isPlaying
+                    let isCurrent = player.currentTrack?.id == track.id
                     let isChosen = selection.contains(track.id)
                     Button {
                         if isSelecting {
@@ -1016,7 +1013,7 @@ struct AlbumDetailView: View {
                                         .font(.title3)
                                         .foregroundStyle(isChosen ? Color.accentColor : Color.secondary)
                                         .contentTransition(.symbolEffect(.replace))
-                                } else if isCurrent && isTrackPlaying {
+                                } else if isCurrent && player.isPlaying {
                                     Image(systemName: "waveform")
                                         .font(.subheadline)
                                         .foregroundStyle(.primary)
@@ -1527,11 +1524,10 @@ extension View {
     }
 }
 
-/// Estado das folhas de ação por faixa (edição, detalhes, comparação e versões).
+/// Estado das folhas de ação por faixa (edição, detalhes e versões).
 fileprivate struct TrackActionState {
     var editing: DriveItem?
     var details: DriveItem?
-    var compare: DriveItem?
     var version: DriveItem?
 }
 
@@ -1546,9 +1542,6 @@ fileprivate struct TrackActionSheets: ViewModifier {
             .sheet(item: $actions.details) { track in
                 TrackDetailsSheet(track: track)
             }
-            .sheet(item: $actions.compare) { track in
-                CompareFlowView(first: track)
-            }
             .sheet(item: $actions.version) { track in
                 VersionPickerView(tracks: [track])
             }
@@ -1556,7 +1549,7 @@ fileprivate struct TrackActionSheets: ViewModifier {
 }
 
 fileprivate extension View {
-    /// Folhas de edição, detalhes, comparação e versões compartilhadas pelas listas da biblioteca.
+    /// Folhas de edição, detalhes e versões compartilhadas pelas listas da biblioteca.
     func trackActionSheets(_ actions: Binding<TrackActionState>) -> some View {
         modifier(TrackActionSheets(actions: actions))
     }
@@ -1575,11 +1568,6 @@ fileprivate struct TrackContextMenu: View {
             actions.details = track
         } label: {
             Label("Ver detalhes", systemImage: "info.circle")
-        }
-        Button {
-            actions.compare = track
-        } label: {
-            Label("Comparar com…", systemImage: "arrow.left.arrow.right")
         }
         Button {
             actions.version = track
