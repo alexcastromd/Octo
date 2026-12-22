@@ -221,6 +221,9 @@ final class OfflineManager {
     /// id do Drive → caminho relativo do arquivo baixado. A lista do Drive traz itens "crus"
     /// (sem localRelativePath), então a checagem de "já baixei" precisa consultar o índice.
     @ObservationIgnored private var relativePathByDriveID: [String: String] = [:]
+    /// Comparação com o Drive, montada só quando uma tela do Drive pergunta.
+    @ObservationIgnored private var driveIndexCache: DriveLibraryIndex?
+    @ObservationIgnored private let driveNameKeys = DriveNameKeys()
     /// Progresso dos downloads publicado separado para não redesenhar todas as telas da
     /// biblioteca a cada 1% baixado (só as subviews de progresso no Drive observam isto).
     let downloadProgressStore = DownloadProgressStore()
@@ -241,6 +244,12 @@ final class OfflineManager {
     /// mesmo tempo para a mesma pasta caíam no mesmo arquivo).
     @ObservationIgnored private var reservedPaths: Set<String> = []
     private let delegateProxy = DownloadDelegateProxy()
+    /// Muda ao cancelar tudo: "baixar as que faltam" para de abrir novos downloads.
+    @ObservationIgnored private var batchGeneration = 0
+    /// Downloads que já chegaram e ainda estão sendo lidos e gravados na biblioteca.
+    @ObservationIgnored private var finishingDownloads = 0
+    /// Transferências de uma abertura anterior do app que já terminaram.
+    @ObservationIgnored private var finishedOrphanTasks: Set<Int> = []
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
     /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
     /// e limpeza automática em avisos de memória.
@@ -250,9 +259,12 @@ final class OfflineManager {
     @ObservationIgnored private var scanChain: Task<Void, Never>?
     @ObservationIgnored private var pendingScan: Task<Void, Never>?
 
-    /// Limite de transferências simultâneas ao baixar uma pasta inteira: acelera o sync sem
-    /// saturar a rede ou a memória do aparelho.
-    static let maxConcurrentFolderDownloads = 3
+    /// Transferências simultâneas ao baixar uma pasta inteira. São também as que seguem com o
+    /// app suspenso: o iOS só o acorda para abrir as próximas quando estas terminam.
+    static let maxConcurrentFolderDownloads = 6
+
+    /// Sessão de segundo plano: o sistema continua baixando com o app suspenso.
+    nonisolated static let downloadSessionID = "octo.drive-downloads"
 
     private let sessionConfiguration: URLSessionConfiguration?
     private let customDocumentsDir: URL?
@@ -261,8 +273,10 @@ final class OfflineManager {
 
     @ObservationIgnored private lazy var downloadSession: URLSession = {
         let config = sessionConfiguration ?? {
-            let c = URLSessionConfiguration.default
-            c.waitsForConnectivity = true
+            let c = URLSessionConfiguration.background(withIdentifier: Self.downloadSessionID)
+            // Foi a pessoa que pediu: não esperar carregador nem rede ociosa.
+            c.isDiscretionary = false
+            c.sessionSendsLaunchEvents = true
             return c
         }()
         return URLSession(configuration: config, delegate: delegateProxy, delegateQueue: nil)
@@ -365,6 +379,14 @@ final class OfflineManager {
             downloadedTracks.compactMap { t in t.localRelativePath.map { (t.id, $0) } },
             uniquingKeysWith: { a, _ in a }
         )
+        // A mesma música que entrou por outro caminho também conta (e toca) como baixada.
+        for track in downloadedTracks {
+            guard let path = track.localRelativePath else { continue }
+            for id in track.linkedDriveIDs ?? [] where relativePathByDriveID[id] == nil {
+                relativePathByDriveID[id] = path
+            }
+        }
+        driveIndexCache = nil
         stemsTracks = StemsLibrary.tracks(from: downloadedTracks)
         stemsAlbums = StemsLibrary.albums(from: stemsTracks)
         let surround = Surround714Library.pairs(from: downloadedTracks)
@@ -555,6 +577,53 @@ final class OfflineManager {
         return hasLegacyFolder && localURL(for: item) != nil
     }
 
+    // MARK: - Drive × biblioteca
+
+    private var driveIndex: DriveLibraryIndex {
+        _ = libraryRevision
+        if let driveIndexCache { return driveIndexCache }
+        let index = DriveLibraryIndex(tracks: downloadedTracks, names: driveNameKeys)
+        driveIndexCache = index
+        return index
+    }
+
+    func driveStatus(of item: DriveItem) -> DriveTrackStatus {
+        // Músicas da v1.0 ficam fora do índice de caminhos.
+        let status = driveIndex.status(of: item)
+        return status == .missing && isDownloaded(item) ? .onPhone : status
+    }
+
+    func driveSummary(of items: [DriveItem]) -> DriveDownloadSummary {
+        driveIndex.summary(of: items)
+    }
+
+    /// Reconhece, pelo conteúdo, músicas do Drive que já estão no iPhone por outro caminho.
+    /// Só lê os arquivos com o mesmo tamanho de algum do Drive, e cada um uma vez só.
+    func linkDriveCopies(_ driveItems: [DriveItem]) async {
+        var found: [String: (md5: String, path: String, size: Int64?)] = [:]
+        for track in DriveLibraryIndex.needingMD5(tracks: downloadedTracks, driveItems: driveItems) {
+            guard !Task.isCancelled else { break }
+            guard let path = track.localRelativePath, let url = localURL(for: track) else { continue }
+            let md5 = await Task.detached(priority: .utility) { DriveLibraryIndex.md5(of: url) }.value
+            if let md5 { found[track.id] = (md5, path, track.size) }
+        }
+        var tracks = downloadedTracks
+        for idx in tracks.indices where tracks[idx].contentMD5 == nil {
+            // O arquivo pode ter sido trocado enquanto era lido.
+            guard let new = found[tracks[idx].id], new.path == tracks[idx].localRelativePath,
+                  new.size == tracks[idx].size else { continue }
+            tracks[idx].contentMD5 = new.md5
+        }
+        let links = DriveLibraryIndex.links(tracks: tracks, driveItems: driveItems)
+        for idx in tracks.indices {
+            if let ids = links[tracks[idx].id] { tracks[idx].linkedDriveIDs = ids.isEmpty ? nil : ids }
+        }
+        // Nada novo: não refaz as listas da biblioteca à toa.
+        guard tracks != downloadedTracks else { return }
+        downloadedTracks = tracks
+        saveIndex()
+    }
+
     func isDownloading(_ item: DriveItem) -> Bool {
         downloadProgressStore.isDownloading(item.id)
     }
@@ -695,6 +764,11 @@ final class OfflineManager {
                 updated[idx].size = onDisk
             }
             let replaced = stored > 0 && onDisk > 0 && stored != onDisk
+            if replaced {
+                // Outro conteúdo no mesmo caminho: o que se sabia dele não vale mais.
+                updated[idx].contentMD5 = nil
+                updated[idx].linkedDriveIDs = nil
+            }
             if (updated[idx].metadataVersion ?? 0) < Self.currentMetadataVersion || replaced,
                let url = localURL(for: updated[idx]) {
                 updated[idx] = await enrichWithMetadata(item: updated[idx], fileURL: url)
@@ -725,7 +799,13 @@ final class OfflineManager {
         let snapshotByID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for idx in updated.indices {
             let id = updated[idx].id
-            guard let now = currentByID[id], let before = snapshotByID[id], now.userEdits != before.userEdits else { continue }
+            guard let now = currentByID[id], let before = snapshotByID[id] else { continue }
+            // Reconhecida no Drive ou baixada de novo durante a varredura.
+            if now.contentMD5 != before.contentMD5 || now.linkedDriveIDs != before.linkedDriveIDs {
+                updated[idx] = now
+                continue
+            }
+            guard now.userEdits != before.userEdits else { continue }
             if now.userEdits == nil {
                 updated[idx] = now
             } else {
@@ -922,8 +1002,16 @@ final class OfflineManager {
 
     // MARK: - Download from Google Drive
 
-    func download(item: DriveItem, auth: GoogleAuthService, drive: GoogleDriveService) async {
-        guard !item.isFolder, !isDownloaded(item), !isDownloading(item) else { return }
+    /// O que acompanha cada transferência, para terminá-la mesmo se o iOS fechar o app no meio.
+    private struct DownloadTicket: Codable {
+        let item: DriveItem
+        let relativePath: String
+    }
+
+    /// - Parameter replacing: troca a cópia do iPhone pela versão nova do Drive. A antiga só sai
+    ///   depois que a nova chegou inteira.
+    func download(item: DriveItem, auth: GoogleAuthService, drive: GoogleDriveService, replacing: Bool = false) async {
+        guard !item.isFolder, replacing || !isDownloaded(item), !isDownloading(item) else { return }
         // O erro anterior não é apagado aqui: em "baixar pasta inteira" a falha de uma faixa
         // sumia quando a seguinte começava. Ele sai quando a pessoa fecha o aviso.
         downloadProgressStore.setProgress(0.01, for: item.id)
@@ -936,118 +1024,24 @@ final class OfflineManager {
             let token = try await resolveAccessToken(auth: auth)
             // Cancelado enquanto renovava o token: nem começa a transferência.
             guard isCurrentDownload() else { return }
-            var request = URLRequest(url: drive.mediaURL(for: item.id))
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-            let folderSlug = sanitizeFilename(item.folderName ?? "Drive")
-            let targetDir = driveDownloadsDir.appendingPathComponent(folderSlug, isDirectory: true)
-            if !fileManager.fileExists(atPath: targetDir.path) {
-                try? fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
-            }
-
-            // Duas pastas do Drive com o mesmo nome (ex.: "CD1" de álbuns diferentes) caíam no
-            // mesmo arquivo: um download apagava o outro. Se o nome já é de OUTRA faixa, usa
-            // "Nome (2).flac", "Nome (3).flac"…
-            let baseName = sanitizeFilename(item.name)
-            var safeName = baseName
-            var copy = 2
-            func taken(_ name: String) -> Bool {
-                let rel = "Drive/\(folderSlug)/\(name)"
-                return reservedPaths.contains(rel)
-                    || downloadedTracks.contains(where: { $0.id != item.id && $0.localRelativePath == rel })
-            }
-            while taken(safeName) {
-                let ext = (baseName as NSString).pathExtension
-                let stem = (baseName as NSString).deletingPathExtension
-                safeName = ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)"
-                copy += 1
-            }
-            let destURL = targetDir.appendingPathComponent(safeName)
-            let relativePath = "Drive/\(folderSlug)/\(safeName)"
+            let relativePath = downloadPath(for: item)
+            let destURL = documentsDir.appendingPathComponent(relativePath)
+            try? fileManager.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             reservedPaths.insert(relativePath)
             defer { reservedPaths.remove(relativePath) }
 
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let task = downloadSession.downloadTask(with: request)
-                activeTasks[item.id] = task
-
-                delegateProxy.register(
-                    taskId: task.taskIdentifier,
-                    onProgress: { [weak self] fraction in
-                        Task { @MainActor in
-                            guard let self, self.downloadTokens[item.id] == downloadToken else { return }
-                            self.downloadProgressStore.setProgress(fraction, for: item.id)
-                        }
-                    },
-                    onFinish: { [weak self] tempURL, response, error in
-                        // Em erro, o arquivo temporário (às vezes o corpo do erro HTTP) sobraria.
-                        func discardTemp() {
-                            if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
-                        }
-                        if let error {
-                            discardTemp()
-                            continuation.resume(throwing: error)
-                            return
-                        }
-                        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                            discardTemp()
-                            continuation.resume(throwing: NSError(
-                                domain: "OfflineDownload",
-                                code: http.statusCode,
-                                userInfo: [NSLocalizedDescriptionKey: GoogleDriveService.httpMessage(http.statusCode)]
-                            ))
-                            return
-                        }
-                        guard let tempURL else {
-                            continuation.resume(throwing: NSError(
-                                domain: "OfflineDownload",
-                                code: -1,
-                                userInfo: [NSLocalizedDescriptionKey: "Arquivo temporário ausente."]
-                            ))
-                            return
-                        }
-                        do {
-                            let fm = FileManager.default
-                            // Troca de uma vez só: antes apagava o arquivo que já estava ali e,
-                            // se mover o novo falhasse, ficava sem nenhum dos dois.
-                            if fm.fileExists(atPath: destURL.path) {
-                                _ = try fm.replaceItemAt(destURL, withItemAt: tempURL)
-                            } else {
-                                try fm.moveItem(at: tempURL, to: destURL)
-                            }
-                            continuation.resume(returning: ())
-                        } catch {
-                            discardTemp()
-                            continuation.resume(throwing: error)
-                        }
-                        _ = self
-                    }
-                )
-                task.resume()
+            let ticket = DownloadTicket(item: item, relativePath: relativePath)
+            let url = drive.mediaURL(for: item.id)
+            do {
+                try await transfer(ticket, from: url, token: token, to: destURL, downloadToken: downloadToken)
+            } catch let error as NSError where error.domain == Self.downloadErrorDomain && error.code == 401 {
+                // O token vale 1 hora e venceu com o download na fila: tenta uma vez com outro.
+                let fresh = try await resolveAccessToken(auth: auth)
+                guard isCurrentDownload() else { return }
+                try await transfer(ticket, from: url, token: fresh, to: destURL, downloadToken: downloadToken)
             }
-
-            var enriched = item
-            enriched.localRelativePath = relativePath
-            enriched.isLocalImport = false
-            enriched.addedAt = Date()
-            // Baixando de novo uma faixa que já foi editada no app: mantém as edições.
-            enriched.userEdits = downloadedTracks.first { $0.id == item.id }?.userEdits
-            enriched = await enrichWithMetadata(item: enriched, fileURL: destURL)
-            // Cancelado (ou "apagar tudo") enquanto lia os metadados: não devolve a faixa
-            // à biblioteca; um novo pedido da mesma faixa usa outro arquivo.
-            guard isCurrentDownload() else {
-                try? fileManager.removeItem(at: destURL)
-                return
-            }
-
-            // Agrupa remoção, inserção e ordenação numa única atribuição para que
-            // `didSet { rebuildDerivedData() }` rode só uma vez por faixa baixada.
-            var updatedTracks = downloadedTracks
-            updatedTracks.removeAll { $0.id == enriched.id || $0.localRelativePath == relativePath }
-            updatedTracks.append(enriched)
-            updatedTracks.sort { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
-            downloadedTracks = updatedTracks
-            saveIndex()
+            await addToLibrary(ticket, isWanted: isCurrentDownload)
         } catch {
             if (error as NSError).code != NSURLErrorCancelled, isCurrentDownload() {
                 errorMessage = "Falha ao baixar \(item.displayTitle): \(error.localizedDescription)"
@@ -1056,9 +1050,230 @@ final class OfflineManager {
 
         // Só limpa se ainda for o download atual: senão apagaria o de um novo pedido.
         guard isCurrentDownload() else { return }
-        downloadTokens.removeValue(forKey: item.id)
-        activeTasks.removeValue(forKey: item.id)
-        downloadProgressStore.clearProgress(for: item.id)
+        clearDownloadState(item.id)
+    }
+
+    private func clearDownloadState(_ id: String) {
+        downloadTokens.removeValue(forKey: id)
+        activeTasks.removeValue(forKey: id)
+        downloadProgressStore.clearProgress(for: id)
+    }
+
+    private nonisolated static let downloadErrorDomain = "OfflineDownload"
+
+    /// Caminho em Documents para um arquivo do Drive. Baixar de novo reaproveita o que já é dele.
+    private func downloadPath(for item: DriveItem) -> String {
+        if let current = downloadedTracks.first(where: { $0.id == item.id })?.localRelativePath,
+           (current as NSString).pathExtension.lowercased() == item.fileExtension {
+            return current
+        }
+        let folder = driveDownloadsDir.lastPathComponent + "/" + sanitizeFilename(item.folderName ?? "Drive")
+        // Duas pastas do Drive com o mesmo nome (ex.: "CD1" de álbuns diferentes) caíam no
+        // mesmo arquivo: um download apagava o outro. Se o nome já é de OUTRA faixa, usa
+        // "Nome (2).flac", "Nome (3).flac"… Vale também para um arquivo que está na pasta e
+        // ainda não entrou na biblioteca.
+        let baseName = sanitizeFilename(item.name)
+        let ext = (baseName as NSString).pathExtension
+        let stem = (baseName as NSString).deletingPathExtension
+        var path = "\(folder)/\(baseName)"
+        var copy = 2
+        while reservedPaths.contains(path)
+            || fileManager.fileExists(atPath: documentsDir.appendingPathComponent(path).path) {
+            path = "\(folder)/" + (ext.isEmpty ? "\(stem) (\(copy))" : "\(stem) (\(copy)).\(ext)")
+            copy += 1
+        }
+        return path
+    }
+
+    /// Baixa o arquivo e o coloca em `destURL`.
+    private func transfer(
+        _ ticket: DownloadTicket, from url: URL, token: String, to destURL: URL, downloadToken: UUID
+    ) async throws {
+        let id = ticket.item.id
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let task = downloadSession.downloadTask(with: request)
+            task.taskDescription = (try? JSONEncoder().encode(ticket)).map { String(decoding: $0, as: UTF8.self) }
+            activeTasks[id] = task
+            delegateProxy.register(
+                taskId: task.taskIdentifier,
+                onProgress: { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, self.downloadTokens[id] == downloadToken else { return }
+                        self.downloadProgressStore.setProgress(fraction, for: id)
+                    }
+                },
+                onFinish: { tempURL, response, error in
+                    continuation.resume(with: Result {
+                        try Self.place(tempURL, response: response, error: error, at: destURL)
+                    })
+                }
+            )
+            task.resume()
+        }
+    }
+
+    /// Confere a resposta e move o arquivo recebido para o lugar dele.
+    private nonisolated static func place(_ tempURL: URL?, response: URLResponse?, error: Error?, at destURL: URL) throws {
+        let fm = FileManager.default
+        do {
+            if let error { throw error }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw NSError(domain: downloadErrorDomain, code: http.statusCode, userInfo: [
+                    NSLocalizedDescriptionKey: GoogleDriveService.httpMessage(http.statusCode)
+                ])
+            }
+            guard let tempURL else {
+                throw NSError(domain: downloadErrorDomain, code: -1, userInfo: [
+                    NSLocalizedDescriptionKey: "Arquivo temporário ausente."
+                ])
+            }
+            // Troca de uma vez só: antes apagava o arquivo que já estava ali e,
+            // se mover o novo falhasse, ficava sem nenhum dos dois.
+            if fm.fileExists(atPath: destURL.path) {
+                _ = try fm.replaceItemAt(destURL, withItemAt: tempURL)
+            } else {
+                try fm.moveItem(at: tempURL, to: destURL)
+            }
+        } catch {
+            // Em erro, o arquivo temporário (às vezes o corpo do erro HTTP) sobraria.
+            if let tempURL { try? fm.removeItem(at: tempURL) }
+            throw error
+        }
+    }
+
+    /// Lê as tags do arquivo recebido e o coloca na biblioteca.
+    private func addToLibrary(_ ticket: DownloadTicket, isWanted: () -> Bool) async {
+        finishingDownloads += 1
+        defer { finishingDownloads -= 1 }
+        let id = ticket.item.id
+        let relativePath = ticket.relativePath
+        let destURL = documentsDir.appendingPathComponent(relativePath)
+
+        var enriched = ticket.item
+        enriched.localRelativePath = relativePath
+        enriched.isLocalImport = false
+        enriched.addedAt = Date()
+        enriched.contentMD5 = await Task.detached(priority: .utility) { DriveLibraryIndex.md5(of: destURL) }.value
+        // O tamanho da lista pode ser de antes de o arquivo mudar no Drive.
+        if let size = (try? destURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+            enriched.size = Int64(size)
+        }
+        enriched = await enrichWithMetadata(item: enriched, fileURL: destURL)
+
+        let previous = downloadedTracks.first { $0.id == id }
+        // Cancelado (ou "apagar tudo") enquanto lia os metadados: não devolve a faixa à
+        // biblioteca. Numa troca a versão nova já está no lugar da antiga, então ela fica.
+        guard isWanted() || previous?.localRelativePath == relativePath else {
+            try? fileManager.removeItem(at: destURL)
+            return
+        }
+        if let previous {
+            // Baixando de novo uma faixa que já foi editada no app: mantém as edições.
+            enriched.userEdits = previous.userEdits
+            enriched.applyUserEdits()
+            enriched.addedAt = previous.addedAt
+            if let old = previous.localRelativePath, old != relativePath {
+                try? fileManager.removeItem(at: documentsDir.appendingPathComponent(old))
+            }
+        }
+
+        // Agrupa remoção, inserção e ordenação numa única atribuição para que
+        // `didSet { rebuildDerivedData() }` rode só uma vez por faixa baixada.
+        var updatedTracks = downloadedTracks
+        updatedTracks.removeAll { $0.id == id || $0.localRelativePath == relativePath }
+        updatedTracks.append(enriched)
+        updatedTracks.sort { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        downloadedTracks = updatedTracks
+        saveIndex()
+    }
+
+    // MARK: - Downloads de uma abertura anterior
+
+    /// Retoma o que continuou baixando depois que o iOS fechou o app. Chamado na abertura.
+    func resumeBackgroundDownloads() {
+        guard sessionConfiguration == nil else { return }
+        // Antes de criar a sessão: ela entrega na hora o que terminou com o app fechado.
+        delegateProxy.setOrphanHandlers(
+            onProgress: { [weak self] task, fraction in
+                Task { @MainActor in
+                    guard let self, let ticket = Self.ticket(of: task),
+                          self.activeTasks[ticket.item.id]?.taskIdentifier == task.taskIdentifier else { return }
+                    self.downloadProgressStore.setProgress(fraction, for: ticket.item.id)
+                }
+            },
+            onFinish: { [weak self] task, tempURL, error in
+                Task { @MainActor in await self?.finishOrphan(task, tempURL: tempURL, error: error) }
+            }
+        )
+        downloadSession.getAllTasks { [weak self] tasks in
+            Task { @MainActor in
+                for case let task as URLSessionDownloadTask in tasks { self?.adopt(task) }
+            }
+        }
+    }
+
+    private nonisolated static func ticket(of task: URLSessionTask) -> DownloadTicket? {
+        task.taskDescription.flatMap { try? JSONDecoder().decode(DownloadTicket.self, from: Data($0.utf8)) }
+    }
+
+    /// Mostra (e deixa cancelar) uma transferência que já estava em andamento.
+    private func adopt(_ task: URLSessionDownloadTask) {
+        guard let ticket = Self.ticket(of: task), activeTasks[ticket.item.id] == nil,
+              downloadTokens[ticket.item.id] == nil,
+              !finishedOrphanTasks.contains(task.taskIdentifier) else { return }
+        activeTasks[ticket.item.id] = task
+        downloadTokens[ticket.item.id] = UUID()
+        reservedPaths.insert(ticket.relativePath)
+        downloadProgressStore.setProgress(0.01, for: ticket.item.id)
+    }
+
+    private func finishOrphan(_ task: URLSessionTask, tempURL: URL?, error: Error?) async {
+        finishedOrphanTasks.insert(task.taskIdentifier)
+        guard let ticket = Self.ticket(of: task) else {
+            if let tempURL { try? fileManager.removeItem(at: tempURL) }
+            return
+        }
+        let id = ticket.item.id
+        let isAdopted = activeTasks[id]?.taskIdentifier == task.taskIdentifier
+        // A mesma música foi pedida de novo nesta abertura: vale o pedido novo.
+        guard isAdopted || downloadTokens[id] == nil else {
+            if let tempURL { try? fileManager.removeItem(at: tempURL) }
+            return
+        }
+        let token = downloadTokens[id] ?? UUID()
+        downloadTokens[id] = token
+        defer {
+            reservedPaths.remove(ticket.relativePath)
+            if downloadTokens[id] == token { clearDownloadState(id) }
+        }
+        do {
+            // O caminho pode ter sido ocupado por outra música nesse meio-tempo.
+            reservedPaths.remove(ticket.relativePath)
+            let isFree = !fileManager.fileExists(atPath: documentsDir.appendingPathComponent(ticket.relativePath).path)
+            let final = isFree ? ticket : DownloadTicket(item: ticket.item, relativePath: downloadPath(for: ticket.item))
+            let destURL = documentsDir.appendingPathComponent(final.relativePath)
+            try? fileManager.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Self.place(tempURL, response: task.response, error: error, at: destURL)
+            await addToLibrary(final) { downloadTokens[id] == token }
+        } catch {
+            if (error as NSError).code != NSURLErrorCancelled {
+                errorMessage = "Falha ao baixar \(ticket.item.displayTitle): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// O iOS acordou o app porque os downloads terminaram: espera gravar o que chegou (e abrir
+    /// os próximos da pasta) antes de deixá-lo dormir de novo.
+    func finishBackgroundDownloads() async {
+        _ = downloadSession
+        // Os avisos da sessão chegam logo depois de acordar; o iOS dá só alguns segundos.
+        for round in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if round >= 3, finishingDownloads == 0 { break }
+        }
+        flushIndex()
     }
 
     private func resolveAccessToken(auth: GoogleAuthService) async throws -> String {
@@ -1074,6 +1289,11 @@ final class OfflineManager {
             !item.isFolder && !isDownloaded(item) && !isDownloading(item) && seen.insert(item.id).inserted
         }
         guard !pending.isEmpty, !Task.isCancelled else { return }
+        if let missing = missingSpace(for: pending) {
+            errorMessage = "Falta espaço no iPhone: libere cerca de \(ByteCountFormatter.string(fromByteCount: missing, countStyle: .file)) para baixar estas músicas."
+            return
+        }
+        let generation = batchGeneration
 
         // Aquece o token OAuth uma única vez antes de abrir downloads em paralelo,
         // evitando várias renovações simultâneas quando o token está vencido.
@@ -1085,13 +1305,13 @@ final class OfflineManager {
             }
             return
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, generation == batchGeneration else { return }
 
         let maxConcurrent = Self.maxConcurrentFolderDownloads
         await withTaskGroup(of: Void.self) { group in
             var nextIndex = 0
             let initialCount = min(maxConcurrent, pending.count)
-            while nextIndex < initialCount, !Task.isCancelled {
+            while nextIndex < initialCount {
                 let item = pending[nextIndex]
                 nextIndex += 1
                 group.addTask {
@@ -1100,7 +1320,7 @@ final class OfflineManager {
             }
 
             while await group.next() != nil {
-                guard !Task.isCancelled, nextIndex < pending.count else { continue }
+                guard !Task.isCancelled, generation == batchGeneration, nextIndex < pending.count else { continue }
                 let item = pending[nextIndex]
                 nextIndex += 1
                 group.addTask {
@@ -1110,11 +1330,27 @@ final class OfflineManager {
         }
     }
 
+    /// Quanto falta liberar para baixar tudo, com 500 MB de folga para o iPhone seguir
+    /// funcionando. nil = cabe (ou não deu para saber).
+    private func missingSpace(for items: [DriveItem]) -> Int64? {
+        let needed = items.reduce(Int64(500_000_000)) { $0 + max($1.size ?? 0, 0) }
+        let values = try? documentsDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let free = values?.volumeAvailableCapacityForImportantUsage, free > 0, free < needed else { return nil }
+        return needed - free
+    }
+
     func cancelDownload(for item: DriveItem) {
-        downloadTokens.removeValue(forKey: item.id)
         activeTasks[item.id]?.cancel()
-        activeTasks.removeValue(forKey: item.id)
-        downloadProgressStore.clearProgress(for: item.id)
+        clearDownloadState(item.id)
+    }
+
+    /// Para tudo, inclusive o que ainda não começou de "baixar as que faltam".
+    func cancelAllDownloads() {
+        batchGeneration += 1
+        for task in activeTasks.values { task.cancel() }
+        activeTasks.removeAll()
+        downloadTokens.removeAll()
+        downloadProgressStore.clearAll()
     }
 
     func delete(_ requested: DriveItem) {
@@ -1136,6 +1372,8 @@ final class OfflineManager {
         let items = expanded.map { r in downloadedTracks.first(where: { $0.id == r.id }) ?? r }
         let ids = Set(items.map(\.id))
         for item in items {
+            // Trocando pela versão nova do Drive: sem isto ela voltaria à biblioteca.
+            if isDownloading(item) { cancelDownload(for: item) }
             if let url = localURL(for: item) {
                 try? fileManager.removeItem(at: url)
             }
@@ -1174,10 +1412,7 @@ final class OfflineManager {
 
     func deleteAll() {
         // Downloads em andamento terminariam depois e devolveriam faixas à biblioteca zerada.
-        for task in activeTasks.values { task.cancel() }
-        activeTasks.removeAll()
-        downloadTokens.removeAll()
-        downloadProgressStore.clearAll()
+        cancelAllDownloads()
         player?.tracksDeleted(downloadedTracks)
         for item in downloadedTracks {
             if let url = localURL(for: item) {
@@ -1374,18 +1609,27 @@ final class OfflineManager {
     }
 
     private func loadIndex() {
-        guard let data = try? Data(contentsOf: metadataURL),
-              let items = try? JSONDecoder().decode([DriveItem].self, from: data) else {
-            downloadedTracks = []
-            return
+        let url = metadataURL
+        let loaded = LibraryIndexStore.load(from: url)
+        if !loaded.isHealthy, !loaded.tracks.isEmpty {
+            Logger.storage.error("Índice da biblioteca com defeito: recuperadas \(loaded.tracks.count) faixas")
         }
         // Não checa `fileExists` por faixa na abertura: a reconciliação assíncrona em
         // `scanDocumentsFolder()` remove arquivos apagados fora do app após o primeiro frame.
-        downloadedTracks = items.map { item in
+        downloadedTracks = loaded.tracks.map { item in
             // Reaplica as edições: corrige faixas gravadas antes com número "0".
             var fixed = item
             fixed.applyUserEdits()
             return fixed
+        }
+        if loaded.isHealthy {
+            Task.detached(priority: .utility) {
+                do {
+                    try LibraryIndexStore.saveBackup(of: loaded.tracks, for: url)
+                } catch {
+                    Logger.storage.error("Falha ao gravar a cópia do índice: \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 
@@ -1589,6 +1833,19 @@ private final class DownloadDelegateProxy: NSObject, URLSessionDownloadDelegate,
     private var map: [Int: Handlers] = [:]
     private var completedTempFiles: [Int: URL] = [:]
     private var lastReported: [Int: Double] = [:]
+    private var onOrphanProgress: ((URLSessionTask, Double) -> Void)?
+    private var onOrphanFinish: ((URLSessionTask, URL?, Error?) -> Void)?
+
+    /// Transferências iniciadas numa abertura anterior do app: ninguém daqui espera por elas.
+    func setOrphanHandlers(
+        onProgress: @escaping (URLSessionTask, Double) -> Void,
+        onFinish: @escaping (URLSessionTask, URL?, Error?) -> Void
+    ) {
+        lock.lock()
+        onOrphanProgress = onProgress
+        onOrphanFinish = onFinish
+        lock.unlock()
+    }
 
     func register(
         taskId: Int,
@@ -1617,8 +1874,10 @@ private final class DownloadDelegateProxy: NSObject, URLSessionDownloadDelegate,
         let shouldReport = fraction - previous >= 0.01
         if shouldReport { lastReported[id] = fraction }
         let handler = shouldReport ? map[id]?.onProgress : nil
+        let orphan = shouldReport && map[id] == nil ? onOrphanProgress : nil
         lock.unlock()
         handler?(fraction)
+        orphan?(downloadTask, fraction)
     }
 
     func urlSession(
@@ -1639,8 +1898,10 @@ private final class DownloadDelegateProxy: NSObject, URLSessionDownloadDelegate,
         let handlers = map.removeValue(forKey: task.taskIdentifier)
         let tempFile = completedTempFiles.removeValue(forKey: task.taskIdentifier)
         lastReported.removeValue(forKey: task.taskIdentifier)
+        let orphan = handlers == nil ? onOrphanFinish : nil
         lock.unlock()
         handlers?.onFinish(tempFile, task.response, error)
+        orphan?(task, tempFile, error)
     }
 }
 

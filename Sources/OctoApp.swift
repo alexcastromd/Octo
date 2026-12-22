@@ -27,9 +27,12 @@ struct OctoApp: App {
         let offline = OfflineManager(scanOnInit: !isDemoLibrary)
         if isDemoLibrary {
             offline.loadUITestDemoLibrary()
+        } else {
+            offline.resumeBackgroundDownloads()
         }
         #else
         let offline = OfflineManager()
+        offline.resumeBackgroundDownloads()
         #endif
         let player = AudioPlayerManager()
         let surround = Surround714Player()
@@ -103,6 +106,10 @@ struct OctoApp: App {
                         wifiServer.stop()
                     }
                 }
+        }
+        // Os downloads do Drive terminaram com o app suspenso ou fechado.
+        .backgroundTask(.urlSession(OfflineManager.downloadSessionID)) {
+            await offlineManager.finishBackgroundDownloads()
         }
     }
 }

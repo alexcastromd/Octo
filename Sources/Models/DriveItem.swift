@@ -57,6 +57,11 @@ struct DriveItem: Identifiable, Codable, Hashable {
     /// Edições feitas no app (nome, álbum, capa...). Ficam por cima das tags do arquivo e
     /// sobrevivem a uma nova leitura das tags; o arquivo de música não é alterado.
     var userEdits: TrackEdits? = nil
+    /// MD5 do conteúdo: na lista do Drive vem do Google; na biblioteca é lido do arquivo do
+    /// iPhone. Iguais = mesma música, mesmo que tenha entrado por Wi-Fi ou AirDrop.
+    var contentMD5: String? = nil
+    /// Arquivos do Drive com o mesmo conteúdo desta faixa, que entrou por outro caminho.
+    var linkedDriveIDs: [String]? = nil
 
     /// Reaplica as edições do usuário sobre os campos lidos do arquivo.
     mutating func applyUserEdits() {

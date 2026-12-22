@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-22T19:16:37+00:00`
+- **Gerado em:** `2026-12-22T20:48:20+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -61,21 +61,21 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 56 |
+| `.caption` | 57 |
 | `.title3` | 20 |
-| `.footnote` | 16 |
+| `.footnote` | 17 |
+| `.subheadline.weight(.semibold)` | 13 |
 | `.caption.weight(.semibold)` | 12 |
-| `.subheadline.weight(.semibold)` | 12 |
 | `.headline` | 10 |
 | `.subheadline` | 10 |
 | `.body.weight(.medium)` | 9 |
 | `.caption2.weight(.bold)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
+| `.caption2` | 6 |
 | `.caption.weight(.medium)` | 5 |
-| `.caption2.weight(.semibold)` | 5 |
 | `.body.weight(.semibold)` | 4 |
-| `.caption2` | 4 |
 | `.title3.weight(.bold)` | 4 |
+| `.caption2.weight(.semibold)` | 4 |
 | `.body` | 3 |
 | `.title2` | 3 |
 | `.footnote.weight(.semibold)` | 3 |
@@ -87,7 +87,7 @@ Cor personalizada padrão: `—`.
 | `.caption.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **104** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **107** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -116,11 +116,12 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `PlayerTabAccessoryModifier` | ViewModifier | `Sources/Views/ContentView.swift:404` | Compatibilidade iOS 26.0 / 26.1 para ocultar o acessório inferior quando não há faixa ativa. |
 | `DriveBrowserView` | View | `Sources/Views/DriveBrowserView.swift:8` | Aba Fontes. Cada pasta do Drive é uma tela empurrada de verdade no `NavigationStack`: |
 | `DriveFolderView` | View | `Sources/Views/DriveBrowserView.swift:26` | Uma pasta do Drive, ou a raiz da aba: as fontes e os atalhos para o Drive. |
-| `DriveTrackRow` | View | `Sources/Views/DriveBrowserView.swift:526` | Linha de uma faixa do Drive: toca ao tocar, com o estado do download e o botão de baixar. |
-| `DriveErrorSection` | View | `Sources/Views/DriveBrowserView.swift:605` | Aviso de falha ao ler o Drive, com o botão de reconectar quando o problema é a sessão. |
-| `DriveFolderDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:643` | Resumo da pasta: quantas já estão no iPhone e quantas estão sendo baixadas. |
-| `DriveTrackDownloadBadge` | View | `Sources/Views/DriveBrowserView.swift:680` | Rótulo de status de download na linha da faixa ("Baixada" / "Baixando…"). |
-| `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:699` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
+| `DriveTrackRow` | View | `Sources/Views/DriveBrowserView.swift:569` | Linha de uma faixa do Drive: toca ao tocar, com o estado do download e o botão de baixar. |
+| `DriveErrorSection` | View | `Sources/Views/DriveBrowserView.swift:663` | Aviso de falha ao ler o Drive, com o botão de reconectar quando o problema é a sessão. |
+| `DriveDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:700` | Resumo de uma pasta: quantas já estão no iPhone e o botão para baixar só as que faltam. |
+| `DriveDownloadActions` | View | `Sources/Views/DriveBrowserView.swift:759` | Botão de baixar ou de cancelar. Observa o progresso separado do resto, para o resumo da |
+| `DriveTrackDownloadBadge` | View | `Sources/Views/DriveBrowserView.swift:797` | Onde está a música: no iPhone, só no Drive, com versão nova ou talvez repetida. |
+| `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:827` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
 | `DriveSongsView` | View | `Sources/Views/DriveSongsView.swift:5` | "Músicas do Drive" (aba Fontes): as faixas das pastas fixadas numa lista só, para ver o que |
 | `ImportNoticeBanner` | View | `Sources/Views/ImportNoticeBanner.swift:6` | Aviso no topo depois de abrir uma música no Octo (Compartilhar, AirDrop, Arquivos, "+"): |
 | `LibraryTrackRow` | View | `Sources/Views/LibraryExtraViews.swift:4` | Linha simples de faixa (capa, título, subtítulo e selo de canais). |

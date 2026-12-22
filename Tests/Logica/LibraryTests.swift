@@ -168,7 +168,7 @@ final class LibraryTests: XCTestCase {
             BreadcrumbFolder(id: "stems", name: "Octo [Stems]"),
             BreadcrumbFolder(id: "cd", name: "Álbum")
         ]
-        let found = try await DriveSongs.collect(from: roots) { tree[$0.id] ?? [] }
+        let found = try await DriveSongs.collect(from: roots) { tree[$0.id] ?? [] }.folders
 
         XCTAssertEqual(found.flatMap(\.tracks).map(\.id).sorted(), ["a", "pronta", "solta"])
         XCTAssertEqual(found.map(\.title), ["Músicas", "Octo [Stems]", "Álbum"])
@@ -181,7 +181,7 @@ final class LibraryTests: XCTestCase {
             "cd": [driveItem("a", "A.flac")]
         ]
         let roots = [BreadcrumbFolder(id: "musicas", name: "Músicas")]
-        let found = try await DriveSongs.collect(from: roots) { tree[$0.id] ?? [] }
+        let found = try await DriveSongs.collect(from: roots) { tree[$0.id] ?? [] }.folders
         XCTAssertEqual(found.map(\.title), ["Artista / Álbum"])
 
         // Uma subpasta que falha não pode virar uma lista incompleta sem aviso.

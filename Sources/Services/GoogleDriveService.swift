@@ -9,7 +9,6 @@ struct GoogleDriveService {
     func listItems(inFolderId folderId: String, folderName: String? = nil, searchQuery: String? = nil) async throws -> [DriveItem] {
         let token = try await auth.validAccessToken()
 
-        var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         let query: String
         if let search = searchQuery?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             let escaped = search.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
@@ -20,9 +19,47 @@ struct GoogleDriveService {
             query = "'\(folderId)' in parents and trashed = false"
         }
 
+        let allFiles = try await files(matching: query, token: token)
+
+        // Busca: cada arquivo vem de uma pasta diferente. Antes todos recebiam o nome da pasta
+        // aberta na hora da busca (álbum errado e downloads misturados na mesma pasta).
+        let isSearch = !(searchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let parentNames = isSearch ? await folderNames(for: Set(allFiles.compactMap { $0.parents?.first }), token: token) : [:]
+
+        return Self.audioAndFolders(allFiles.map { file in
+            let folder: String?
+            if isSearch {
+                folder = file.parents?.first.flatMap { parentNames[$0] }
+            } else if folderId == GoogleDriveService.sharedWithMeId {
+                folder = nil
+            } else {
+                folder = folderName
+            }
+            return file.item(folderName: folder)
+        })
+    }
+
+    /// Conteúdo de várias pastas num pedido só (id da pasta → itens).
+    func listItems(inFolders folders: [BreadcrumbFolder]) async throws -> [String: [DriveItem]] {
+        guard !folders.isEmpty else { return [:] }
+        let token = try await auth.validAccessToken()
+        let parents = folders.map { "'\($0.id)' in parents" }.joined(separator: " or ")
+        let found = try await files(matching: "(\(parents)) and trashed = false", token: token)
+        var result: [String: [DriveItem]] = [:]
+        for folder in folders {
+            result[folder.id] = Self.audioAndFolders(
+                found.filter { $0.parents?.contains(folder.id) == true }.map { $0.item(folderName: folder.name) }
+            )
+        }
+        return result
+    }
+
+    /// Todos os arquivos de uma consulta, página por página.
+    private func files(matching query: String, token: String) async throws -> [DriveFileDTO] {
+        var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         components.queryItems = [
             URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,size,parents,shortcutDetails(targetId,targetMimeType))"),
+            URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,size,md5Checksum,parents,shortcutDetails(targetId,targetMimeType))"),
             URLQueryItem(name: "orderBy", value: "folder,name"),
             // 1000 é o máximo do Drive v3: pastas grandes vêm em bem menos pedidos.
             // O filtro de áudio continua aqui no app (filtrar no Drive perderia os atalhos).
@@ -31,68 +68,50 @@ struct GoogleDriveService {
             URLQueryItem(name: "includeItemsFromAllDrives", value: "true")
         ]
 
-        // Pagina até o fim (antes só vinha a primeira página).
         var allFiles: [DriveFileDTO] = []
         var pageToken: String?
         var pages = 0
         repeat {
             var comps = components
-            var items = comps.queryItems ?? []
-            if let pageToken { items.append(URLQueryItem(name: "pageToken", value: pageToken)) }
-            comps.queryItems = items
-
+            if let pageToken { comps.queryItems?.append(URLQueryItem(name: "pageToken", value: pageToken)) }
             var request = URLRequest(url: comps.url!)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                // Antes aparecia o JSON cru do Google, em inglês.
-                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-                throw NSError(domain: "GoogleDrive", code: code, userInfo: [
-                    NSLocalizedDescriptionKey: "Não foi possível abrir a pasta: \(Self.httpMessage(code))."
-                ])
-            }
-            let page = try JSONDecoder().decode(DriveFileListResponse.self, from: data)
+            let page = try JSONDecoder().decode(DriveFileListResponse.self, from: try await fetch(request))
             allFiles.append(contentsOf: page.files)
             pageToken = page.nextPageToken
             pages += 1
         } while pageToken != nil && pages < 200
-
-        // Busca: cada arquivo vem de uma pasta diferente. Antes todos recebiam o nome da pasta
-        // aberta na hora da busca (álbum errado e downloads misturados na mesma pasta).
-        let isSearch = !(searchQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let parentNames = isSearch ? await folderNames(for: Set(allFiles.compactMap { $0.parents?.first }), token: token) : [:]
-
         return allFiles
-            .map { file in
-                // Atalho do Drive: abre/toca o arquivo ou a pasta de destino.
-                let id = file.shortcutDetails?.targetId ?? file.id
-                let mime = file.shortcutDetails?.targetMimeType ?? file.mimeType
-                let folder: String?
-                if isSearch {
-                    folder = file.parents?.first.flatMap { parentNames[$0] }
-                } else if folderId == GoogleDriveService.sharedWithMeId {
-                    folder = nil
-                } else {
-                    folder = folderName
-                }
-                return DriveItem(
-                    id: id,
-                    name: file.name,
-                    mimeType: mime,
-                    size: file.size.flatMap { Int64($0) },
-                    folderName: folder
-                )
+    }
+
+    /// Limite de pedidos e falhas passageiras do Google: espera um pouco e tenta de novo.
+    private func fetch(_ request: URLRequest) async throws -> Data {
+        var attempt = 0
+        while true {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if (200..<300).contains(code) { return data }
+            let isRateLimit = code == 429
+                || (code == 403 && String(decoding: data, as: UTF8.self).contains("ateLimitExceeded"))
+            guard attempt < 2, isRateLimit || (500...599).contains(code) else {
+                // Antes aparecia o JSON cru do Google, em inglês.
+                throw NSError(domain: DriveSongs.errorDomain, code: code, userInfo: [
+                    NSLocalizedDescriptionKey: "Não foi possível abrir a pasta: \(Self.httpMessage(code))."
+                ])
             }
-            .filter { $0.isFolder || $0.isSupportedAudio }
-            // Um atalho e o arquivo original na mesma lista teriam o mesmo id.
-            .reduce(into: (seen: Set<String>(), items: [DriveItem]())) { acc, item in
-                if acc.seen.insert(item.id).inserted { acc.items.append(item) }
-            }.items
+            attempt += 1
+            try await Task.sleep(for: .seconds(attempt * attempt))
+        }
+    }
+
+    /// Só pastas e áudio, sem repetidos, pastas primeiro.
+    private static func audioAndFolders(_ items: [DriveItem]) -> [DriveItem] {
+        // Um atalho e o arquivo original na mesma lista teriam o mesmo id.
+        var seen = Set<String>()
+        return items
+            .filter { ($0.isFolder || $0.isSupportedAudio) && seen.insert($0.id).inserted }
             .sorted { lhs, rhs in
-                if lhs.isFolder != rhs.isFolder {
-                    return lhs.isFolder && !rhs.isFolder
-                }
+                if lhs.isFolder != rhs.isFolder { return lhs.isFolder }
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
     }
@@ -153,11 +172,24 @@ private struct DriveFileDTO: Decodable {
     let name: String
     let mimeType: String
     let size: String?
+    let md5Checksum: String?
     let parents: [String]?
     let shortcutDetails: ShortcutDetails?
 
     struct ShortcutDetails: Decodable {
         let targetId: String?
         let targetMimeType: String?
+    }
+
+    func item(folderName: String?) -> DriveItem {
+        // Atalho do Drive: abre/toca o arquivo ou a pasta de destino.
+        DriveItem(
+            id: shortcutDetails?.targetId ?? id,
+            name: name,
+            mimeType: shortcutDetails?.targetMimeType ?? mimeType,
+            size: size.flatMap { Int64($0) },
+            folderName: folderName,
+            contentMD5: md5Checksum
+        )
     }
 }
