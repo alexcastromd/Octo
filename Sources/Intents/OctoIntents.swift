@@ -23,7 +23,8 @@ struct AlbumEntity: AppEntity {
     init(_ album: AlbumGroup) {
         id = album.id
         title = album.title
-        artist = album.artist
+        // As metades de um álbum separado têm o mesmo título: a Siri mostra qual é qual.
+        artist = album.part == .atmos ? "\(album.artist) · Atmos" : album.artist
     }
 }
 

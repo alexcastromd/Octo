@@ -578,7 +578,7 @@ struct LibrarySearchView: View {
                                             .frame(width: 46, height: 46)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(album.title).lineLimit(1)
-                                            Text(album.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            Text(album.part == nil ? album.artist : "\(album.artist) · \(OctoFormat.albumBadge(for: album) ?? "Estéreo")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                         }
                                     }
                                 }

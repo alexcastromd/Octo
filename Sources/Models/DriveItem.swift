@@ -184,12 +184,30 @@ struct DriveItem: Identifiable, Codable, Hashable {
 }
 
 struct AlbumGroup: Identifiable, Hashable {
+    /// Metade de um álbum mostrado em dois: as faixas Atmos ou todas as outras (7.1, 5.1, estéreo).
+    enum Part: Hashable {
+        case atmos, others
+    }
+
     /// Chave normalizada (artista do álbum + título), igual à usada no agrupamento.
+    /// A metade Atmos de um álbum separado ganha um sufixo; a outra fica com a chave original.
     let id: String
     let title: String
     let artist: String
     let artworkFilename: String?
     let tracks: [DriveItem]
+    /// nil = álbum inteiro. O título é o mesmo nas duas metades (é o que a edição grava nas faixas).
+    var part: Part? = nil
+
+    /// Chave do álbum inteiro, igual nas duas metades.
+    var baseID: String {
+        part == .atmos ? String(id.dropLast(LibraryGrouping.atmosSuffix.count)) : id
+    }
+
+    /// Tem Atmos junto com outro formato: dá para separar.
+    var mixesAtmos: Bool {
+        LibraryGrouping.mixesAtmos(tracks)
+    }
 }
 
 struct ArtistGroup: Identifiable, Hashable {

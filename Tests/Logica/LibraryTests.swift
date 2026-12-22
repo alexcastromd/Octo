@@ -40,6 +40,58 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(artists.first { $0.name != "Björk" }?.albums.map(\.title), ["Primeiro", "Segundo"])
     }
 
+    func testAtmosSplitsOnlyMixedAlbumsAndRejoins() {
+        var tracks = [
+            item("1.flac", artist: "Jão", album: "Super", number: 1, art: "capa.jpg"),
+            item("1.m4a", artist: "Jão", album: "Super", number: 1),
+            item("2.m4a", artist: "Jão", album: "Só Atmos", number: 1),
+            item("3.flac"), item("4.m4a")
+        ]
+        for i in tracks.indices { tracks[i].isAtmos = tracks[i].name.hasSuffix("m4a") }
+        let artists = LibraryGrouping.albumArtists(for: tracks)
+
+        let joined = LibraryGrouping.buildAlbums(from: tracks, albumArtists: artists)
+        XCTAssertEqual(joined.count, 3)
+        let whole = joined.first { $0.title == "Super" }
+        XCTAssertEqual(whole?.mixesAtmos, true)
+
+        let split = LibraryGrouping.buildAlbums(from: tracks, albumArtists: artists) { _ in true }
+        // "Só Atmos" e "Sem Álbum" continuam inteiros.
+        XCTAssertEqual(split.count, 4)
+        let halves = split.filter { $0.title == "Super" }
+        XCTAssertEqual(halves.map(\.part), [.others, .atmos])
+        XCTAssertEqual(halves.map { $0.tracks.map(\.id) }, [["1.flac"], ["1.m4a"]])
+        XCTAssertEqual(halves.map(\.baseID), [whole?.id, whole?.id])
+        XCTAssertNotEqual(halves[0].id, halves[1].id)
+        XCTAssertEqual(halves[1].artworkFilename, "capa.jpg")
+    }
+
+    func testExportListsOriginsAndEscapesFields() throws {
+        var fromDrive = item("a.flac", id: "drive1", artist: "A; \"B\"", album: "Disco", path: "Drive/a.flac")
+        fromDrive.userEdits = TrackEdits(title: "Novo", album: "Disco")
+        var local = item("b [stems].m4a", id: "local-1", path: "Importadas/b [stems].m4a")
+        local.isLocalImport = true
+        let export = LibraryExport(
+            tracks: [fromDrive, local],
+            driveFolders: [DriveSongFolder(id: "f", title: "Pasta", tracks: [item("a.flac", id: "drive1"), item("c.flac", id: "drive2")])],
+            hiddenIDs: ["local-1"], albumArtists: [:], versionNames: [:]
+        )
+        XCTAssertEqual(export.summary, .init(fromDrive: 1, imported: 1, onlyInDrive: 1))
+        let lines = export.csv.components(separatedBy: "\r\n").filter { !$0.isEmpty }
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines[1].hasPrefix("No iPhone;Google Drive;Música;a;\"A; \"\"B\"\"\";Disco;"))
+        XCTAssertTrue(lines[1].contains(";título, álbum;"))
+        XCTAssertTrue(lines[2].hasPrefix("No iPhone;Importada;Stems;"))
+        XCTAssertTrue(lines[3].hasPrefix("Só no Drive;Google Drive;Música;c;"))
+        XCTAssertTrue(lines[3].hasSuffix(";drive2"))
+        // Mesmo número de colunas em todas as linhas sem campo entre aspas.
+        let columns = lines[0].components(separatedBy: ";").count
+        XCTAssertEqual(lines[2].components(separatedBy: ";").count, columns)
+        XCTAssertEqual(lines[3].components(separatedBy: ";").count, columns)
+        let data = try Data(contentsOf: export.write(to: dir))
+        XCTAssertEqual(Array(data.prefix(3)), [0xEF, 0xBB, 0xBF])
+    }
+
     func testStudioAlbumsFollowDiscOrderAndUseFirstCover() {
         let tracks = StemsLibrary.tracks(from: [
             item("D2 [stems].m4a", artist: "Caetano Veloso", album: "Transa", number: 1, disc: 2, art: "d2.jpg"),

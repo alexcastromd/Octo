@@ -21,6 +21,7 @@ let package = Package(
                 "Services/DriveSongs.swift",
                 "Services/DurationFormatter.swift",
                 "Services/FLACTagReader.swift",
+                "Services/LibraryExport.swift",
                 "Services/LibraryGrouping.swift",
                 "Services/LinkedFolders.swift",
                 "Services/MP4Dec3Reader.swift",

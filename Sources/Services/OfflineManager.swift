@@ -78,6 +78,27 @@ final class OfflineManager {
         UserDefaults.standard.set(Array(clean), forKey: Self.hiddenTracksKey)
         rebuildDerivedData()
     }
+
+    /// Mostrar as faixas Atmos como um álbum à parte do 7.1/5.1/estéreo do mesmo disco.
+    private static let separateAtmosKey = "library.separateAtmos"
+    var separateAtmos = UserDefaults.standard.bool(forKey: OfflineManager.separateAtmosKey) {
+        didSet {
+            guard separateAtmos != oldValue else { return }
+            UserDefaults.standard.set(separateAtmos, forKey: Self.separateAtmosKey)
+            rebuildDerivedData()
+        }
+    }
+    /// Escolha feita no menu de um álbum (chave do álbum → separar). Vale mais que a geral.
+    private static let separateAtmosByAlbumKey = "library.separateAtmosByAlbum"
+    private var separateAtmosByAlbum: [String: Bool] =
+        UserDefaults.standard.dictionary(forKey: OfflineManager.separateAtmosByAlbumKey) as? [String: Bool] ?? [:]
+
+    func setSeparateAtmos(_ separate: Bool, for album: AlbumGroup) {
+        separateAtmosByAlbum[album.baseID] = separate
+        UserDefaults.standard.set(separateAtmosByAlbum, forKey: Self.separateAtmosByAlbumKey)
+        rebuildDerivedData()
+    }
+
     /// Agrupamento manual de "Minhas versões": id da faixa → id do grupo (ou `SongVersions.soloKey`).
     private static let manualVersionsKey = "versions.manualGroups"
     private var manualVersionGroups: [String: String] =
@@ -176,6 +197,13 @@ final class OfflineManager {
     }
     /// id da faixa → artista do álbum usado no agrupamento.
     @ObservationIgnored private var albumArtistByTrackID: [String: String] = [:]
+    @ObservationIgnored private var albumIDByTrackID: [String: String] = [:]
+
+    /// Álbum da Biblioteca em que a faixa aparece (já considerando o Atmos separado).
+    func albumID(for track: DriveItem) -> String {
+        albumIDByTrackID[track.id]
+            ?? LibraryGrouping.albumKey(album: track.displayAlbum, artist: albumArtist(for: track))
+    }
     /// Player principal, avisado quando arquivos são apagados (para tirá-los da fila).
     @ObservationIgnored weak var player: AudioPlayerManager?
 
@@ -361,7 +389,13 @@ final class OfflineManager {
         libraryTracks = regularTracks + surroundLibraryTracks
         duplicateCache = nil
         albumArtistByTrackID = LibraryGrouping.albumArtists(for: libraryTracks)
-        albums = LibraryGrouping.buildAlbums(from: libraryTracks, albumArtists: albumArtistByTrackID)
+        albums = LibraryGrouping.buildAlbums(from: libraryTracks, albumArtists: albumArtistByTrackID) {
+            separateAtmosByAlbum[$0] ?? separateAtmos
+        }
+        albumIDByTrackID = Dictionary(
+            albums.flatMap { album in album.tracks.map { ($0.id, album.id) } },
+            uniquingKeysWith: { a, _ in a }
+        )
         artists = LibraryGrouping.buildArtists(from: libraryTracks, albums: albums, albumArtists: albumArtistByTrackID)
         twinLabels = TwinLabels.build(for: libraryTracks)
         untaggedCount = libraryTracks.filter(needsInfo).count

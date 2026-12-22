@@ -662,9 +662,7 @@ struct OfflineLibraryView: View {
 
     private func makeSpatialAlbumGroups(from spatial: [DriveItem]) -> [SpatialGroup] {
         // Mesmo agrupamento da biblioteca (artista do álbum), senão "feat." separava o álbum aqui também.
-        let grouped = Dictionary(grouping: spatial) {
-            LibraryGrouping.albumKey(album: $0.displayAlbum, artist: offline.albumArtist(for: $0))
-        }
+        let grouped = Dictionary(grouping: spatial) { offline.albumID(for: $0) }
         return grouped.map { key, tracks in
             let first = tracks[0]
             let badge = tracks.compactMap(\.channelBadge).first ?? ""
@@ -1128,7 +1126,7 @@ struct AlbumDetailView: View {
             let chosen = album.tracks.filter { selection.contains($0.id) }
             switch action {
             case .move:
-                MoveToAlbumView(tracks: chosen, currentAlbumID: album.id) { tracksLeft(chosen) }
+                MoveToAlbumView(tracks: chosen, currentAlbumID: album.baseID) { tracksLeft(chosen) }
             case .versions:
                 VersionGroupComposerView(initialTracks: chosen) { endSelection() }
             case .edit:
@@ -1186,6 +1184,22 @@ struct AlbumDetailView: View {
         } label: {
             Label("Nome e capa do álbum…", systemImage: "square.and.pencil")
         }
+        let album = liveAlbum
+        if album.part != nil {
+            Button { setSeparateAtmos(false, for: album) } label: {
+                Label("Juntar Atmos e outros formatos", systemImage: "square.stack")
+            }
+        } else if album.mixesAtmos, album.title != DriveItem.noAlbumTitle {
+            Button { setSeparateAtmos(true, for: album) } label: {
+                Label("Separar Atmos em outro álbum", systemImage: "square.split.2x1")
+            }
+        }
+    }
+
+    /// A tela passa a acompanhar só as faixas que ficaram nela (ou todas, ao juntar).
+    private func setSeparateAtmos(_ separate: Bool, for album: AlbumGroup) {
+        offline.setSeparateAtmos(separate, for: album)
+        trackIDs = Set(liveAlbum.tracks.map(\.id))
     }
 
     private var selectionTitle: String {

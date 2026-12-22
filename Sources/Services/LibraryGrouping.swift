@@ -98,6 +98,14 @@ enum LibraryGrouping {
         normalize(artist) + "::" + normalize(album)
     }
 
+    /// Final do id da metade Atmos de um álbum separado.
+    static let atmosSuffix = "::atmos"
+
+    /// Há faixas Atmos e faixas de outro formato na mesma lista.
+    static func mixesAtmos(_ tracks: [DriveItem]) -> Bool {
+        tracks.contains { $0.isAtmos == true } && tracks.contains { $0.isAtmos != true }
+    }
+
     /// Agrupa itens com metadados de álbum (como faixas em stems e pares 7.1.4) em álbuns
     /// ordenados por título e artista, na ordem do disco e com fallback de capa.
     static func groupAlbums<Item, Album>(
@@ -150,22 +158,44 @@ enum LibraryGrouping {
         return a.displayTitle.localizedStandardCompare(b.displayTitle) == .orderedAscending
     }
 
-    static func buildAlbums(from tracks: [DriveItem], albumArtists: [String: String]) -> [AlbumGroup] {
+    /// `separatesAtmos` recebe a chave do álbum e diz se o Atmos dele vira um álbum à parte.
+    /// Só vale para álbum que mistura formatos; "Sem Álbum" não é um álbum e nunca é separado.
+    static func buildAlbums(
+        from tracks: [DriveItem],
+        albumArtists: [String: String],
+        separatesAtmos: (String) -> Bool = { _ in false }
+    ) -> [AlbumGroup] {
         let grouped = Dictionary(grouping: tracks) { t in
             albumKey(album: t.displayAlbum, artist: albumArtists[t.id] ?? t.displayArtist)
         }
-        return grouped.compactMap { key, items in
-            guard let first = items.first else { return nil }
-            let sorted = sortAlbumTracks(items)
-            return AlbumGroup(
-                id: key,
-                title: first.displayAlbum,
-                artist: albumArtists[first.id] ?? first.displayArtist,
-                artworkFilename: sorted.compactMap(\.artworkFilename).first,
-                tracks: sorted
-            )
+        return grouped.flatMap { key, items -> [AlbumGroup] in
+            guard let first = items.first else { return [] }
+            func album(_ tracks: [DriveItem], id: String, part: AlbumGroup.Part?) -> AlbumGroup {
+                let sorted = sortAlbumTracks(tracks)
+                return AlbumGroup(
+                    id: id,
+                    title: first.displayAlbum,
+                    artist: albumArtists[first.id] ?? first.displayArtist,
+                    // Metade sem capa usa a do álbum inteiro.
+                    artworkFilename: sorted.compactMap(\.artworkFilename).first
+                        ?? sortAlbumTracks(items).compactMap(\.artworkFilename).first,
+                    tracks: sorted,
+                    part: part
+                )
+            }
+            guard first.displayAlbum != DriveItem.noAlbumTitle, mixesAtmos(items), separatesAtmos(key) else {
+                return [album(items, id: key, part: nil)]
+            }
+            return [
+                album(items.filter { $0.isAtmos != true }, id: key, part: .others),
+                album(items.filter { $0.isAtmos == true }, id: key + atmosSuffix, part: .atmos)
+            ]
         }
-        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        .sorted { a, b in
+            let order = a.title.localizedStandardCompare(b.title)
+            // As metades têm o mesmo título: sem desempate, trocariam de lugar a cada atualização.
+            return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+        }
     }
 
     static func buildArtists(from tracks: [DriveItem], albums: [AlbumGroup], albumArtists: [String: String]) -> [ArtistGroup] {

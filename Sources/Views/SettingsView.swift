@@ -14,6 +14,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var player = player
+        @Bindable var offline = offline
         List {
             // MARK: Aparência
             Section {
@@ -71,7 +72,10 @@ struct SettingsView: View {
             }
 
             // MARK: Biblioteca
-            Section("Biblioteca") {
+            Section {
+                Toggle(isOn: $offline.separateAtmos) {
+                    SettingsRow(title: "Separar Atmos em outro álbum", icon: "square.split.2x1.fill", color: .indigo)
+                }
                 Toggle(isOn: $showFileNames) {
                     SettingsRow(title: "Mostrar nome dos arquivos", icon: "doc.text.fill", color: .gray)
                 }
@@ -95,6 +99,15 @@ struct SettingsView: View {
                 } label: {
                     SettingsRow(title: "Armazenamento", icon: "internaldrive.fill", color: .green, value: offline.formattedTotalStorage)
                 }
+                NavigationLink {
+                    LibraryExportView()
+                } label: {
+                    SettingsRow(title: "Exportar informações", icon: "square.and.arrow.up.fill", color: .blue)
+                }
+            } header: {
+                Text("Biblioteca")
+            } footer: {
+                Text("Separar Atmos: um álbum com faixas Atmos e de outros formatos (7.1, 5.1, estéreo) aparece como dois. Para mudar só um álbum, use o menu … dele; essa escolha vale mais que a daqui.")
             }
 
             // MARK: Fontes
@@ -231,6 +244,81 @@ private struct StorageSettingsView: View {
                 offline.deleteAll()
             }
             Button("Cancelar", role: .cancel) {}
+        }
+    }
+}
+
+// MARK: - Exportar informações
+
+private struct LibraryExportView: View {
+    @Environment(OfflineManager.self) private var offline
+    @State private var file: URL?
+    @State private var summary: LibraryExport.Summary?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            Section {
+                if let summary {
+                    LabeledContent("Baixadas do Google Drive", value: "\(summary.fromDrive)")
+                    LabeledContent("Importadas no iPhone", value: "\(summary.imported)")
+                    LabeledContent("Só no Drive", value: "\(summary.onlyInDrive)")
+                }
+            } footer: {
+                Text("\"Só no Drive\" usa a última lista da tela Músicas do Drive. Se ela nunca foi aberta, essas músicas não entram.")
+            }
+
+            Section {
+                if let file {
+                    ShareLink(item: file) {
+                        Label("Exportar planilha", systemImage: "square.and.arrow.up")
+                    }
+                } else if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.red)
+                } else {
+                    HStack {
+                        Text("Preparando…")
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            } footer: {
+                Text("Um arquivo CSV (abre no Numbers e no Excel) com uma linha por arquivo: origem, título, artista, álbum, formato, canais, duração, tamanho, pasta, data e o que foi editado ou ocultado no app. As músicas não vão junto.")
+            }
+        }
+        .navigationTitle("Exportar informações")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: offline.libraryRevision) { await prepare() }
+    }
+
+    private func prepare() async {
+        file = nil
+        errorMessage = nil
+        let tracks = offline.downloadedTracks
+        let hidden = offline.hiddenTrackIDs
+        let albumArtists = Dictionary(tracks.map { ($0.id, offline.albumArtist(for: $0)) }, uniquingKeysWith: { a, _ in a })
+        var versions: [String: String] = [:]
+        for group in offline.versionGroups where group.count > 1 {
+            for track in group.all { versions[track.id] = group.title }
+        }
+        let versionNames = versions
+        // Ler a lista do Drive e montar o texto fora da thread da tela.
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<(URL, LibraryExport.Summary), Error> in
+            Result {
+                let export = LibraryExport(
+                    tracks: tracks, driveFolders: DriveSongsCache.loadLast(),
+                    hiddenIDs: hidden, albumArtists: albumArtists, versionNames: versionNames
+                )
+                return (try export.write(to: FileManager.default.temporaryDirectory), export.summary)
+            }
+        }.value
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .success(let (url, counts)):
+            file = url
+            summary = counts
+        case .failure(let error):
+            errorMessage = "Não foi possível criar o arquivo: \(error.localizedDescription)"
         }
     }
 }

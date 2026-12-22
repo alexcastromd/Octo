@@ -1,7 +1,7 @@
 # Octo — implementações e ideias
 
 Arquivo vivo com o que já foi feito, o que está esperando e as ideias para depois.
-Última atualização: 19/12/2026.
+Última atualização: 22/12/2026.
 
 ---
 
@@ -44,6 +44,15 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Correções**: fundo desfocado podia mostrar a capa errada; capas escolhidas sem uso agora são
   apagadas; confirmação visual ao copiar endereço do Wi-Fi; "Tocar a seguir" sem duplicar faixa;
   melhorias de performance na Biblioteca.
+
+## 1.1 Feito em 22/12/2026 (ainda sem teste no iPhone)
+
+- **Separar Atmos dos outros formatos**: chave geral em Ajustes › Biblioteca (desligada por padrão) e
+  escolha por álbum no menu … dele, que vale mais que a geral. O álbum vira dois com o mesmo título
+  (`AlbumGroup.part`); os arquivos e as tags não mudam. Renomear o álbum esquece a escolha dele.
+- **Exportar informações da biblioteca** (Ajustes › Biblioteca): CSV com uma linha por arquivo, com o
+  que veio do Drive, o que foi importado e o que está só no Drive (última lista de Músicas do Drive).
+  Montado em `LibraryExport`.
 
 ## 2. Pendências conhecidas
 

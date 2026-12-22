@@ -117,6 +117,13 @@ struct DriveSongsCache: Codable {
         return cache.folders
     }
 
+    /// Última lista guardada, mesmo que as pastas fixadas tenham mudado (para exportar).
+    static func loadLast() -> [DriveSongFolder] {
+        guard let data = try? Data(contentsOf: url),
+              let cache = try? JSONDecoder().decode(Self.self, from: data) else { return [] }
+        return cache.folders
+    }
+
     static func save(_ folders: [DriveSongFolder], for roots: [BreadcrumbFolder]) {
         let cache = Self(rootIDs: roots.map(\.id), folders: folders)
         try? JSONEncoder().encode(cache).write(to: url, options: .atomic)

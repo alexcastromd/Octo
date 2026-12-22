@@ -396,7 +396,8 @@ struct MoveToAlbumView: View {
 
     private var albums: [AlbumGroup] {
         offline.albums.filter { a in
-            a.id != currentAlbumID && a.title != DriveItem.noAlbumTitle
+            // Metade Atmos: mover grava só o nome do álbum, então as duas metades são o mesmo destino.
+            a.part != .atmos && a.id != currentAlbumID && a.title != DriveItem.noAlbumTitle
                 && (query.isEmpty || a.title.localizedStandardContains(query) || a.artist.localizedStandardContains(query))
         }
     }
@@ -822,7 +823,7 @@ private struct AlbumSuggestionMenu: View {
     let onPick: (AlbumGroup) -> Void
 
     var body: some View {
-        let albums = offline.albums.filter { $0.title != DriveItem.noAlbumTitle }
+        let albums = offline.albums.filter { $0.part != .atmos && $0.title != DriveItem.noAlbumTitle }
         if !albums.isEmpty {
             Menu {
                 ForEach(albums.prefix(60)) { album in
