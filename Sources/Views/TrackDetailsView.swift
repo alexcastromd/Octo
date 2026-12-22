@@ -31,6 +31,9 @@ struct TrackDetailsView: View {
                 if let size = t.formattedSize { DetailLine("Tamanho", size) }
                 if let dur = t.durationSeconds { DetailLine("Duração", Self.duration(dur)) }
                 DetailLine("Origem", t.isLocalImport ? "Wi-Fi, Finder ou app Arquivos" : "Google Drive")
+                if t.linkedDriveIDs?.isEmpty == false {
+                    DetailLine("Cópia no Google Drive", "Sim, igual a esta")
+                }
                 if let added = t.addedAt, added != .distantPast {
                     DetailLine("Adicionada em", added.formatted(date: .abbreviated, time: .shortened))
                 }
@@ -165,7 +168,7 @@ struct TrackDetailsView: View {
 }
 
 /// Linha "rótulo · valor", com selo de editado e cópia por toque longo.
-private struct DetailLine: View {
+struct DetailLine: View {
     let label: String
     let value: String
     var edited = false

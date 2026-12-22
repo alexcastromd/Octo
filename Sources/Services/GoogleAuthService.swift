@@ -22,6 +22,17 @@ final class GoogleAuthService {
     private static let accessTokenKey = "access_token"
     private static let refreshTokenKey = "refresh_token"
     private static let expiryDateKey = "token_expiry_ts"
+    private static let scopesKey = "google_granted_scopes"
+    private static let wantsUploadKey = "google_wants_upload"
+    private static let loginIDKey = "google_login_id"
+    private static let readScope = "https://www.googleapis.com/auth/drive.readonly"
+    /// Só deixa mexer nos arquivos que o próprio Octo criar; os outros continuam só para leitura.
+    private static let uploadScope = "https://www.googleapis.com/auth/drive.file"
+
+    /// A pessoa aceitou a permissão extra para enviar músicas.
+    private(set) var canUpload = false
+    /// Muda a cada login: um envio aberto numa conta não continua em outra.
+    var loginID: String { UserDefaults.standard.string(forKey: Self.loginIDKey) ?? "" }
 
     private let presentationContext = WebAuthPresentationContext()
     @ObservationIgnored private var authSession: ASWebAuthenticationSession?
@@ -30,6 +41,8 @@ final class GoogleAuthService {
         self.clientId = UserDefaults.standard.string(forKey: Self.clientIdDefaultsKey) ?? ""
         self.isSignedIn = KeychainStore.load(forKey: Self.refreshTokenKey) != nil
             || KeychainStore.load(forKey: Self.accessTokenKey) != nil
+        self.canUpload = isSignedIn
+            && (UserDefaults.standard.stringArray(forKey: Self.scopesKey) ?? []).contains(Self.uploadScope)
     }
 
     var reversedClientIdScheme: String? {
@@ -42,8 +55,13 @@ final class GoogleAuthService {
         return "com.googleusercontent.apps.\(id)"
     }
 
-    func signIn() async {
+    /// - Parameter forUpload: pede também a permissão de envio. Fica fora do login comum para
+    ///   quem só ouve e baixa não precisar aceitar mais nada.
+    func signIn(forUpload: Bool = false) async {
         errorMessage = nil
+        // Quem já aceitou não perde o envio ao entrar de novo.
+        let wantsUpload = forUpload || UserDefaults.standard.bool(forKey: Self.wantsUploadKey)
+        let scopes = wantsUpload ? [Self.readScope, Self.uploadScope] : [Self.readScope]
         guard let scheme = reversedClientIdScheme else {
             errorMessage = "Informe seu Google OAuth Client ID (tipo iOS) nos Ajustes antes de entrar."
             return
@@ -58,7 +76,7 @@ final class GoogleAuthService {
             URLQueryItem(name: "client_id", value: clientId),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: "https://www.googleapis.com/auth/drive.readonly"),
+            URLQueryItem(name: "scope", value: scopes.joined(separator: " ")),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "access_type", value: "offline"),
@@ -102,6 +120,9 @@ final class GoogleAuthService {
 
             try await exchangeCodeForTokens(code: code, verifier: verifier, redirectURI: redirectURI)
             isSignedIn = true
+            if forUpload, !canUpload {
+                errorMessage = "A permissão de envio não foi marcada. Tente de novo e marque as duas opções do Google Drive."
+            }
         } catch {
             if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
                 return
@@ -114,7 +135,10 @@ final class GoogleAuthService {
         KeychainStore.delete(forKey: Self.accessTokenKey)
         KeychainStore.delete(forKey: Self.refreshTokenKey)
         UserDefaults.standard.removeObject(forKey: Self.expiryDateKey)
+        UserDefaults.standard.removeObject(forKey: Self.scopesKey)
+        UserDefaults.standard.removeObject(forKey: Self.wantsUploadKey)
         isSignedIn = false
+        canUpload = false
     }
 
     /// - Parameter minValidity: segundos que o token ainda precisa valer. O streaming pede
@@ -143,7 +167,17 @@ final class GoogleAuthService {
             "redirect_uri": redirectURI
         ]
         let response = try await postTokenRequest(params: bodyParams)
+        // Com duas permissões, o Google mostra uma caixa para cada: sem a de leitura o Drive
+        // inteiro deixaria de abrir. A sessão anterior continua valendo.
+        let granted = (response.scope ?? Self.readScope).split(separator: " ").map(String.init)
+        guard granted.contains(Self.readScope) else {
+            throw AuthError.serverError("faltou marcar a permissão para ver os arquivos do Google Drive. Tente de novo e marque todas as opções.")
+        }
         saveTokens(response)
+        UserDefaults.standard.set(granted, forKey: Self.scopesKey)
+        UserDefaults.standard.set(UUID().uuidString, forKey: Self.loginIDKey)
+        canUpload = granted.contains(Self.uploadScope)
+        UserDefaults.standard.set(canUpload, forKey: Self.wantsUploadKey)
     }
 
     private func refreshAccessToken() async throws -> String {
@@ -163,7 +197,10 @@ final class GoogleAuthService {
         } catch AuthError.google(let code) where code == "invalid_grant" {
             // Acesso revogado ou sessão vencida: antes os Ajustes seguiam mostrando
             // "Conectado" em verde sem nada do Drive funcionar.
+            let wantsUpload = UserDefaults.standard.bool(forKey: Self.wantsUploadKey)
             signOut()
+            // A sessão venceu, a pessoa não saiu: a próxima entrada já pede as duas permissões.
+            UserDefaults.standard.set(wantsUpload, forKey: Self.wantsUploadKey)
             errorMessage = AuthError.google(code).errorDescription
             throw AuthError.google(code)
         }
@@ -215,11 +252,14 @@ private struct TokenResponse: Decodable {
     let accessToken: String
     let expiresIn: Int
     let refreshToken: String?
+    /// Permissões aceitas, separadas por espaço.
+    let scope: String?
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
         case expiresIn = "expires_in"
         case refreshToken = "refresh_token"
+        case scope
     }
 }
 

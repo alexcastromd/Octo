@@ -45,6 +45,8 @@ private struct DriveFolderView: View {
     @State private var countedLoad = 0
     /// Músicas de cada subpasta, com as pastas dentro dela. nil = não contadas.
     @State private var subfolderSongs: [String: [DriveItem]]?
+    /// Pasta cujas informações estão abertas.
+    @State private var folderInfo: DriveItem?
     @AppStorage("pinnedDriveFolders") private var pinnedData = Data()
     @State private var pinnedFolders: [BreadcrumbFolder] = Self.decodePinnedFolders(
         UserDefaults.standard.data(forKey: "pinnedDriveFolders") ?? Data()
@@ -136,6 +138,11 @@ private struct DriveFolderView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                NavigationLink {
+                    DriveUploadsView()
+                } label: {
+                    DriveUploadsLinkLabel()
+                }
                 // As pastas do Drive inteiro ficam atrás desta linha: abertas aqui, as de
                 // música se perdiam no meio de todas as outras.
                 NavigationLink(value: BreadcrumbFolder.driveRoot) {
@@ -214,6 +221,7 @@ private struct DriveFolderView: View {
             }
         }
         .task(id: loadCount) { await compareWithLibrary() }
+        .sheet(item: $folderInfo) { DriveFileInfoSheet(item: $0) }
     }
 
     /// Contar o Drive inteiro ou tudo o que foi compartilhado levaria pedidos demais.
@@ -520,6 +528,12 @@ private struct DriveFolderView: View {
             }
             .padding(.vertical, 4)
         }
+        .contextMenu {
+            Button { folderInfo = folder } label: { Label("Informações", systemImage: "info.circle") }
+        }
+        .swipeActions {
+            Button { folderInfo = folder } label: { Label("Informações", systemImage: "info.circle") }
+        }
     }
 
     private func loadCurrentFolder() async {
@@ -576,6 +590,7 @@ struct DriveTrackRow: View {
     let queue: [DriveItem]
     /// Na busca, cada resultado vem de uma pasta diferente.
     var showsFolder = false
+    @State private var showsInfo = false
 
     var body: some View {
         let isCurrent = player.currentTrack?.id == item.id
@@ -638,7 +653,20 @@ struct DriveTrackRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu { QueueContextMenu(track: item) }
+            .contextMenu {
+                QueueContextMenu(track: item)
+                Button { showsInfo = true } label: { Label("Informações", systemImage: "info.circle") }
+            }
+
+            Button { showsInfo = true } label: {
+                Image(systemName: "info.circle")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 32, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Informações de \(item.displayTitle)")
 
             DriveTrackDownloadControl(
                 item: item,
@@ -656,6 +684,7 @@ struct DriveTrackRow: View {
             )
         }
         .padding(.vertical, 2)
+        .sheet(isPresented: $showsInfo) { DriveFileInfoSheet(item: item) }
     }
 }
 

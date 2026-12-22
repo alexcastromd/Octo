@@ -52,6 +52,11 @@ struct DriveLibraryIndex {
         return .missing
     }
 
+    /// Música da biblioteca que corresponde a este arquivo do Drive (com certeza ou "talvez").
+    func track(for item: DriveItem) -> DriveItem? {
+        byDriveID[item.id] ?? names.key(for: item).flatMap { byName[$0] }
+    }
+
     func summary(of items: [DriveItem]) -> DriveDownloadSummary {
         var result = DriveDownloadSummary()
         for item in items {

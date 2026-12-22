@@ -33,6 +33,10 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   Drive, com versão nova ou talvez repetida. A que entrou por Wi-Fi/AirDrop é reconhecida pelo conteúdo
   (MD5). Pastas mostram "8 de 12 no iPhone" e "Baixar as que faltam" inclui as subpastas. Downloads seguem
   com o app em segundo plano, e o índice da biblioteca tem cópia de segurança.
+- **Enviar para o Drive** (branch `drive-envio`): música ou álbum vão para a pasta "Octo" do Drive, um por vez e só
+  no Wi-Fi por padrão. O arquivo do iPhone só é lido. O envio continua de onde parou, e "Salva no Drive" só aparece
+  depois de o MD5 conferir. Sem sincronização automática: apagar de um lado não apaga do outro.
+- **Informações no Drive** (ⓘ em cada música; segurar ou deslizar numa pasta): datas, dono, pasta e comparação com o iPhone.
 - **Pastas vinculadas do iCloud Drive / Arquivos** na aba Fontes: navegar, "N faixas novas",
   importar uma ou todas (baixa do iCloud se preciso).
 - **Abrir com Octo** (Compartilhar → Octo no Arquivos, AirDrop, anexos), um arquivo por vez, com
@@ -62,17 +66,10 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 
 - **Erro do Google Drive `invalid_client`**: Client ID do OAuth apagado no Google Cloud ou que não
   bate com o bundle `com.mixandmaster.drive71player`.
-- **Testar o Drive × biblioteca no iPhone** (os testes automáticos não usam o Drive real nem o app em segundo plano):
-  - os estados ("No iPhone", "Só no Drive", "Talvez você já tenha") batem com o que há na biblioteca;
-  - o download de uma pasta continua com a tela bloqueada;
-  - a seta laranja ("Versão nova no Drive") troca o arquivo antigo pelo novo.
-- **Enviar músicas locais para o Drive** (aprovado como ideia, ainda não feito; começar só depois do teste acima):
-  - o arquivo local é só lido: o envio nunca move, altera nem apaga nada no iPhone;
-  - pasta "Octo" própria no Drive, com a permissão extra `drive.file` (vai pedir para entrar de novo na conta);
-  - envio retomável direto do disco, sem carregar a música na memória, um por vez e só no Wi-Fi por padrão;
-  - conferir antes o espaço livre no Drive e se a música já está lá, para não duplicar;
-  - "Salva no Drive" só depois de conferir o MD5;
-  - sem sincronização automática: apagar de um lado não apaga do outro.
+- **Testar no iPhone o envio para o Drive** (branch `drive-envio`; os testes automáticos usam um Drive simulado):
+  permissão nova do Google, envio com a tela bloqueada, continuar depois de fechar o app e "Já estava no Drive" ao reenviar.
+- **Drive × biblioteca**: estados e download com a tela bloqueada testados no iPhone em 22/12/2026. Falta só ver a
+  seta laranja ("Versão nova no Drive") trocar o arquivo, quando houver uma música assim.
 - **Exportação 7.1 em AAC (no pipeline de upmix)**: os M4A saem como 7.1 MPEG-B (C Lc Rc L R Ls Rs LFE).
   Se os canais 7–8 são traseiros, o iOS toca na frente. Exportar como 7.1 surround
   (ex.: `afconvert -l MPEG_7_1_C`) ou em ALAC/FLAC.

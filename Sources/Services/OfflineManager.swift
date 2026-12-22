@@ -593,6 +593,25 @@ final class OfflineManager {
         return status == .missing && isDownloaded(item) ? .onPhone : status
     }
 
+    func libraryTrack(for item: DriveItem) -> DriveItem? {
+        driveIndex.track(for: item)
+    }
+
+    /// A música foi enviada (ou já estava) no Drive: a tela do Drive passa a mostrá-la como "No iPhone".
+    func recordDriveCopy(of trackID: String, driveID: String, md5: String, size: Int64) {
+        guard let idx = downloadedTracks.firstIndex(where: { $0.id == trackID }) else { return }
+        var track = downloadedTracks[idx]
+        // O arquivo pode ter sido trocado durante o envio.
+        guard track.size == nil || track.size == size else { return }
+        track.contentMD5 = md5
+        if track.id != driveID, !(track.linkedDriveIDs ?? []).contains(driveID) {
+            track.linkedDriveIDs = (track.linkedDriveIDs ?? []) + [driveID]
+        }
+        guard track != downloadedTracks[idx] else { return }
+        downloadedTracks[idx] = track
+        saveIndex()
+    }
+
     func driveSummary(of items: [DriveItem]) -> DriveDownloadSummary {
         driveIndex.summary(of: items)
     }

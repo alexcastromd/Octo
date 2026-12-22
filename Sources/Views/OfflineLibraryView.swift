@@ -1185,6 +1185,11 @@ struct AlbumDetailView: View {
             Label("Nome e capa do álbum…", systemImage: "square.and.pencil")
         }
         let album = liveAlbum
+        Button {
+            trackActions.upload = album.tracks
+        } label: {
+            Label("Enviar álbum para o Drive…", systemImage: "icloud.and.arrow.up")
+        }
         if album.part != nil {
             Button { setSeparateAtmos(false, for: album) } label: {
                 Label("Juntar Atmos e outros formatos", systemImage: "square.stack")
@@ -1547,6 +1552,8 @@ fileprivate struct TrackActionState {
     var details: DriveItem?
     var compare: DriveItem?
     var version: DriveItem?
+    /// Músicas para enviar ao Drive, à espera da confirmação.
+    var upload: [DriveItem]?
 }
 
 fileprivate struct TrackActionSheets: ViewModifier {
@@ -1566,6 +1573,7 @@ fileprivate struct TrackActionSheets: ViewModifier {
             .sheet(item: $actions.version) { track in
                 VersionPickerView(tracks: [track])
             }
+            .driveUploadPrompt($actions.upload)
     }
 }
 
@@ -1599,6 +1607,11 @@ fileprivate struct TrackContextMenu: View {
             actions.version = track
         } label: {
             Label("Agrupar versões…", systemImage: "square.on.square")
+        }
+        Button {
+            actions.upload = [track]
+        } label: {
+            Label("Enviar para o Drive…", systemImage: "icloud.and.arrow.up")
         }
         Button {
             if let onHide {

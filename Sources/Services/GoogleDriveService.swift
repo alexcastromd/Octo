@@ -54,6 +54,40 @@ struct GoogleDriveService {
         return result
     }
 
+    func details(of id: String) async throws -> DriveFileDetails {
+        let token = try await auth.validAccessToken()
+        return try await get(DriveFileDetails.self, id: id, fields: DriveFileDetails.fields, token: token)
+    }
+
+    /// Caminho da pasta: "Meu Drive / Músicas / Álbum". Para na primeira pasta sem acesso
+    /// (comum em arquivos compartilhados por outra pessoa).
+    func folderPath(from parentID: String) async -> String? {
+        struct Folder: Decodable {
+            let name: String
+            let parents: [String]?
+        }
+        guard let token = try? await auth.validAccessToken() else { return nil }
+        var names: [String] = []
+        var next: String? = parentID
+        while let id = next, names.count < 12,
+              let folder = try? await get(Folder.self, id: id, fields: "name,parents", token: token) {
+            names.insert(folder.name, at: 0)
+            next = folder.parents?.first
+        }
+        return names.isEmpty ? nil : names.joined(separator: " / ")
+    }
+
+    private func get<T: Decodable>(_ type: T.Type, id: String, fields: String, token: String) async throws -> T {
+        var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files/\(id)")!
+        components.queryItems = [
+            URLQueryItem(name: "fields", value: fields),
+            URLQueryItem(name: "supportsAllDrives", value: "true")
+        ]
+        var request = URLRequest(url: components.url!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return try JSONDecoder().decode(type, from: try await fetch(request, failure: "Não foi possível ler as informações"))
+    }
+
     /// Todos os arquivos de uma consulta, página por página.
     private func files(matching query: String, token: String) async throws -> [DriveFileDTO] {
         var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
@@ -85,7 +119,7 @@ struct GoogleDriveService {
     }
 
     /// Limite de pedidos e falhas passageiras do Google: espera um pouco e tenta de novo.
-    private func fetch(_ request: URLRequest) async throws -> Data {
+    private func fetch(_ request: URLRequest, failure: String = "Não foi possível abrir a pasta") async throws -> Data {
         var attempt = 0
         while true {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -96,7 +130,7 @@ struct GoogleDriveService {
             guard attempt < 2, isRateLimit || (500...599).contains(code) else {
                 // Antes aparecia o JSON cru do Google, em inglês.
                 throw NSError(domain: DriveSongs.errorDomain, code: code, userInfo: [
-                    NSLocalizedDescriptionKey: "Não foi possível abrir a pasta: \(Self.httpMessage(code))."
+                    NSLocalizedDescriptionKey: "\(failure): \(Self.httpMessage(code))."
                 ])
             }
             attempt += 1
