@@ -234,11 +234,14 @@ struct Surround714View: View {
         }
         .buttonStyle(.plain)
         .swipeActions {
-            Button(role: .destructive) {
+            // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
+            // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
+            Button {
                 pendingStemsDelete = track
             } label: {
                 Label("Apagar", systemImage: "trash")
             }
+            .tint(.red)
         }
     }
 

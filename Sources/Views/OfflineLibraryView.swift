@@ -845,11 +845,14 @@ struct OfflineLibraryView: View {
                         TrackContextMenu(track: track, actions: $trackActions)
                     }
                     .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
+                        // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
+                        // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
+                        Button {
                             pendingDelete = track
                         } label: {
                             Label("Apagar", systemImage: "trash")
                         }
+                        .tint(.red)
                         Button {
                             offline.hide([track])
                         } label: {
@@ -1071,11 +1074,14 @@ struct AlbumDetailView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         if !isSelecting {
-                            Button(role: .destructive) {
+                            // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
+                            // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
+                            Button {
                                 pendingDelete = track
                             } label: {
                                 Label("Apagar", systemImage: "trash")
                             }
+                            .tint(.red)
                             Button {
                                 hideTrack(track)
                             } label: {
@@ -1625,11 +1631,14 @@ struct HiddenTracksView: View {
                                 Label("Mostrar", systemImage: "eye")
                             }
                             .tint(.accentColor)
-                            Button(role: .destructive) {
+                            // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
+                            // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
+                            Button {
                                 pendingDelete = track
                             } label: {
                                 Label("Apagar", systemImage: "trash")
                             }
+                            .tint(.red)
                         }
                         .contextMenu {
                             Button {
