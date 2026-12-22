@@ -62,9 +62,17 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 
 - **Erro do Google Drive `invalid_client`**: Client ID do OAuth apagado no Google Cloud ou que não
   bate com o bundle `com.mixandmaster.drive71player`.
-- **Enviar músicas locais para o Drive** (aprovado como ideia, ainda não feito): só leitura do arquivo local,
-  pasta "Octo" própria no Drive (permissão `drive.file`), envio retomável direto do disco, um por vez, e
-  "Salva no Drive" só depois de conferir o MD5. Sem sincronização automática: apagar de um lado não apaga do outro.
+- **Testar o Drive × biblioteca no iPhone** (os testes automáticos não usam o Drive real nem o app em segundo plano):
+  - os estados ("No iPhone", "Só no Drive", "Talvez você já tenha") batem com o que há na biblioteca;
+  - o download de uma pasta continua com a tela bloqueada;
+  - a seta laranja ("Versão nova no Drive") troca o arquivo antigo pelo novo.
+- **Enviar músicas locais para o Drive** (aprovado como ideia, ainda não feito; começar só depois do teste acima):
+  - o arquivo local é só lido: o envio nunca move, altera nem apaga nada no iPhone;
+  - pasta "Octo" própria no Drive, com a permissão extra `drive.file` (vai pedir para entrar de novo na conta);
+  - envio retomável direto do disco, sem carregar a música na memória, um por vez e só no Wi-Fi por padrão;
+  - conferir antes o espaço livre no Drive e se a música já está lá, para não duplicar;
+  - "Salva no Drive" só depois de conferir o MD5;
+  - sem sincronização automática: apagar de um lado não apaga do outro.
 - **Exportação 7.1 em AAC (no pipeline de upmix)**: os M4A saem como 7.1 MPEG-B (C Lc Rc L R Ls Rs LFE).
   Se os canais 7–8 são traseiros, o iOS toca na frente. Exportar como 7.1 surround
   (ex.: `afconvert -l MPEG_7_1_C`) ou em ALAC/FLAC.
