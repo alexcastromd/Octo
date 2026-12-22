@@ -115,17 +115,11 @@ jobs:
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
 
-      # O simulador só liga quando a compilação do código começa: ligando antes, o xcodebuild ficava
-      # de 3 a 5 minutos parado na preparação. Daí em diante os dois seguem em paralelo.
+      # O simulador só liga depois de compilar: a primeira partida ocupa o runner inteiro por uns
+      # 6 minutos, e um erro de compilação só aparecia no fim deles em vez de em 1 ou 2 minutos.
       # Destino genérico: apontar para o simulador escolhido também fazia esperar por ele.
       - name: Build tests
         run: |
-          set -o pipefail
-          touch build.log
-          (
-            until grep -q "SwiftCompile" build.log; do sleep 1; done
-            xcrun simctl boot "${{ steps.sim.outputs.udid }}"
-          ) >/dev/null 2>&1 &
           xcodebuild \
             -project Octo.xcodeproj \
             -scheme "$ESQUEMA" \
@@ -140,9 +134,10 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
             $PLAYERS $INTERFACE \
             $TESTAVEL \
-            build-for-testing 2>&1 | tee build.log
+            build-for-testing
 
-      - name: Wait for Simulator
+      # `-b` liga o simulador se ele estiver desligado e espera ficar pronto.
+      - name: Boot Simulator
         run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
 
       # Sem diagnóstico do sistema: coletá-lo depois de uma falha custa minutos.
