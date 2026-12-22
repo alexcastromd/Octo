@@ -184,6 +184,31 @@ final class MixerTests: XCTestCase {
         XCTAssertEqual(mix, StemsMix(), "tudo ligado = como veio")
 
         mix.stemGains = ["Bumbo": 0.18]
+        XCTAssertEqual(mix.summary(for: drums), "Bumbo 18%")
+        mix.setStemGain(0.5, for: drums.stems[1], in: drums)
         XCTAssertEqual(mix.summary(for: drums), "Volume alterado")
+
+        mix = StemsMix(muted: ["Bateria"])
+        mix.setStemGain(0.5, for: drums.stems[1], in: drums)
+        XCTAssertEqual(drums.stems.map { mix.isStemOn($0, in: drums) }, [false, true, false], "escolher volume liga o stem")
+        XCTAssertEqual(mix.summary(for: drums), "1 de 3 ligados · Caixa 50%")
+        mix.toggleStem(drums.stems[0], in: drums)
+        mix.toggleStem(drums.stems[1], in: drums)
+        XCTAssertFalse(mix.isStemOn(drums.stems[1], in: drums))
+        mix.toggleStem(drums.stems[1], in: drums)
+        XCTAssertEqual(mix.stemGains["Caixa"], 0.5, "religar volta no volume que tinha")
+        mix.setStemGain(0, for: drums.stems[1], in: drums)
+        XCTAssertFalse(mix.isStemOn(drums.stems[1], in: drums), "volume zero = desligado")
+        mix.setStemGain(0, for: drums.stems[0], in: drums)
+        XCTAssertEqual(mix, StemsMix(muted: ["Bateria"]), "o último em zero desliga o grupo")
+        mix.toggleStem(drums.stems[0], in: drums)
+        mix.setStemGain(0.3, for: drums.stems[2], in: drums)
+        mix.toggleStem(drums.stems[2], in: drums)
+        mix.resetLevels(of: drums)
+        XCTAssertEqual(mix, StemsMix(), "restaurar também esquece os volumes guardados")
+
+        let old = Data(#"{"muted":["Baixo"],"groupGains":{},"stemGains":{"Bumbo":0.5}}"#.utf8)
+        XCTAssertEqual(try? JSONDecoder().decode(StemsMix.self, from: old),
+                       StemsMix(muted: ["Baixo"], stemGains: ["Bumbo": 0.5]), "mistura de versão anterior continua abrindo")
     }
 }

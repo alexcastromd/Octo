@@ -503,6 +503,8 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         mix.groupGains[group.nome] ?? 1
     }
 
+    /// Sem controle na tela por enquanto (a janela do grupo só mexe nos stems); as misturas
+    /// salvas com volume de grupo continuam valendo.
     func setGroupGain(_ value: Float, for group: StemsManifest.Group) {
         guard case .ready = loadState else { return }
         let clamped = max(0, min(1, value))
@@ -520,11 +522,16 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         mixChanged()
     }
 
+    func setStemGain(_ value: Float, for stem: StemsManifest.Stem, in group: StemsManifest.Group) {
+        guard case .ready = loadState else { return }
+        mix.setStemGain(max(0, min(1, value)), for: stem, in: group)
+        mixChanged()
+    }
+
     /// Volta os níveis de um grupo (o próprio e os dos stems) para 100%.
     func resetLevels(of group: StemsManifest.Group) {
         guard case .ready = loadState else { return }
-        mix.groupGains[group.nome] = nil
-        for stem in group.stems { mix.stemGains[stem.id] = nil }
+        mix.resetLevels(of: group)
         mixChanged()
     }
 

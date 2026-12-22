@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-22T01:37:37+00:00`
+- **Gerado em:** `2026-12-22T01:48:13+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -66,10 +66,10 @@ Cor personalizada padrão: `—`.
 | `.footnote` | 15 |
 | `.caption.weight(.semibold)` | 12 |
 | `.subheadline.weight(.semibold)` | 12 |
-| `.subheadline` | 10 |
+| `.subheadline` | 11 |
 | `.headline` | 9 |
+| `.body.weight(.medium)` | 8 |
 | `.caption2.weight(.bold)` | 7 |
-| `.body.weight(.medium)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
 | `.title3.weight(.bold)` | 5 |
 | `.caption.weight(.medium)` | 5 |
@@ -87,7 +87,7 @@ Cor personalizada padrão: `—`.
 | `.caption.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **102** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **102** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -194,7 +194,9 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:8` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
 | `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:111` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
 | `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:148` | — |
-| `StemsGroupMenu` | View | `Sources/Stems/StemsViews.swift:231` | Menu do sistema com os stems do grupo: um toque liga ou desliga, e o menu continua aberto |
+| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:230` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
+| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:259` | — |
+| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:295` | Um stem: tocar liga ou desliga; deslizar para os lados muda o volume, e a própria linha enche |
 
 ## 7. Capturas e árvores de acessibilidade
 
