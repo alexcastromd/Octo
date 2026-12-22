@@ -575,17 +575,11 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     func saveSession() {
         guard remoteOverride == nil, let current = currentTrack, queue.indices.contains(currentIndex) else { return }
         // Sem polling periódico em segundo plano, lê a posição real do AVQueuePlayer antes de salvar.
-        let savedTime = livePlaybackTime()
-        // Filas enormes (biblioteca inteira): guarda só um trecho em volta da faixa atual.
-        let snapshot = playback.sessionSnapshot(currentID: current.id)
-        sessionStore.save(PlaybackSession(
-            queue: snapshot.items,
-            originalQueue: snapshot.original,
-            index: snapshot.index,
-            time: savedTime,
-            shuffled: isShuffled
-        ))
+        sessionStore.save(playback, current: current, time: livePlaybackTime())
     }
+
+    /// Espera a fila salva chegar ao disco, antes de o iOS poder suspender o app.
+    func flushSession() { sessionStore.flush() }
 
     /// Mostra a última faixa no mini player, pausada. Não abre o áudio aqui: ativar a sessão
     /// ao abrir o app pausaria o que estiver tocando em outro app. O play carrega e pula
