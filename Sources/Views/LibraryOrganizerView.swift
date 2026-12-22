@@ -121,7 +121,7 @@ struct LibraryOrganizerView: View {
                 play(copy)
             } label: {
                 HStack(spacing: 12) {
-                    ArtworkView(image: offline.artworkImage(for: copy.main.artworkFilename, size: .thumb), cornerRadius: 6)
+                    ArtworkView(filename: copy.main.artworkFilename, size: .thumb, cornerRadius: 6)
                         .frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {

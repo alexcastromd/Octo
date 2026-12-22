@@ -51,6 +51,7 @@ struct OctoApp: App {
         #endif
         surround.offline = offline
         surround.mainPlayer = player
+        player.surround714Player = surround
         stemsPlayer.offline = offline
         stemsPlayer.mainPlayer = player
         _authService = State(initialValue: auth)
@@ -72,9 +73,6 @@ struct OctoApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                // Cor de destaque escolhida em Ajustes (fixa ou a do álbum tocando).
-                // Fica antes dos environment: ela pode ler o ambiente configurado aqui.
-                .appAccent()
                 .environment(authService)
                 .environment(offlineManager)
                 .environment(playerManager)
@@ -84,8 +82,9 @@ struct OctoApp: App {
                 .environment(presetStore)
                 .preferredColorScheme(selectedTheme.colorScheme)
                 .onAppear {
-                    // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo".
-                    OctoShortcuts.updateAppShortcutParameters()
+                    // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo"
+                    // de forma assíncrona e coalescida com a carga inicial da biblioteca.
+                    offlineManager.syncAppShortcutsIfNeeded()
                 }
                 // "Abrir com Octo" / Compartilhar → Octo no app Arquivos, AirDrop, anexos
                 .onOpenURL { url in
@@ -97,6 +96,7 @@ struct OctoApp: App {
                     // o servidor Wi-Fi aberto na rede sem ninguém olhando.
                     if phase == .background {
                         playerManager.saveSession()
+                        playerManager.flushSession()
                         // O índice é gravado em segundo plano: garante a última gravação
                         // antes de o iOS poder encerrar o app.
                         offlineManager.flushIndex()

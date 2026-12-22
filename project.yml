@@ -36,6 +36,8 @@ targets:
         CFBundleVersion: "7"
         UILaunchScreen:
           UIColorName: ""
+        # Libera as animações do app acima de 60 quadros por segundo nos iPhones com ProMotion.
+        CADisableMinimumFrameDurationOnPhone: true
         UIRequiresFullScreen: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -85,12 +87,30 @@ targets:
     platform: iOS
     deploymentTarget: "26.0"
     sources:
-      - path: Tests
+      # Tests/Logica roda sem simulador, pelo Package.swift.
+      - path: Tests/Player
     dependencies:
       - target: Octo
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+
+  # Mede tempos; esquema próprio porque é compilado em Release (ver tests.yml).
+  OctoDesempenho:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Tests/Desempenho
+    dependencies:
+      - target: Octo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.desempenho
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
@@ -122,3 +142,11 @@ schemes:
       targets:
         - OctoTests
         - OctoUITests
+  OctoDesempenho:
+    build:
+      targets:
+        Octo: all
+    test:
+      config: Release
+      targets:
+        - OctoDesempenho

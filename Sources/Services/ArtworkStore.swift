@@ -95,6 +95,14 @@ final class ArtworkStore: @unchecked Sendable {
         return cache.object(forKey: Self.cacheKey(for: filename, size: size) as NSString)
     }
 
+    /// Melhor versão já em memória, de qualquer tamanho: aparece na hora enquanto a pedida é lida.
+    func cachedPreview(for filename: String?) -> UIImage? {
+        for size in [ArtworkSize.full, .medium, .thumb] {
+            if let image = cachedImage(for: filename, size: size) { return image }
+        }
+        return nil
+    }
+
     /// Leitura síncrona com fallback em disco (usada fora de `body`, ex.: `AudioPlayerManager`
     /// para `NowPlayingView` e `MPNowPlayingInfoCenter`).
     func imageSync(for filename: String?, size: ArtworkSize = .full) -> UIImage? {

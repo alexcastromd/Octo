@@ -488,8 +488,6 @@ def render_design_md(tokens: dict[str, Any]) -> str:
     captures = tokens["captures"]
     sf_symbols = tokens["sfSymbols"]
 
-    studio_bg = next((c["hex"] for c in studio_theme if c["name"] == "background"), "#0E1013")
-
     lines: list[str] = [
         f"# Design System — {meta['appName']}",
         "",
@@ -501,8 +499,8 @@ def render_design_md(tokens: dict[str, Any]) -> str:
         "",
         "## 1. Identidade visual e temas",
         "",
-        "- **Biblioteca / Fontes / Ajustes / Buscar:** seguem a aparência do sistema (Light/Dark) com a cor de destaque configurável em Ajustes (`AppAccent`).",
-        f"- **Estúdio:** sempre em modo escuro, em grafite profundo (`{studio_bg}`), diferenciando-se imediatamente da Biblioteca sem fugir do visual nativo do iOS.",
+        "- **Biblioteca / Estúdio / Fontes / Buscar:** seguem a aparência do sistema (Light/Dark), com destaque neutro (preto no claro, branco no escuro). Ajustes abre pela engrenagem da Biblioteca.",
+        "- **Estúdio:** mesmos componentes da Biblioteca; o que diferencia é o título em letra monoespaçada (`StudioTheme.titleFont`).",
         "- **Players em tela cheia:** os modos *Capa desfocada* e *Cor do álbum* forçam modo escuro (`octoDarkPlayer`); apenas o modo *Simples* acompanha o sistema.",
         "",
         "## 2. Cores",

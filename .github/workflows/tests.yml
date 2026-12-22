@@ -3,31 +3,80 @@ name: Xcode Tests
 on:
   workflow_dispatch:
     inputs:
-      run_ui_tests:
-        description: 'Rodar também os UI Tests (mais lento)'
+      players:
+        description: 'Testar também os players no simulador (mais lento)'
         required: false
         type: boolean
         default: false
-      only_testing:
-        description: 'Filtro opcional (ex.: OctoTests/StemsPlayerTests)'
+      run_ui_tests:
+        description: 'Testar também a interface no simulador (mais lento)'
+        required: false
+        type: boolean
+        default: false
+      somente:
+        description: 'Só estes testes dos players, separados por vírgula (ex.: MainPlayerTests/testX, StudioPlayerTests)'
         required: false
         type: string
         default: ''
+      desempenho:
+        description: 'Só medir os tempos das capas (ignora as opções acima)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: xcode-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  # Fila, mixer, biblioteca e formatos: roda direto no Mac, sem ligar o simulador.
+  logica:
+    if: ${{ !inputs.desempenho && inputs.somente == '' }}
     runs-on: xcode-27
-
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Run logic tests
+        run: swift test
+
+  simulador:
+    if: inputs.players || inputs.run_ui_tests || inputs.desempenho || inputs.somente != ''
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      # Vazio = alvo fora desta execução.
+      # Tempos só valem em Release, como no app instalado; os outros testes usam ganchos do Debug.
+      ESQUEMA: ${{ inputs.desempenho && 'OctoDesempenho' || 'Octo' }}
+      CONFIGURACAO: ${{ inputs.desempenho && 'Release' || 'Debug' }}
+      TESTAVEL: ${{ inputs.desempenho && 'ENABLE_TESTABILITY=YES' || '' }}
+      PLAYERS: ${{ (inputs.players || inputs.somente != '') && !inputs.desempenho && '-only-testing:OctoTests' || '' }}
+      INTERFACE: ${{ inputs.run_ui_tests && !inputs.desempenho && inputs.somente == '' && '-only-testing:OctoUITests/AccessibilityAndEmptyStatesUITests' || '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # Antes de compilar: um nome malformado falha em segundos, e não depois de minutos.
+      - name: Escolher testes
+        id: escolha
+        env:
+          SOMENTE: ${{ !inputs.desempenho && inputs.somente || '' }}
+        run: |
+          FILTRO="$PLAYERS"
+          if [ -n "$SOMENTE" ]; then
+            FILTRO=""
+            for teste in $(echo "$SOMENTE" | tr ',' ' '); do
+              ARQUIVO="Tests/Player/${teste%%/*}.swift"
+              if ! [[ "$teste" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] || [ ! -f "$ARQUIVO" ] \
+                || { [[ "$teste" == */* ]] && ! grep -q "func ${teste#*/}(" "$ARQUIVO"; }; then
+                echo "::error::Teste não encontrado: $teste"
+                exit 1
+              fi
+              FILTRO="$FILTRO -only-testing:OctoTests/$teste"
+            done
+          fi
+          echo "filtro=$FILTRO" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen (fast)
         env:
@@ -42,66 +91,92 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Cache DerivedData
-        uses: actions/cache@v5
-        with:
-          path: build-test
-          key: xcode-derived-v2-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
-          restore-keys: |
-            xcode-derived-v2-${{ runner.os }}-
-
-      - name: Pick iPhone Simulator (boot in background)
+      - name: Pick iPhone 18 Pro Simulator
         id: sim
         run: |
           SIM_UDID=$(python3 - <<'PY'
-          import json, subprocess
+          import json, re, subprocess, sys
+          # Nome exato e sem substituto: pegar "o primeiro iPhone" caía no Duo, que tem um iOS só dele.
+          MODELO = "iPhone 18 Pro"
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          ios_runtimes = sorted(
-              [k for k in data["devices"].keys() if "iOS" in k],
-              reverse=True
-          )
-          chosen = None
-          for rt in ios_runtimes:
-              iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
-              if not iphones:
-                  continue
-              pros = [d for d in iphones if "Pro" in d["name"] and "Max" not in d["name"]]
-              chosen = (pros[0] if pros else iphones[0])
-              print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=__import__('sys').stderr)
-              break
-          if not chosen:
-              raise SystemExit("No available iPhone simulator found")
+          achados = []
+          for rt, aparelhos in data["devices"].items():
+              versao = re.search(r"iOS-(\d+)-(\d+)", rt)
+              if versao:
+                  achados += [((int(versao[1]), int(versao[2])), rt, d) for d in aparelhos if "iPhone" in d["name"]]
+          certos = [a for a in achados if a[2]["name"] == MODELO]
+          if not certos:
+              nomes = sorted({a[2]["name"] for a in achados})
+              raise SystemExit(f"::error::Simulador {MODELO} não encontrado. Disponíveis: {', '.join(nomes)}")
+          _, rt, chosen = max(certos, key=lambda a: a[0])
+          print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=sys.stderr)
           print(chosen["udid"])
           PY
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
-          # Inicia em paralelo enquanto o xcodebuild compila (sem travar em bootstatus -b).
-          xcrun simctl boot "$SIM_UDID" || true
 
-      - name: Run tests
-        env:
-          RUN_UI_TESTS: ${{ inputs.run_ui_tests }}
-          ONLY_TESTING: ${{ inputs.only_testing }}
+      # O simulador só liga quando a compilação do código começa: ligando antes, o xcodebuild ficava
+      # de 3 a 5 minutos parado na preparação. Daí em diante os dois seguem em paralelo.
+      # Destino genérico: apontar para o simulador escolhido também fazia esperar por ele.
+      - name: Build tests
         run: |
-          TEST_ARGS=()
-          if [ -n "$ONLY_TESTING" ]; then
-            TEST_ARGS+=("-only-testing:${ONLY_TESTING}")
-          elif [ "$RUN_UI_TESTS" != "true" ]; then
-            TEST_ARGS+=("-only-testing:OctoTests")
-          fi
-
+          set -o pipefail
+          touch build.log
+          (
+            until grep -q "SwiftCompile" build.log; do sleep 1; done
+            xcrun simctl boot "${{ steps.sim.outputs.udid }}"
+          ) >/dev/null 2>&1 &
           xcodebuild \
             -project Octo.xcodeproj \
-            -scheme Octo \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -scheme "$ESQUEMA" \
+            -configuration "$CONFIGURACAO" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build-test \
-            -resultBundlePath TestResults.xcresult \
+            ARCHS=arm64 \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            "${TEST_ARGS[@]}" \
-            test
+            $PLAYERS $INTERFACE \
+            $TESTAVEL \
+            build-for-testing 2>&1 | tee build.log
+
+      - name: Wait for Simulator
+        run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+
+      # Sem diagnóstico do sistema: coletá-lo depois de uma falha custa minutos.
+      # Um teste travado é encerrado em 1 minuto em vez de segurar o job.
+      - name: Run tests
+        env:
+          FILTRO: ${{ steps.escolha.outputs.filtro }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Octo.xcodeproj \
+            -scheme "$ESQUEMA" \
+            -configuration "$CONFIGURACAO" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-test \
+            -resultBundlePath TestResults.xcresult \
+            -parallel-testing-enabled NO \
+            -collect-test-diagnostics never \
+            -test-timeouts-enabled YES \
+            -maximum-test-execution-time-allowance 60 \
+            ARCHS=arm64 \
+            $FILTRO $INTERFACE \
+            test-without-building | tee testes.log
+
+      - name: Tabela de tempos
+        if: inputs.desempenho
+        run: |
+          {
+            echo "| Medida | Mediana (ms) | Pior (ms) |"
+            echo "|---|---:|---:|"
+            grep -o 'TEMPO|.*' testes.log | sed 's/^TEMPO//'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Sem nenhuma medida, a tabela vazia não pode passar por sucesso.
+          grep -q 'TEMPO|' testes.log
 
       - name: Upload test results on failure
         if: failure()
