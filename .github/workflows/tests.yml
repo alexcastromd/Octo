@@ -115,15 +115,15 @@ jobs:
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
 
-      # O simulador só liga depois que o xcodebuild arranca: ligando antes, o xcodebuild ficava de 3 a
-      # 5 minutos parado, sem compilar nada. Daí em diante os dois seguem em paralelo.
+      # O simulador só liga quando a compilação do código começa: ligando antes, o xcodebuild ficava
+      # de 3 a 5 minutos parado na preparação. Daí em diante os dois seguem em paralelo.
       # Destino genérico: apontar para o simulador escolhido também fazia esperar por ele.
       - name: Build tests
         run: |
           set -o pipefail
           touch build.log
           (
-            until grep -q "Command line invocation" build.log; do sleep 1; done
+            until grep -q "SwiftCompile" build.log; do sleep 1; done
             xcrun simctl boot "${{ steps.sim.outputs.udid }}"
           ) >/dev/null 2>&1 &
           xcodebuild \
