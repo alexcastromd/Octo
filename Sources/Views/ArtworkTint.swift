@@ -1,11 +1,9 @@
 import CoreImage
+import ObjectiveC
 import SwiftUI
 import UIKit
 
-/// Cor marcante da capa. Reduz a imagem a 24x24 (576 pixels, custo desprezível) e procura o
-/// matiz que mais "aparece": cada pixel vota no seu matiz com peso pela saturação, então o rosa
-/// do letreiro ganha da pele e do fundo cinza. Antes era a média de todos os pixels (1x1), que
-/// quase sempre dava um marrom/roxo apagado. Capa sem cor (preto e branco) volta para a média.
+/// Cor marcante da capa, usada no fundo da página de detalhes do álbum.
 enum ArtworkTint {
     private static let side = 24
     private static let bins = 24
@@ -26,7 +24,6 @@ enum ArtworkTint {
         }
         guard drawn else { return nil }
 
-        // Votos por matiz e soma das cores de cada matiz (para a cor final ser a média do grupo).
         var score = [CGFloat](repeating: 0, count: bins)
         var sumR = [CGFloat](repeating: 0, count: bins)
         var sumG = [CGFloat](repeating: 0, count: bins)
@@ -40,7 +37,6 @@ enum ArtworkTint {
             let maxC = max(r, g, b), minC = min(r, g, b)
             let v = maxC
             let s = maxC > 0 ? (maxC - minC) / maxC : 0
-            // Quase cinza, quase preto ou quase branco não vota.
             guard s > 0.2, v > 0.18 else { continue }
             let d = maxC - minC
             var h: CGFloat
@@ -48,7 +44,11 @@ enum ArtworkTint {
             h /= 6
             if h < 0 { h += 1 }
             let bin = min(Int(h * CGFloat(bins)), bins - 1)
-            let w = s * s * v
+            // Pele, cabelo e madeira (laranja a amarelo-queimado) valem metade: em capas com foto eles
+            // ocupam muita área e ganhavam da cor que marca a capa (o roxo de "Speak Now" dava marrom).
+            // Capa toda laranja continua laranja, porque não há outra cor para passar na frente.
+            let isSkinTone = h >= 8.0 / 360 && h <= 48.0 / 360
+            let w = s * s * v * (isSkinTone ? 0.5 : 1)
             score[bin] += w
             sumR[bin] += r * w; sumG[bin] += g * w; sumB[bin] += b * w
             colorful += w
@@ -56,11 +56,9 @@ enum ArtworkTint {
 
         let n = CGFloat(count)
         let base: UIColor
-        // Pouca cor na capa inteira: fica com a média (o tom geral da foto).
         if colorful / n < 0.01 {
             base = UIColor(red: avgR / n, green: avgG / n, blue: avgB / n, alpha: 1)
         } else {
-            // Vence o matiz com mais votos somando os vizinhos (um rosa não se divide em dois grupos).
             var best = 0
             var bestScore: CGFloat = -1
             for i in 0..<bins {
@@ -77,100 +75,10 @@ enum ArtworkTint {
 
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        // Realça um pouco a saturação e segura o brilho numa faixa agradável.
         return UIColor(hue: h, saturation: min(1, s * 1.15 + 0.05), brightness: min(max(b, 0.38), 0.86), alpha: 1)
     }
 
-    /// Converte uma `Color` (inclusive dinâmica ou construída em HSB) para sRGB explícita,
-    /// evitando desvios de matiz e piscadas de cor durante animações e no Liquid Glass.
-    static func stableSRGB(_ color: Color) -> Color {
-        let ui = UIColor(color)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        if ui.getRed(&r, green: &g, blue: &b, alpha: &a) {
-            return Color(.sRGB, red: Double(r), green: Double(g), blue: Double(b), opacity: Double(a))
-        }
-        return color
-    }
-
-    /// Resolve uma `Color` dinâmica usando o ambiente atual (claro/escuro e contraste),
-    /// convertendo o `Color.Resolved` resultante para sRGB explícita no Liquid Glass.
-    static func resolvedSRGB(_ color: Color, in environment: EnvironmentValues) -> Color {
-        let resolved: Color.Resolved = color.resolve(in: environment)
-        return Color(
-            .sRGB,
-            red: Double(resolved.red),
-            green: Double(resolved.green),
-            blue: Double(resolved.blue),
-            opacity: Double(resolved.opacity)
-        )
-    }
-
-    /// Versão da cor da capa que dá para usar em ícones e textos de destaque:
-    /// escura o bastante no modo claro, clara o bastante no escuro.
-    /// Capa quase sem cor devolve nil (fica o azul do app).
-    static func readable(_ tint: Color?, dark: Bool) -> Color? {
-        guard let tint else { return nil }
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard UIColor(tint).getHue(&h, saturation: &s, brightness: &b, alpha: &a), s > 0.18 else { return nil }
-        let ui: UIColor
-        if dark {
-            ui = UIColor(hue: h, saturation: min(s, 0.6), brightness: max(b, 0.92), alpha: 1)
-        } else {
-            ui = UIColor(hue: h, saturation: max(s, 0.75), brightness: min(b, 0.6), alpha: 1)
-        }
-        var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0, al: CGFloat = 0
-        if ui.getRed(&r, green: &g, blue: &bl, alpha: &al) {
-            return Color(.sRGB, red: Double(r), green: Double(g), blue: Double(bl), opacity: Double(al))
-        }
-        return Color(uiColor: ui)
-    }
-}
-
-/// Fundo em degradê com a cor da capa, que some suavemente no fundo do sistema.
-struct ArtworkTintBackground: View {
-    let tint: Color?
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// A capa define só o matiz (e um pouco da saturação). O brilho é fixado pelo modo,
-    /// para o texto (preto no claro, branco no escuro) ter sempre contraste, qualquer que seja a capa.
-    private var safeTint: Color? {
-        guard let tint else { return nil }
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard UIColor(tint).getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return tint }
-        if colorScheme == .dark {
-            return Color(hue: h, saturation: min(s, 0.85), brightness: 0.36)
-        } else {
-            return Color(hue: h, saturation: min(s, 0.70), brightness: 0.97)
-        }
-    }
-
-    var body: some View {
-        ZStack {
-            Color(.systemBackground)
-            if let tint = safeTint {
-                LinearGradient(
-                    stops: [
-                        .init(color: tint.opacity(colorScheme == .dark ? 0.75 : 0.60), location: 0),
-                        .init(color: tint.opacity(colorScheme == .dark ? 0.35 : 0.28), location: 0.55),
-                        .init(color: tint.opacity(0.05), location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            } else {
-                RadialGradient(
-                    colors: [Color.accentColor.opacity(0.25), .clear],
-                    center: .top, startRadius: 0, endRadius: 500
-                )
-            }
-        }
-        .ignoresSafeArea()
-    }
-}
-
-extension ArtworkTint {
     /// Cor da capa escurecida o bastante para texto branco por cima (matiz da capa, brilho até 42%).
-    /// É a cor do cabeçalho do álbum e do fundo "Cor do álbum" dos players.
     static func panelColor(_ ui: UIColor?) -> Color? {
         guard let ui else { return nil }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -179,168 +87,151 @@ extension ArtworkTint {
     }
 }
 
-/// Fundo liso com a cor da capa escurecida (como no app Música), com um leve escurecer para
-/// baixo. Sempre escuro: o texto por cima é branco. Sem cor na capa, preto.
-struct ArtworkSolidBackground: View {
-    let tint: Color?
+/// Fundo desfocado de uma capa, calculado uma vez numa miniatura e guardado junto da imagem.
+/// Antes o desfoque de 70 pt era refeito na capa inteira a cada quadro da abertura do player.
+final class ArtworkBackdrop: Sendable {
+    let base: Color
+    let blurred: UIImage?
+    /// Mesmo desfoque com menos preto: as áreas escuras da capa puxam para a cor dela.
+    let soft: UIImage?
 
-    var body: some View {
-        ZStack {
-            tint ?? Color.black
-            LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
-        }
-        .animation(.easeInOut(duration: 0.6), value: tint)
-        .ignoresSafeArea()
-    }
-}
+    private static let side: CGFloat = 128
+    /// 70 pt sobre a capa ampliada para cobrir a tela (~1180 pt), na escala da miniatura.
+    private static let sigma = Double(side) * 0.06
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private static let key = UnsafeRawPointer(UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1))
 
-// MARK: - Capa desfocada no fundo
-
-/// Versão desfocada da capa, feita UMA vez por capa numa imagem pequena (96 px) e só
-/// ampliada na tela. Assim o fundo fica igual a um blur grande, sem o custo de desfocar
-/// a tela inteira a cada quadro.
-@MainActor
-enum ArtworkBlur {
-    private nonisolated static let context = CIContext(options: [.cacheIntermediates: false])
-    /// A chave é o endereço da capa; guarda também a própria capa (fraca) para conferir:
-    /// depois que uma capa sai da memória, outra imagem pode reaproveitar o mesmo endereço
-    /// e o fundo mostraria o desfoque da capa errada.
-    private final class Entry {
-        weak var source: UIImage?
-        let blurred: UIImage
-        init(source: UIImage, blurred: UIImage) {
-            self.source = source
-            self.blurred = blurred
-        }
-    }
-    private static var cache: [ObjectIdentifier: Entry] = [:]
-    private static var order: [ObjectIdentifier] = []
-
-    static func cachedBlurred(for image: UIImage?) -> UIImage? {
-        guard let image else { return nil }
-        let key = ObjectIdentifier(image)
-        if let hit = cache[key] {
-            if hit.source === image { return hit.blurred }
-            cache.removeValue(forKey: key)
-            order.removeAll { $0 == key }
-        }
-        return nil
+    private init(image: UIImage) {
+        let tint = ArtworkTint.color(from: image)
+        base = ArtworkTint.panelColor(tint) ?? Color(white: 0.08)
+        let blurredImage = Self.blur(image)
+        blurred = blurredImage.map { UIImage(cgImage: $0) }
+        soft = blurredImage.flatMap { Self.soften($0, tint: tint) }.map { UIImage(cgImage: $0) }
     }
 
-    static func blurred(from image: UIImage?) async -> UIImage? {
-        guard let image, let cg = image.cgImage else { return nil }
-        if let cached = cachedBlurred(for: image) { return cached }
+    static func cached(for image: UIImage) -> ArtworkBackdrop? {
+        objc_getAssociatedObject(image, key) as? ArtworkBackdrop
+    }
 
-        // Renderiza o desfoque fora da thread principal; o cache continua isolado no MainActor.
-        let rendered: UIImage? = await Task.detached(priority: .userInitiated) {
-            ArtworkBlur.renderBlurred(cgImage: cg)
+    /// Calcula fora da thread da tela (ou devolve o que já está pronto).
+    @discardableResult
+    static func prepare(_ image: UIImage) async -> ArtworkBackdrop {
+        if let ready = cached(for: image) { return ready }
+        return await Task.detached(priority: .userInitiated) {
+            let backdrop = ArtworkBackdrop(image: image)
+            objc_setAssociatedObject(image, key, backdrop, .OBJC_ASSOCIATION_RETAIN)
+            return backdrop
         }.value
-
-        guard !Task.isCancelled, let result = rendered else { return nil }
-        let key = ObjectIdentifier(image)
-        if cache[key] == nil {
-            order.append(key)
-        }
-        cache[key] = Entry(source: image, blurred: result)
-        if order.count > 6 {
-            cache.removeValue(forKey: order.removeFirst())
-        }
-        return result
     }
 
-    private nonisolated static func renderBlurred(cgImage cg: CGImage) -> UIImage? {
-        let side: CGFloat = 96
-        let scale = side / CGFloat(max(cg.width, cg.height, 1))
-        var input = CIImage(cgImage: cg)
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let extent = input.extent
-        input = input.clampedToExtent()
-            // Desfoque menor que antes (9): com 9 a capa virava uma cor chapada e parecia
-            // que não havia desfoque nenhum. Com 4,5 as manchas de cor da capa continuam lá.
-            .applyingGaussianBlur(sigma: 4.5)
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.5])
-            .cropped(to: extent)
-        guard let out = context.createCGImage(input, from: extent) else { return nil }
-        return UIImage(cgImage: out)
+    private static func blur(_ image: UIImage) -> CGImage? {
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let scale = side / CGFloat(max(cg.width, cg.height))
+        let width = max(1, Int(CGFloat(cg.width) * scale)), height = max(1, Int(CGFloat(cg.height) * scale))
+        guard let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let small = ctx.makeImage() else { return nil }
+        let input = CIImage(cgImage: small)
+        let output = input
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: sigma)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.3])
+            .cropped(to: input.extent)
+        return context.createCGImage(output, from: input.extent)
+    }
+
+    /// Mistura um pouco da cor da capa e levanta as áreas pretas, sem clarear além do ponto em que o
+    /// texto branco continua legível (contraste de pelo menos 4,5).
+    private static func soften(_ image: CGImage, tint: UIColor?) -> CGImage? {
+        let width = image.width, height = image.height
+        guard let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = ctx.data else { return nil }
+
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        tint?.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        UIColor(hue: h, saturation: s * 0.85, brightness: 0.5, alpha: 1).getRed(&red, green: &green, blue: &blue, alpha: &a)
+        let base = [Double(red), Double(green), Double(blue)]
+
+        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let px = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for i in 0..<(width * height) {
+            var c = (0..<3).map { k in
+                min(1, (Double(px[i * 4 + k]) / 255 * 0.70 + base[k] * 0.30) * 0.95 + base[k] * 0.08)
+            }
+            let luminance = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+            if luminance > 0.18 {
+                let scale = pow(0.18 / luminance, 1 / 2.2)
+                c = c.map { $0 * scale }
+            }
+            for k in 0..<3 { px[i * 4 + k] = UInt8((c[k] * 255).rounded()) }
+        }
+        return ctx.makeImage()
     }
 }
 
-/// Fundo dos players: a capa inteira ampliada, bem desfocada e escurecida, sempre escuro
-/// (os players forçam o modo escuro com `octoDarkPlayer`, então o texto é branco).
-/// Receita escolhida entre variações: ampliação 1,5×, saturação alta e véu preto leve,
-/// mais forte embaixo onde ficam o progresso e os controles. Sem capa, o degradê de cor.
+/// Fundo dos players: a capa ampliada e desfocada sobre o tom base da capa.
+/// Sem `.brightness` negativo para capas escuras (como SUPERNOVA) não virarem preto chapado.
 struct ArtworkBlurBackground: View {
+    /// Ajustes → "Fundo do player mais leve".
+    static let softKey = "player.softBackground"
+
     let artwork: UIImage?
-    let fallbackTint: Color?
-    /// Players do Estúdio usam um véu mais escuro e saturação mais contida.
-    var darker: Bool = false
-
-    @State private var blurred: UIImage?
-
-    private var artworkID: ObjectIdentifier? {
-        artwork.map { ObjectIdentifier($0) }
-    }
+    @AppStorage(ArtworkBlurBackground.softKey) private var isSoft = false
+    /// Fica na tela até o da capa nova estar pronto.
+    @State private var loaded: ArtworkBackdrop?
 
     var body: some View {
-        let activeBlur = blurred ?? ArtworkBlur.cachedBlurred(for: artwork)
+        let backdrop = artwork.flatMap { ArtworkBackdrop.cached(for: $0) ?? loaded }
+        let blurred = isSoft ? backdrop?.soft : backdrop?.blurred
         ZStack {
-            darker ? StudioTheme.background : Color.black
-            if let blurred = activeBlur {
-                // A imagem já vem desfocada pelo CoreImage (96 px). A escala 1,5 evita bordas
-                // transparentes e pega o miolo da capa sem empilhar um segundo blur em SwiftUI.
+            backdrop?.base ?? Color(white: 0.08)
+
+            if let blurred {
                 Color.clear
                     .overlay {
                         Image(uiImage: blurred)
                             .resizable()
-                            .interpolation(.medium)
+                            .interpolation(.high)
                             .scaledToFill()
-                            .saturation(darker ? 1.15 : 1.5)
-                            .brightness(darker ? -0.28 : -0.2)
-                            .id(ObjectIdentifier(blurred))
-                            .transition(.opacity)
+                            .scaleEffect(1.35)
+                            .opacity(isSoft ? 1 : 0.75)
                     }
-                    .scaleEffect(1.5)
                     .clipped()
+                    .id(ObjectIdentifier(blurred))
+                    .transition(.opacity)
+            }
+
+            if !isSoft {
                 LinearGradient(
-                    stops: darker ? [
-                        .init(color: StudioTheme.background.opacity(0.46), location: 0),
-                        .init(color: StudioTheme.background.opacity(0.56), location: 0.5),
-                        .init(color: StudioTheme.background.opacity(0.74), location: 1)
-                    ] : [
-                        .init(color: Color.black.opacity(0.30), location: 0),
-                        .init(color: Color.black.opacity(0.30), location: 0.5),
-                        .init(color: Color.black.opacity(0.50), location: 1)
+                    stops: [
+                        .init(color: Color.black.opacity(0.12), location: 0),
+                        .init(color: Color.black.opacity(0.20), location: 0.5),
+                        .init(color: Color.black.opacity(0.42), location: 1)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-            } else {
-                ArtworkTintBackground(tint: fallbackTint)
-                    .overlay(darker ? StudioTheme.background.opacity(0.45) : Color.clear)
             }
         }
-        .task(id: artworkID) {
-            guard let artwork else {
-                blurred = nil
-                return
-            }
-            if let cached = ArtworkBlur.cachedBlurred(for: artwork) {
-                blurred = cached
-                return
-            }
-            let result = await ArtworkBlur.blurred(from: artwork)
-            guard !Task.isCancelled else { return }
-            blurred = result
-        }
-        .animation(.easeInOut(duration: 0.6), value: activeBlur.map { ObjectIdentifier($0) })
+        .animation(.easeInOut(duration: 0.45), value: blurred.map { ObjectIdentifier($0) })
         .ignoresSafeArea()
-    }
-}
-
-extension View {
-    /// Players com fundo de capa desfocada são sempre escuros: texto e ícones brancos,
-    /// barra de status clara. `nil` devolve o modo do sistema (fundos "Cor do álbum"/"Simples").
-    func octoDarkPlayer(_ on: Bool = true) -> some View {
-        preferredColorScheme(on ? .dark : nil)
+        .task(id: artwork.map { ObjectIdentifier($0) }) {
+            guard let artwork else {
+                loaded = nil
+                return
+            }
+            let ready = await ArtworkBackdrop.prepare(artwork)
+            guard !Task.isCancelled else { return }
+            loaded = ready
+        }
     }
 }

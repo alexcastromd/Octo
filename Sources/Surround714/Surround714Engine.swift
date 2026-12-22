@@ -3,29 +3,11 @@ import Foundation
 import Observation
 import UIKit
 
-extension Notification.Name {
-    /// The 7.1.4 area is about to play: the main player pauses.
-    static let surround714WillPlay = Notification.Name("Octo.surround714WillPlay")
-    /// The main player is about to play: the 7.1.4 area pauses.
-    static let mainPlayerWillPlay = Notification.Name("Octo.mainPlayerWillPlay")
-}
-
-/// Receives the lock-screen / headphone commands while the 7.1.4 area owns playback.
-@MainActor
-protocol RemoteCommandTarget: AnyObject {
-    func remotePlay()
-    func remotePause()
-    func remoteToggle()
-    func remoteNext()
-    func remotePrevious()
-    func remoteSeek(to seconds: Double)
-}
-
 /// Player of the 7.1.4 area. Independent of AudioPlayerManager, which stays as it was:
 /// it uses AVAudioEngine so the 12 channels can be placed around the listener.
 @MainActor
 @Observable
-final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
+final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
     enum Mode: String, CaseIterable, Identifiable {
         /// The 12 channels placed around the listener by the app's own 3D renderer (headphones).
         case headphones3D
@@ -61,13 +43,18 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     let meter = ChannelMeter()
     let labels = Surround714Pair.channelLabels
 
-    @ObservationIgnored weak var mainPlayer: AudioPlayerManager?
+    /// Player principal: dá acesso ao `router` (quem tem a vez) e à sessão de áudio.
+    @ObservationIgnored weak var mainPlayer: AudioPlayerManager? {
+        didSet { mainPlayer?.router.register(self) }
+    }
     @ObservationIgnored weak var offline: OfflineManager?
 
     @ObservationIgnored private var queue: [Surround714Pair] = []
     @ObservationIgnored private var index = 0
     @ObservationIgnored private var soloChannel: Int?
-    @ObservationIgnored private var artwork: UIImage?
+    /// Capa da faixa aberta: a mesma na tela cheia, no mini player e na tela bloqueada.
+    var artwork: UIImage? { cover.image }
+    @ObservationIgnored private let cover = StudioArtwork()
     @ObservationIgnored private var position: Double = 0
     @ObservationIgnored private var sampleRate: Double?
     @ObservationIgnored private var resumeAfterInterruption = false
@@ -99,6 +86,27 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     var isMeteringActiveForTesting: Bool { shouldMeter }
     var audioEngineObjectIDForTesting: ObjectIdentifier { ObjectIdentifier(engine) }
     var decoderForTesting: Surround714Decoder { decoder }
+    #if DEBUG
+    var positionForTesting: Double { position }
+    var currentIndexForTesting: Int { index }
+
+    func setPositionForTesting(_ seconds: Double) {
+        position = seconds
+        clock.update(seconds)
+    }
+
+    func setQueueForTesting(_ pairs: [Surround714Pair], index: Int) {
+        queue = pairs
+        self.index = index
+        if pairs.indices.contains(index) {
+            current = pairs[index]
+        }
+    }
+
+    func refreshNowPlayingForTesting() {
+        updateNowPlaying()
+    }
+    #endif
 
     private static let crashFlagKey = "s714.connecting3D"
 
@@ -162,8 +170,8 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             load(pair, autoplay: true)
             return
         }
-        NotificationCenter.default.post(name: .surround714WillPlay, object: nil)
-        mainPlayer?.remoteOverride = self
+        // Os outros players param e a tela bloqueada passa a comandar aqui.
+        mainPlayer?.router.activate(self)
         isFrontmost = true
         mainPlayer?.ensureAudioSessionActive()
         let restartFromZero = duration > 0 && position >= duration - 0.3
@@ -210,7 +218,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
 
     func previous() {
         guard !queue.isEmpty else { return }
-        if position > 3 || index == 0 {
+        if livePosition() > 3 || index == 0 {
             seek(to: 0)
         } else {
             index -= 1
@@ -237,7 +245,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     }
 
     func skip(by seconds: Double) {
-        seek(to: position + seconds)
+        seek(to: livePosition() + seconds)
     }
 
     /// O par vai ser apagado: para se estiver carregado e remove da fila.
@@ -255,6 +263,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             if engine.isRunning { engine.pause() }
             currentReader = nil
             current = nil
+            cover.clear()
             sampleRate = nil
             duration = 0
             position = 0
@@ -358,7 +367,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         }
     }
 
-    // MARK: - RemoteCommandTarget
+    // MARK: - PlaybackEngine (tela bloqueada, via PlaybackRouter)
 
     func remotePlay() { if !isPlaying { resume() } }
     func remotePause() { if isPlaying { pause() } }
@@ -366,6 +375,13 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
     func remoteNext() { next() }
     func remotePrevious() { previous() }
     func remoteSeek(to seconds: Double) { seek(to: seconds) }
+
+    /// Outro player do app vai tocar: este pausa e sai do mini player.
+    func yieldPlayback() {
+        pendingAutoplay = false
+        if isPlaying { pause() }
+        isFrontmost = false
+    }
 
     // MARK: - Loading
 
@@ -385,7 +401,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         currentReader = nil
         sampleRate = nil
         current = pair
-        artwork = offline?.artworkImage(for: pair.base.artworkFilename)
+        cover.load(pair.base.artworkFilename, from: offline) { [weak self] in self?.updateNowPlaying() }
         duration = 0
         position = 0
         clock.update(0)
@@ -435,7 +451,6 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         decoder.setReader(reader)
         pushGains()
         current = pair
-        artwork = offline?.artworkImage(for: pair.base.artworkFilename)
         sampleRate = reader.sampleRate
         duration = Double(reader.length) / reader.sampleRate
         position = 0
@@ -462,7 +477,6 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         stopTimer()
         meter.reset()
         current = pair
-        artwork = offline?.artworkImage(for: pair.base.artworkFilename)
         sampleRate = nil
         duration = 0
         position = 0
@@ -704,6 +718,13 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
         syncMetering()
     }
 
+    /// Retorna a posição atualizada a partir do `decoder` (em segundo plano o timer periódico
+    /// fica suspenso, mantendo `position` congelada até ser sincronizada sob demanda).
+    func livePosition() -> Double {
+        updateClock()
+        return position
+    }
+
     private func updateClock() {
         guard isPlaying, let rate = sampleRate, let frame = decoder.currentFrame() else { return }
         let seconds = Double(frame) / rate
@@ -722,7 +743,7 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
             title: pair.title,
             artist: pair.artist,
             album: pair.album.isEmpty ? "7.1.4" : pair.album,
-            elapsed: position,
+            elapsed: livePosition(),
             duration: duration,
             isPlaying: isPlaying,
             artwork: artwork
@@ -739,18 +760,6 @@ final class Surround714Player: RemoteCommandTarget, PlaybackLifecycleClient {
                 self?.pushGains()
             }
         })
-        // O player principal ou o de stems vai tocar: este pausa e devolve a tela bloqueada.
-        for name in [Notification.Name.mainPlayerWillPlay, .stemsWillPlay] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.pendingAutoplay = false
-                    if self.isPlaying { self.pause() }
-                    if self.mainPlayer?.remoteOverride === self { self.mainPlayer?.remoteOverride = nil }
-                    self.isFrontmost = false
-                }
-            })
-        }
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }

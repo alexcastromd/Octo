@@ -305,6 +305,7 @@ struct OfflineLibraryView: View {
             }
         }
         .navigationTitle(fixedMode?.rawValue ?? "Biblioteca")
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .trackActionSheets($trackActions)
         .confirmDeleteTrack($pendingDelete)
         .sheet(isPresented: $showBatchEdit) {
@@ -316,6 +317,16 @@ struct OfflineLibraryView: View {
         .toolbar {
             if fixedMode == nil {
                 ToolbarItemGroup(placement: .topBarTrailing) { homeToolbarButtons }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                // Pouco usados: ficam no topo da tela, como no app Música, e não numa aba.
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Ajustes")
+                }
             } else if fixedMode != .versions {
                 ToolbarItem(placement: .topBarTrailing) { sortMenu }
             }
@@ -379,7 +390,7 @@ struct OfflineLibraryView: View {
                         categoryRow(.versions, icon: "square.on.square", count: offline.versionGroups.count)
                     }
                     if offline.untaggedCount > 0 {
-                        categoryRow(.untagged, icon: "exclamationmark.circle", count: offline.untaggedCount, tint: .orange)
+                        categoryRow(.untagged, icon: "exclamationmark.circle", count: offline.untaggedCount)
                     }
                     if !offline.hiddenTrackIDs.isEmpty {
                         NavigationLink {
@@ -480,9 +491,8 @@ struct OfflineLibraryView: View {
         }
     }
 
-    /// Linha de categoria monocromática, sem contagem (como a Biblioteca do app Música);
-    /// "Sem informações" ganha só um ponto laranja.
-    private func categoryRow(_ m: LibraryMode, icon: String, count: Int, tint: Color = .accentColor) -> some View {
+    /// Linha de categoria monocromática, sem contagem (como a Biblioteca do app Música).
+    private func categoryRow(_ m: LibraryMode, icon: String, count: Int) -> some View {
         NavigationLink(value: m) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
@@ -493,9 +503,6 @@ struct OfflineLibraryView: View {
                     .font(.title3)
                     .foregroundStyle(.primary)
                 Spacer()
-                if tint == .orange {
-                    Circle().fill(Color.orange).frame(width: 8, height: 8)
-                }
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -547,6 +554,7 @@ struct OfflineLibraryView: View {
                     showWiFiSheet = true
                 } label: {
                     Label("Enviar via Wi-Fi", systemImage: "wifi")
+                        .foregroundStyle(Color(.systemBackground))
                 }
                 .buttonStyle(.borderedProminent)
 
@@ -584,15 +592,11 @@ struct OfflineLibraryView: View {
                 )
                 .aspectRatio(1, contentMode: .fit)
                 .matchedTransitionSource(id: album.id, in: albumZoom)
+                // O fundo da página já fica pronto: calculado durante o zoom, a tela era refeita no meio dele.
+                .task { _ = await offline.loadBackdropImage(for: album.artworkFilename) }
                 .overlay(alignment: .bottomTrailing) {
                     if let badge = OctoFormat.albumBadge(for: album) {
-                        Text(badge)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .padding(8)
+                        ArtworkFormatBadge(text: badge)
                     }
                 }
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
@@ -811,6 +815,7 @@ struct OfflineLibraryView: View {
                 } label: {
                     Label(count == 1 ? "Editar 1 música" : "Editar \(count) músicas", systemImage: "pencil")
                         .font(.headline)
+                        .foregroundStyle(Color(.systemBackground))
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
                 }
@@ -911,6 +916,7 @@ struct OfflineLibraryView: View {
 struct AlbumDetailView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
+    @Environment(Surround714Player.self) private var surround714
     /// Álbum recebido na navegação (cópia congelada).
     private let initialAlbum: AlbumGroup
     @State private var trackIDs: Set<String>
@@ -927,8 +933,7 @@ struct AlbumDetailView: View {
     @State private var selection: Set<String> = []
     @State private var batchAction: BatchAction?
     @State private var confirmDelete = false
-    @State private var loadedTint: UIColor?
-    @State private var loadedTintFilename: String?
+    @State private var backdrop = AlbumPageBackdrop()
 
     private enum BatchAction: String, Identifiable {
         case move, versions, edit
@@ -951,12 +956,6 @@ struct AlbumDetailView: View {
 
     var body: some View {
         let album = liveAlbum
-        let rawTint = offline.cachedArtworkTint(for: album.artworkFilename)
-            ?? (loadedTintFilename == album.artworkFilename ? loadedTint : nil)
-        let tint = ArtworkTint.panelColor(rawTint)
-        let onTint = tint != nil
-        // Cor da capa para a faixa tocando e o "waveform" (azul do app se a capa não tem cor).
-        let accent = ArtworkTint.readable(rawTint.map { Color(uiColor: $0) }, dark: colorScheme == .dark || onTint) ?? Color.accentColor
         List {
             Section {
                 VStack(spacing: 12) {
@@ -967,7 +966,7 @@ struct AlbumDetailView: View {
                         symbolName: "square.stack.fill"
                     )
                     .frame(width: 250, height: 250)
-                    .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
+                    .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
 
                     VStack(spacing: 2) {
                         Text(album.title)
@@ -975,22 +974,22 @@ struct AlbumDetailView: View {
                             .multilineTextAlignment(.center)
                         Text(album.artist)
                             .font(.title3)
-                            .foregroundStyle(onTint ? Color.white.opacity(0.75) : Color.secondary)
+                            .foregroundStyle(Color.primary.opacity(0.78))
                         if let meta = Self.metaLine(album) {
                             Text(meta)
                                 .font(.footnote)
-                                .foregroundStyle(onTint ? Color.white.opacity(0.6) : Color.secondary)
+                                .foregroundStyle(Color.primary.opacity(0.7))
                                 .padding(.top, 2)
                         }
                     }
-                    .foregroundStyle(onTint ? Color.white : Color.primary)
+                    .foregroundStyle(.primary)
 
                     OctoGlassContainer(spacing: 12) {
                         HStack(spacing: 12) {
-                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: onTint ? Color.white : Color.primary) {
+                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: .primary) {
                                 Task { await player.playInOrder(list: album.tracks) }
                             }
-                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: onTint ? Color.white : Color.primary) {
+                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: .primary) {
                                 Task { await player.playShuffled(list: album.tracks) }
                             }
                         }
@@ -999,15 +998,18 @@ struct AlbumDetailView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
-                .padding(.bottom, 22)
-                // Com cor, o fundo é o da tela inteira (abaixo); a linha fica transparente.
-                .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
+                // Espaço para a cor sumir entre os botões e a primeira música.
+                .padding(.bottom, 44)
+                .albumPageHeader(backdrop, scheme: colorScheme)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
 
             Section {
                 ForEach(Array(album.tracks.enumerated()), id: \.element.id) { idx, track in
-                    let isCurrent = player.currentTrack?.id == track.id
+                    let isCurrent714 = surround714.isFrontmost && surround714.current?.base.id == track.id
+                    let isCurrent = isCurrent714 || (!surround714.isFrontmost && player.currentTrack?.id == track.id)
+                    let isTrackPlaying = isCurrent714 ? surround714.isPlaying : player.isPlaying
                     let isChosen = selection.contains(track.id)
                     Button {
                         if isSelecting {
@@ -1023,10 +1025,10 @@ struct AlbumDetailView: View {
                                         .font(.title3)
                                         .foregroundStyle(isChosen ? Color.accentColor : Color.secondary)
                                         .contentTransition(.symbolEffect(.replace))
-                                } else if isCurrent && player.isPlaying {
+                                } else if isCurrent && isTrackPlaying {
                                     Image(systemName: "waveform")
                                         .font(.subheadline)
-                                        .foregroundStyle(accent)
+                                        .foregroundStyle(.primary)
                                         .symbolEffect(.variableColor.iterative)
                                 } else {
                                     Text("\(track.trackNumber ?? (idx + 1))")
@@ -1039,7 +1041,7 @@ struct AlbumDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(showFileNames ? track.name : track.displayTitle)
                                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                                    .foregroundStyle(isCurrent ? accent : .primary)
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
 
                                 if let twin = offline.twinLabel(for: track) {
@@ -1082,8 +1084,7 @@ struct AlbumDetailView: View {
                             .tint(.gray)
                         }
                     }
-                    .listRowBackground(isChosen ? (onTint ? Color.white.opacity(0.14) : Color.accentColor.opacity(0.10)) : (onTint ? Color.clear : Color(.systemBackground)))
-                    .listRowSeparatorTint(onTint ? Color.white.opacity(0.16) : nil)
+                    .listRowBackground(isChosen ? Color.accentColor.opacity(0.10) : Color.clear)
                 }
             }
             .listSectionSeparator(.hidden, edges: .top)
@@ -1092,35 +1093,12 @@ struct AlbumDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
-                .listRowBackground(onTint ? Color.clear : Color(.systemBackground))
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .task(id: album.artworkFilename) {
-            let filename = album.artworkFilename
-            let tint = await offline.loadArtworkTint(for: filename)
-            guard !Task.isCancelled else { return }
-            loadedTint = tint
-            loadedTintFilename = filename
-        }
-        // Com cor, o painel todo (cabeçalho e faixas) usa a cor da capa, como no app Música:
-        // modo escuro só na lista (texto branco), sem afetar as telas abertas por cima.
-        .environment(\.colorScheme, onTint ? .dark : colorScheme)
-        .background {
-            Group {
-                if let tint {
-                    ZStack {
-                        tint
-                        LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
-                    }
-                } else {
-                    Color(.systemBackground)
-                }
-            }
-            .ignoresSafeArea()
-        }
-        .toolbarColorScheme(onTint ? .dark : nil, for: .navigationBar)
+        .albumPageBackground(backdrop, filename: album.artworkFilename, offline: offline)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(isSelecting ? selectionTitle : "")
         .navigationBarBackButtonHidden(isSelecting)

@@ -4,8 +4,6 @@ import TipKit
 
 struct NowPlayingView: View {
     @Environment(AudioPlayerManager.self) private var player
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismissNowPlaying
 
     @State private var showSignalInspector = false
     /// Painel do meio, trocado pela barra de baixo. Lembrado entre faixas e ao reabrir.
@@ -27,36 +25,6 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var showMixer = false
     @State private var isMetering = false
-    /// Ajustes → Tocando agora / Aparência.
-    @AppStorage("nowPlaying.albumColors") private var albumColors = true
-    @AppStorage(AppAccent.storageKey) private var appAccentRaw = AppAccent.system.rawValue
-    @AppStorage(PlayerBackgroundStyle.storageKey) private var backgroundRaw = PlayerBackgroundStyle.blur.rawValue
-
-    /// Cor da capa centralizada no player (calculada uma vez por capa, em sRGB explícita).
-    private var tint: Color? {
-        player.currentArtworkTint.map { ArtworkTint.stableSRGB(Color($0)) }
-    }
-
-    /// Cor da capa em sRGB explícita (quando "Cores do álbum" está ligado).
-    private var albumTint: Color? {
-        albumColors ? tint : nil
-    }
-
-    /// Cor estável para cápsulas, ícones ativos, barra de progresso e barra de navegação.
-    private var accent: Color {
-        if let albumTint {
-            return ArtworkTint.readable(albumTint, dark: colorScheme == .dark) ?? albumTint
-        }
-        if let appResolved = AppAccent.resolve(raw: appAccentRaw) {
-            return appResolved
-        }
-        return ArtworkTint.stableSRGB(Color("AccentColor"))
-    }
-
-    /// Cor para o fundo das cápsulas selecionadas ("Palco", "Espacial | Estéreo").
-    private var controlTint: Color {
-        albumTint ?? accent
-    }
 
     /// Canais da última faixa lida: na troca de faixa a lista fica vazia por um instante,
     /// e sem isto o Palco piscava para a capa a cada música.
@@ -87,204 +55,118 @@ struct NowPlayingView: View {
     }
     @State private var stageHadGains = false
 
-    /// Troca de painel sem sobrepor: o que sai some rápido e o que entra aparece depois
-    /// (antes um painel ficava por cima do outro durante a troca).
-    private static let paneTransition: AnyTransition = .asymmetric(
-        insertion: .scale(scale: 0.92).combined(with: .opacity)
-            .animation(.spring(response: 0.4, dampingFraction: 0.85).delay(0.1)),
-        removal: .opacity.animation(.easeOut(duration: 0.1))
-    )
-
     private var canShowStage: Bool {
         stageLabels.count >= 2
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 8)
-
-            // Capa ou Palco, sempre no MESMO quadrado: o quadrado é medido sozinho
-            // (Color.clear) e o painel é desenhado por cima. Antes cada painel tinha a própria
-            // altura e o título e os controles pulavam na troca.
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 400, maxHeight: 400)
-                .overlay {
-            ZStack {
+        FullPlayerLayout(
+            artwork: player.currentArtwork,
+            title: player.currentTrack?.displayTitle ?? "Nenhuma faixa",
+            subtitle: subtitleText,
+            isPlaying: player.isPlaying,
+            isLoading: player.isLoading,
+            showAlternatePanel: showStage && canShowStage,
+            clock: player.clock,
+            duration: player.duration,
+            onSeek: { player.seek(to: $0) },
+            onPrevious: { Task { await player.previousTrack() } },
+            onPlayPause: { player.togglePlayPause() },
+            onNext: { Task { await player.nextTrack() } },
+            panelTitles: Panel.allCases.map(\.title),
+            selectedPanelIndex: Panel.allCases.firstIndex(of: panel) ?? 0,
+            onSelectPanel: { index in
+                panelRaw = Panel.allCases[index].rawValue
+            },
+            alternatePanel: {
+                LiveChannelStage(
+                    meter: player.meter,
+                    labels: stageLabels,
+                    muted: stageMuted,
+                    isPlaying: player.isPlaying,
+                    // Durante a troca os índices ainda são da faixa anterior.
+                    onTap: { if !player.channelLabels.isEmpty { player.toggleMute(channel: $0); StageTip.done() } },
+                    onLongPress: { if !player.channelLabels.isEmpty { player.solo(channel: $0); StageTip.done() } }
+                )
+                .padding(6)
+            },
+            underStage: {
                 if showStage && canShowStage {
-                    LiveChannelStage(
-                        meter: player.meter,
-                        labels: stageLabels,
-                        muted: stageMuted,
-                        isPlaying: player.isPlaying,
-                        // Durante a troca os índices ainda são da faixa anterior.
-                        onTap: { if !player.channelLabels.isEmpty { player.toggleMute(channel: $0); StageTip.done() } },
-                        onLongPress: { if !player.channelLabels.isEmpty { player.solo(channel: $0); StageTip.done() } }
-                    )
-                    .padding(6)
-                    .transition(Self.paneTransition)
-                } else {
-                    ArtworkView(image: player.currentArtwork, cornerRadius: 14)
-                        .aspectRatio(1, contentMode: .fit)
-                        .scaleEffect(player.isPlaying ? 1.0 : 0.9)
-                        // Sombra com a cor da capa (um "brilho" do álbum), não só preta.
-                        .shadow(
-                            color: (albumTint.map { $0.opacity(player.isPlaying ? 0.55 : 0.25) } ?? Color.black.opacity(player.isPlaying ? 0.32 : 0.14)),
-                            radius: player.isPlaying ? 32 : 12,
-                            y: player.isPlaying ? 16 : 6
-                        )
-                        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.isPlaying)
-                        .transition(Self.paneTransition)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            .animation(.spring(response: 0.45, dampingFraction: 0.85), value: panelRaw)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ChannelPresetButton(
+                                labels: stageLabels,
+                                activeID: player.activePreset?.id,
+                                hasEdits: stageHasEdits,
+                                onApply: { player.applyPreset($0) },
+                                onClear: { player.resetMixer() }
+                            )
+                            .disabled(player.channelLabels.isEmpty)
 
-            if showStage && canShowStage {
-                // Linhas sempre do mesmo tamanho: antes elas sumiam e voltavam na troca de faixa
-                // (canais ainda não lidos), o Palco mudava de tamanho e parecia "remontar".
-                VStack(spacing: 8) {
-                    TipView(StageTip())
-                    HStack(spacing: 8) {
-                        ChannelPresetButton(
-                            labels: stageLabels,
-                            activeID: player.activePreset?.id,
-                            hasEdits: stageHasEdits,
-                            onApply: { player.applyPreset($0) },
-                            onClear: { player.resetMixer() }
-                        )
-                        .disabled(player.channelLabels.isEmpty)
-
-                        Button { showMixer = true } label: {
-                            Label("Mixer", systemImage: "slider.vertical.3")
-                                .stageCapsule()
-                                .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-
-                        // Atalho visível (padrão "Reverter" da Apple); também está no menu.
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                player.resetMixer()
+                            Button { showMixer = true } label: {
+                                Label("Mixer", systemImage: "slider.vertical.3")
+                                    .stageCapsule()
+                                    .fixedSize()
                             }
-                        } label: {
-                            Label("Restaurar", systemImage: "arrow.counterclockwise")
-                                .stageCapsule()
-                                .fixedSize()
+                            .buttonStyle(.plain)
+                            .popoverTip(StageTip(), arrowEdge: .bottom)
+
+                            if stageHasEdits {
+                                StageResetButton { player.resetMixer() }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .opacity(stageHasEdits ? 1 : 0)
-                        .disabled(!stageHasEdits)
-                        .accessibilityHidden(!stageHasEdits)
-                    }
-                    .foregroundStyle(.primary)
-
-                    Label("Mantido nas próximas faixas", systemImage: "pin.fill")
-                        .foregroundStyle(accent)
-                        .opacity(stageHasEdits && player.keepMixerBetweenTracks ? 1 : 0)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 8)
-                .animation(.easeInOut(duration: 0.2), value: stageHasEdits)
-            }
-
-            // Espaços fixos entre os blocos (antes um espaço elástico aqui abria um buraco
-            // entre a capa e o título); a sobra da tela vai para cima e para baixo, por igual.
-            // Título e artista
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(player.currentTrack?.displayTitle ?? "Nenhuma faixa")
-                        .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-
-                    Text(subtitleText)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 24)
-
-            // Selo do modo de escuta (toque = "Sinal de áudio") + seletor Espacial | Estéreo.
-            // Antes: uma pílula técnica ("7.1 (8 ch) → Áudio Espacial") e um botão cujo nome
-            // não deixava claro se era o estado atual ou a ação.
-            HStack(spacing: 10) {
-                Button {
-                    player.refreshRouteInfo()
-                    showSignalInspector = true
-                } label: {
-                    ListeningModeBadge(mode: ListeningMode(info: player.streamInfo), accent: accent)
-                }
-                .buttonStyle(.plain)
-                .layoutPriority(1)
-                .accessibilityHint("Mostra o sinal de áudio")
-
-                Spacer(minLength: 0)
-
-                if SpatialModePicker.isAvailable(info: player.streamInfo, player: player) {
-                    SpatialModePicker(tint: controlTint)
-                        .fixedSize()
-                }
-            }
-            .animation(.snappy, value: player.streamInfo.verdictLevel)
-            .animation(.snappy, value: player.streamInfo.appSpatialOff)
-            .padding(.top, 12)
-
-            if sleepActive {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Label(sleepLabel(now: context.date), systemImage: "moon.fill")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(accent)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.top, 6)
-            }
-
-            if let error = player.errorMessage {
-                Text(error)
+                    }
                     .font(.caption)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            }
-
-            // Barra de progresso (só ela observa o relógio; o resto da tela não redesenha 2x/s)
-            PlayerProgressSection(
-                clock: player.clock,
-                duration: player.duration,
-                accent: accent
-            ) { player.seek(to: $0) }
-            .padding(.top, 20)
-
-            // Transporte como no app Música: símbolos grandes, sem círculos (v3)
-            PlayerTransportControls(
-                isPlaying: player.isPlaying,
-                isLoading: player.isLoading,
-                enableSkipWiggle: true,
-                onPrevious: { Task { await player.previousTrack() } },
-                onPlayPause: { player.togglePlayPause() },
-                onNext: { Task { await player.nextTrack() } }
-            )
-            .padding(.top, 14)
-
-            Spacer(minLength: 16)
-
-            // Barra de baixo: troca o painel do meio (Capa | Palco), com saída e fila nas pontas.
-            StudioPanelBar(
-                titles: Panel.allCases.map(\.title),
-                selected: Panel.allCases.firstIndex(of: panel) ?? 0,
-                tint: controlTint,
-                onSelect: { index in
-                    panelRaw = Panel.allCases[index].rawValue
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: stageHasEdits)
                 }
-            ) {
+            },
+            formatRow: {
+                HStack(spacing: 10) {
+                    Button {
+                        player.refreshRouteInfo()
+                        showSignalInspector = true
+                    } label: {
+                        ListeningModeBadge(mode: ListeningMode(info: player.streamInfo))
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(1)
+                    .accessibilityHint("Mostra o sinal de áudio")
+
+                    Spacer(minLength: 0)
+
+                    if SpatialModePicker.isAvailable(info: player.streamInfo, player: player) {
+                        SpatialModePicker()
+                    }
+                }
+                .animation(.snappy, value: player.streamInfo.verdictLevel)
+                .animation(.snappy, value: player.streamInfo.appSpatialOff)
+            },
+            notices: {
+                if sleepActive {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Label(sleepLabel(now: context.date), systemImage: "moon.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.top, 6)
+                }
+
+                if let error = player.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                }
+            },
+            secondaryControls: {
+                secondaryControls
+            },
+            barTrailing: {
                 Button {
                     showQueue = true
                 } label: {
@@ -297,83 +179,7 @@ struct NowPlayingView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Fila de reprodução")
             }
-            .padding(.bottom, 10)
-        }
-        .padding(.horizontal, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            let shown = tint
-            // Estilo escolhido em Ajustes → Tocando agora → Fundo.
-            switch PlayerBackgroundStyle(rawValue: backgroundRaw) ?? .blur {
-            case .blur:
-                // Capa desfocada; a cor serve de brilho e de fundo quando a faixa não tem capa.
-                ArtworkBlurBackground(artwork: player.currentArtwork, fallbackTint: shown)
-            case .color:
-                ArtworkSolidBackground(tint: player.currentArtworkTint.flatMap { ArtworkTint.panelColor($0) })
-            case .plain:
-                Color(.systemBackground).ignoresSafeArea()
-            }
-        }
-        .tint(accent)
-        .navigationBarBackButtonHidden(true)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // Seta para baixo, como no app Música: a tela fecha descendo (ou puxando).
-                Button {
-                    dismissNowPlaying()
-                } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .accessibilityLabel("Fechar")
-            }
-            // Aleatório, repetir e timer no topo: ao lado do título eles quebravam o nome em 2 linhas.
-            // Um grupo do sistema: o iOS junta os três numa cápsula de vidro só.
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    player.toggleShuffle()
-                } label: {
-                    Image(systemName: "shuffle")
-                        .foregroundStyle(player.isShuffled ? accent : .primary)
-                }
-                .accessibilityLabel("Aleatório")
-
-                Button {
-                    player.cycleRepeatMode()
-                } label: {
-                    Image(systemName: repeatIcon)
-                        .foregroundStyle(player.repeatMode == .off ? .primary : accent)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .accessibilityLabel("Repetir")
-
-                Menu {
-                    if sleepActive {
-                        Button(role: .destructive) {
-                            player.cancelSleepTimer()
-                        } label: {
-                            Label("Desligar timer", systemImage: "moon.zzz")
-                        }
-                    }
-                    Button {
-                        player.setSleepAtEndOfTrack()
-                    } label: {
-                        Label("No fim desta faixa", systemImage: "text.line.last.and.arrowtriangle.forward")
-                    }
-                    ForEach([5, 15, 30, 45, 60, 90], id: \.self) { minutes in
-                        Button("\(minutes) minutos") {
-                            player.setSleepTimer(minutes: minutes)
-                        }
-                    }
-                } label: {
-                    Image(systemName: sleepActive ? "moon.fill" : "moon")
-                        .foregroundStyle(sleepActive ? accent : .primary)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .accessibilityLabel("Timer para dormir")
-            }
-        }
+        )
         // Não fecha o Palco ao trocar de faixa: nesse instante os canais da faixa nova ainda
         // não foram lidos (lista vazia) e o Palco sempre voltava para a capa. Enquanto não há
         // canais (ou numa faixa mono) a capa aparece sozinha, e o Palco volta quando eles chegam.
@@ -401,11 +207,19 @@ struct NowPlayingView: View {
         .onDisappear {
             syncMetering(false)
         }
-        .navigationDestination(isPresented: $showSignalInspector) {
-            AudioSignalInspectorSheet()
+        .sheet(isPresented: $showSignalInspector) {
+            NavigationStack {
+                AudioSignalInspectorSheet()
+            }
+            .preferredColorScheme(.dark)
+            .presentationDragIndicator(.visible)
         }
-        .navigationDestination(isPresented: $showQueue) {
-            QueueView()
+        .sheet(isPresented: $showQueue) {
+            NavigationStack {
+                QueueView()
+            }
+            .preferredColorScheme(.dark)
+            .presentationDragIndicator(.visible)
         }
         .mixerSheet(isPresented: $showMixer, player: player)
     }
@@ -444,6 +258,68 @@ struct NowPlayingView: View {
         return base
     }
 
+    /// Aleatório, repetir e timer para dormir, igualmente espaçados (estilo Apple Music).
+    private var secondaryControls: some View {
+        HStack {
+            Button {
+                player.toggleShuffle()
+            } label: {
+                Image(systemName: "shuffle")
+                    .foregroundStyle(Color.white.opacity(player.isShuffled ? 1 : 0.8))
+                    .frame(width: 40, height: 40)
+                    .background(player.isShuffled ? Color.white.opacity(0.24) : .clear, in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Aleatório")
+
+            Spacer()
+
+            Button {
+                player.cycleRepeatMode()
+            } label: {
+                Image(systemName: repeatIcon)
+                    .foregroundStyle(Color.white.opacity(player.repeatMode == .off ? 0.8 : 1))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 40, height: 40)
+                    .background(player.repeatMode == .off ? .clear : Color.white.opacity(0.24), in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Repetir")
+
+            Spacer()
+
+            Menu {
+                if sleepActive {
+                    Button(role: .destructive) {
+                        player.cancelSleepTimer()
+                    } label: {
+                        Label("Desligar timer", systemImage: "moon.zzz")
+                    }
+                }
+                Button {
+                    player.setSleepAtEndOfTrack()
+                } label: {
+                    Label("No fim desta faixa", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+                ForEach([5, 15, 30, 45, 60, 90], id: \.self) { minutes in
+                    Button("\(minutes) minutos") {
+                        player.setSleepTimer(minutes: minutes)
+                    }
+                }
+            } label: {
+                Image(systemName: sleepActive ? "moon.fill" : "moon")
+                    .foregroundStyle(Color.white.opacity(sleepActive ? 1 : 0.8))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 40, height: 40)
+                    .background(sleepActive ? Color.white.opacity(0.24) : .clear, in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Timer para dormir")
+        }
+        .font(.body.weight(.medium))
+        .padding(.horizontal, 28)
+    }
+
     private var repeatIcon: String {
         switch player.repeatMode {
         case .off, .all: return "repeat"
@@ -453,16 +329,12 @@ struct NowPlayingView: View {
 
 }
 
-/// Selo do modo de escuta abaixo do título: preenchido na cor do álbum quando o som é
-/// imersivo (Áudio Espacial, Atmos, multicanal), só contornado quando é estéreo.
-/// Selo do modo de escuta ("Áudio Espacial 7.1"): vidro discreto, como os rótulos do iOS.
-/// O ícone leva a cor do modo (a da capa no espacial); o resto fica no texto do sistema.
+/// Selo do modo de escuta ("Áudio Espacial 7.1"): vidro discreto, monocromático.
 private struct ListeningModeBadge: View {
     let mode: ListeningMode
-    let accent: Color
 
     var body: some View {
-        let iconColor: Color = mode.color == .accentColor ? accent : (mode.isImmersive ? mode.color : .secondary)
+        let iconColor: Color = mode.isImmersive ? .primary : .secondary
         GlassBadgeLabel(icon: mode.icon, title: mode.title, detail: mode.detail, iconColor: iconColor, showsChevron: true, interactive: true)
             .contentShape(Capsule())
             .accessibilityElement(children: .combine)
@@ -578,7 +450,12 @@ struct AudioSignalInspectorSheet: View {
 
             if SpatialModePicker.isAvailable(info: info, player: player) {
                 Section {
-                    SpatialModePicker()
+                    Toggle(isOn: Binding(
+                        get: { player.spatialAllowed },
+                        set: { if $0 != player.spatialAllowed { player.toggleSpatialAB() } }
+                    )) {
+                        SettingsRow(title: "Áudio Espacial", icon: "person.wave.2.fill", color: .indigo)
+                    }
                 } footer: {
                     Text("Compare o Áudio Espacial com o estéreo nesta música. Vale só para ela.")
                 }
@@ -672,8 +549,8 @@ struct AudioSignalInspectorSheet: View {
                 DisclosureGroup("Como funciona o Áudio Espacial") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("São duas chaves. A do iOS fica na Central de Controle (segure o volume com os AirPods): **Desligado** toca tudo em estéreo; **Fixo** espacializa sem seguir a cabeça; **Cabeça** espacializa e acompanha os movimentos.")
-                        Text("A do Octo é o seletor **Espacial | Estéreo**: com o iOS em Fixo ou Cabeça, \"Estéreo\" desliga o espacial só desta música, para comparar.")
-                        Text("Em Atmos/E-AC-3, mutar ou mudar o volume de um canal desliga o espacial enquanto durar a edição: o iOS renderiza o Atmos por fora do mixer. Escolher **Espacial** no seletor limpa as edições por canal e religa o Atmos.")
+                        Text("A do Octo é o seletor de ícones ao lado do selo do som: com o iOS em Fixo ou Cabeça, a caixa de som toca esta música em estéreo, para comparar.")
+                        Text("Em Atmos/E-AC-3, mutar ou mudar o volume de um canal desliga o espacial enquanto durar a edição: o iOS renderiza o Atmos por fora do mixer. Voltar para o Espacial limpa as edições por canal e religa o Atmos.")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -721,10 +598,10 @@ struct AudioSignalInspectorSheet: View {
 
     private var processingColor: Color {
         switch info.verdictLevel {
-        case .spatialVirtualized: return .accentColor
+        case .spatialVirtualized: return .indigo
         case .trueMultichannel: return .green
         case .downmixed:
-            return info.spatialAllowedWithoutSystemReport ? .accentColor : .orange
+            return info.spatialAllowedWithoutSystemReport ? .indigo : .orange
         case .stereo, .loading: return .gray
         }
     }
@@ -838,7 +715,7 @@ struct ListeningMode {
                 title: info.isAtmosJOC ? "Dolby Atmos" : "Áudio Espacial",
                 detail: layout,
                 icon: "person.wave.2.fill",
-                color: .accentColor,
+                color: .indigo,
                 isImmersive: true
             )
         case .trueMultichannel:
@@ -851,7 +728,7 @@ struct ListeningMode {
                     title: info.isAtmosJOC ? "Dolby Atmos" : "Áudio Espacial",
                     detail: layout,
                     icon: "person.wave.2.fill",
-                    color: .accentColor,
+                    color: .indigo,
                     isImmersive: true
                 )
             } else {
@@ -877,33 +754,35 @@ struct ListeningMode {
     }
 }
 
-/// Seletor Espacial | Estéreo: mostra qual está valendo (o botão antigo mostrava só um nome
-/// e não dava para saber se era o estado ou a ação).
+/// Alterna entre Áudio Espacial e estéreo na faixa atual. Só ícones: mostra as duas opções e qual
+/// está ligada sem parecer o "Capa | Palco" de baixo, que troca a tela e não o som.
 struct SpatialModePicker: View {
     @Environment(AudioPlayerManager.self) private var player
-    var tint: Color? = nil
 
     /// Disponível em qualquer faixa multicanal ou Dolby Atmos — inclusive quando o mixer
-    /// suspendeu o espacial em Atmos/E-AC-3 (tocar em "Espacial" limpa as edições por canal
+    /// suspendeu o espacial em Atmos/E-AC-3 (escolher "Espacial" limpa as edições por canal
     /// e religa o Atmos/Espacial). Não exige `isSpatialAudioEnabled`: nos alto-falantes do
     /// iPhone e em vários fones o iOS reporta falso mesmo aplicando a espacialização do `AVPlayerItem`.
     static func isAvailable(info: AudioStreamInfo, player: AudioPlayerManager) -> Bool {
         info.isMultichannelOrAtmos
     }
 
-    private var selection: Binding<Bool> {
-        Binding(
-            get: { player.spatialAllowed },
-            set: { wantSpatial in
-                if wantSpatial != player.spatialAllowed { player.toggleSpatialAB() }
-            }
-        )
-    }
-
     var body: some View {
-        GlassSegmented(options: [(true, "Espacial"), (false, "Estéreo")], selection: selection, tint: tint)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Comparar Áudio Espacial e estéreo")
+        Picker("Modo de escuta", selection: Binding(
+            get: { player.spatialAllowed },
+            set: { if $0 != player.spatialAllowed { player.toggleSpatialAB() } }
+        )) {
+            Image(systemName: "person.wave.2.fill")
+                .accessibilityLabel("Espacial")
+                .tag(true)
+            Image(systemName: "speaker.wave.2.fill")
+                .accessibilityLabel("Estéreo")
+                .tag(false)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 112)
+        .sensoryFeedback(.selection, trigger: player.spatialAllowed)
     }
 }
 

@@ -2,139 +2,118 @@ import SwiftUI
 
 /// Ajustes no jeito do app Ajustes do iOS: linhas curtas com ícone colorido e o que é
 /// técnico (Client ID, diagnóstico, números do armazenamento) em telas próprias.
+/// Aberto pela engrenagem no topo da Biblioteca (usa a navegação dela).
 struct SettingsView: View {
     @Environment(GoogleAuthService.self) private var auth
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
-    @AppStorage(AppAccent.storageKey) private var accentRaw = AppAccent.system.rawValue
-    @AppStorage(PlayerBackgroundStyle.storageKey) private var playerBackgroundRaw = PlayerBackgroundStyle.blur.rawValue
-    @AppStorage("nowPlaying.albumColors") private var playerAlbumColors = true
     @AppStorage("libraryShowFileNames") private var showFileNames = false
+    @AppStorage(ArtworkBlurBackground.softKey) private var softPlayerBackground = false
 
     var body: some View {
         @Bindable var player = player
-        NavigationStack {
-            List {
-                // MARK: Aparência
-                Section {
-                    Picker("Aparência", selection: $appThemeRaw) {
-                        Text("Automático").tag(AppTheme.system.rawValue)
-                        Text("Claro").tag(AppTheme.light.rawValue)
-                        Text("Escuro").tag(AppTheme.dark.rawValue)
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+        List {
+            // MARK: Aparência
+            Section {
+                Picker("Aparência", selection: $appThemeRaw) {
+                    Text("Automático").tag(AppTheme.system.rawValue)
+                    Text("Claro").tag(AppTheme.light.rawValue)
+                    Text("Escuro").tag(AppTheme.dark.rawValue)
                 }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
 
-                Section {
-                    AccentSwatchPicker(selection: $accentRaw)
-                } header: {
-                    Text("Cor de destaque")
-                } footer: {
-                    Text("Vale para o app inteiro. A cor de cada disco fica só no player, em “Cores do álbum” logo abaixo.")
+            Section {
+                Toggle(isOn: $softPlayerBackground) {
+                    SettingsRow(title: "Fundo do player mais leve", icon: "circle.lefthalf.filled", color: .purple)
                 }
+            } footer: {
+                Text("Mantém as cores da capa desfocada, com menos preto por cima.")
+            }
 
-                // MARK: Tocando agora
-                Section {
-                    Picker(selection: $playerBackgroundRaw) {
-                        ForEach(PlayerBackgroundStyle.allCases) { style in
-                            Text(style.label).tag(style.rawValue)
-                        }
-                    } label: {
-                        SettingsRow(title: "Fundo", icon: "photo.fill", color: .indigo)
-                    }
-
-                    Toggle(isOn: $playerAlbumColors) {
-                        SettingsRow(title: "Cores do álbum", icon: "paintpalette.fill", color: .pink)
-                    }
-                } header: {
-                    Text("Tocando agora")
-                } footer: {
-                    Text("Com “Cores do álbum”, o player (barra de progresso, botões ativos, fila e brilho da capa) usa a cor de cada disco. O resto do app fica na cor de destaque.")
+            // MARK: Som
+            Section {
+                Toggle(isOn: $player.gaplessEnabled) {
+                    SettingsRow(title: "Sem pausa entre faixas", icon: "arrow.right.to.line", color: .indigo)
                 }
-
-                // MARK: Som
-                Section {
-                    Toggle(isOn: $player.gaplessEnabled) {
-                        SettingsRow(title: "Sem pausa entre faixas", icon: "arrow.right.to.line", color: .indigo)
-                    }
-                    Toggle(isOn: $player.keepMixerBetweenTracks) {
-                        SettingsRow(title: "Manter mixer entre faixas", icon: "slider.vertical.3", color: .orange)
-                    }
-                    Toggle(isOn: $player.soloMakeupEnabled) {
-                        SettingsRow(title: "Compensar canal isolado", icon: "speaker.wave.3.fill", color: .red)
-                    }
-                    NavigationLink {
-                        AudioDiagnosticsView()
-                    } label: {
-                        SettingsRow(
-                            title: "Diagnóstico de áudio",
-                            icon: "waveform.path.ecg",
-                            color: .teal,
-                            value: player.streamInfo.outputPortName.isEmpty ? nil : player.streamInfo.outputPortName
-                        )
-                    }
-                } header: {
-                    Text("Som")
-                } footer: {
-                    Text("Sem pausa: a próxima música emenda direto, sem silêncio (álbuns ao vivo, discos contínuos). Vale para músicas no iPhone, com o mixer sem edição.\n\nCanal isolado: quando só um canal fica tocando, aumenta 6 dB com limitador suave para não distorcer.")
+                Toggle(isOn: $player.keepMixerBetweenTracks) {
+                    SettingsRow(title: "Manter mixer entre faixas", icon: "slider.vertical.3", color: .orange)
                 }
-
-                // MARK: Biblioteca
-                Section("Biblioteca") {
-                    Toggle(isOn: $showFileNames) {
-                        SettingsRow(title: "Mostrar nome dos arquivos", icon: "doc.text.fill", color: .gray)
-                    }
-                    NavigationLink {
-                        LibraryOrganizerView()
-                    } label: {
-                        SettingsRow(title: "Organizar biblioteca", icon: "square.stack.3d.down.right.fill", color: .purple)
-                    }
-                    NavigationLink {
-                        HiddenTracksView()
-                    } label: {
-                        SettingsRow(
-                            title: "Músicas ocultas",
-                            icon: "eye.slash.fill",
-                            color: .gray,
-                            value: offline.hiddenTrackIDs.isEmpty ? nil : "\(offline.hiddenTrackIDs.count)"
-                        )
-                    }
-                    NavigationLink {
-                        StorageSettingsView()
-                    } label: {
-                        SettingsRow(title: "Armazenamento", icon: "internaldrive.fill", color: .green, value: offline.formattedTotalStorage)
-                    }
+                Toggle(isOn: $player.soloMakeupEnabled) {
+                    SettingsRow(title: "Compensar canal isolado", icon: "speaker.wave.3.fill", color: .red)
                 }
-
-                // MARK: Fontes
-                Section("Fontes") {
-                    NavigationLink {
-                        GoogleDriveSettingsView()
-                    } label: {
-                        SettingsRow(
-                            title: "Google Drive",
-                            icon: "externaldrive.fill.badge.icloud",
-                            color: .blue,
-                            value: auth.isSignedIn ? "Conectado" : "Desconectado"
-                        )
-                    }
-                    NavigationLink {
-                        WiFiUploadSheet()
-                    } label: {
-                        SettingsRow(title: "Enviar do computador", icon: "laptopcomputer.and.iphone", color: .cyan)
-                    }
+                NavigationLink {
+                    AudioDiagnosticsView()
+                } label: {
+                    SettingsRow(
+                        title: "Diagnóstico de áudio",
+                        icon: "waveform.path.ecg",
+                        color: .teal,
+                        value: player.streamInfo.outputPortName.isEmpty ? nil : player.streamInfo.outputPortName
+                    )
                 }
+            } header: {
+                Text("Som")
+            } footer: {
+                Text("Sem pausa: a próxima música emenda direto, sem silêncio (álbuns ao vivo, discos contínuos). Vale para músicas no iPhone, com o mixer sem edição.\n\nCanal isolado: quando só um canal fica tocando, aumenta 6 dB com limitador suave para não distorcer.")
+            }
 
-                // MARK: Sobre
-                Section {
-                    LabeledContent("Versão", value: Self.versionText)
+            // MARK: Biblioteca
+            Section("Biblioteca") {
+                Toggle(isOn: $showFileNames) {
+                    SettingsRow(title: "Mostrar nome dos arquivos", icon: "doc.text.fill", color: .gray)
+                }
+                NavigationLink {
+                    LibraryOrganizerView()
+                } label: {
+                    SettingsRow(title: "Organizar biblioteca", icon: "square.stack.3d.down.right.fill", color: .purple)
+                }
+                NavigationLink {
+                    HiddenTracksView()
+                } label: {
+                    SettingsRow(
+                        title: "Músicas ocultas",
+                        icon: "eye.slash.fill",
+                        color: .gray,
+                        value: offline.hiddenTrackIDs.isEmpty ? nil : "\(offline.hiddenTrackIDs.count)"
+                    )
+                }
+                NavigationLink {
+                    StorageSettingsView()
+                } label: {
+                    SettingsRow(title: "Armazenamento", icon: "internaldrive.fill", color: .green, value: offline.formattedTotalStorage)
                 }
             }
-            .navigationTitle("Ajustes")
+
+            // MARK: Fontes
+            Section("Fontes") {
+                NavigationLink {
+                    GoogleDriveSettingsView()
+                } label: {
+                    SettingsRow(
+                        title: "Google Drive",
+                        icon: "externaldrive.fill.badge.icloud",
+                        color: .blue,
+                        value: auth.isSignedIn ? "Conectado" : "Desconectado"
+                    )
+                }
+                NavigationLink {
+                    WiFiUploadSheet()
+                } label: {
+                    SettingsRow(title: "Enviar do computador", icon: "laptopcomputer.and.iphone", color: .cyan)
+                }
+            }
+
+            // MARK: Sobre
+            Section {
+                LabeledContent("Versão", value: Self.versionText)
+            }
         }
+        .navigationTitle("Ajustes")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private static var versionText: String {

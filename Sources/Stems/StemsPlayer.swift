@@ -3,18 +3,13 @@ import Foundation
 import Observation
 import UIKit
 
-extension Notification.Name {
-    /// O player de stems vai tocar: o player principal e o 7.1.4 pausam.
-    static let stemsWillPlay = Notification.Name("Octo.stemsWillPlay")
-}
-
 /// Player das músicas em stems. Separado do AudioPlayerManager (como o do 7.1.4): lá cada
 /// item tem uma faixa de áudio e o tap do Palco; aqui o arquivo tem uma faixa por stem, todas
 /// postas numa AVMutableComposition e tocadas juntas, com o volume de cada uma no AVAudioMix.
 /// Assim a sincronia é a do próprio arquivo e avançar/voltar não desalinha nada.
 @MainActor
 @Observable
-final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     /// Pacote atômico de tudo que pertence a uma música em stems pronta para tocar.
     struct LoadedStems {
         let track: StemsTrack
@@ -115,12 +110,17 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     let clock = PlaybackClock()
 
-    @ObservationIgnored weak var mainPlayer: AudioPlayerManager?
+    /// Player principal: dá acesso ao `router` (quem tem a vez) e à sessão de áudio.
+    @ObservationIgnored weak var mainPlayer: AudioPlayerManager? {
+        didSet { mainPlayer?.router.register(self) }
+    }
     @ObservationIgnored weak var offline: OfflineManager?
 
     @ObservationIgnored private var queue: [StemsTrack] = []
     @ObservationIgnored private var index = 0
-    @ObservationIgnored private var artwork: UIImage?
+    /// Capa da faixa aberta: a mesma na tela cheia, no mini player e na tela bloqueada.
+    var artwork: UIImage? { cover.image }
+    @ObservationIgnored private let cover = StudioArtwork()
     @ObservationIgnored nonisolated(unsafe) private var player: AVPlayer
     @ObservationIgnored private let sessionCoordinator: AudioSessionCoordinator
     @ObservationIgnored nonisolated(unsafe) private var loadTask: Task<Void, Never>?
@@ -468,7 +468,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
             cancelLoad()
             clearLoadedPlayback()
             loadState = .idle
-            artwork = nil
+            cover.clear()
             isFrontmost = false
             clearNowPlayingIfOwned()
             sessionCoordinator.relinquishOwnership(for: self)
@@ -486,7 +486,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         } else {
             clearLoadedPlayback()
             loadState = .idle
-            artwork = nil
+            cover.clear()
             isFrontmost = false
         }
         queue.removeAll()
@@ -667,7 +667,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         loaded.item.audioMix = audioMix
     }
 
-    // MARK: - RemoteCommandTarget
+    // MARK: - PlaybackEngine (tela bloqueada, via PlaybackRouter)
 
     func remotePlay() {
         guard case .ready = loadState else { return }
@@ -751,7 +751,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         if let resumeAt, resumeAt > 0 {
             clock.update(resumeAt)
         }
-        artwork = offline?.artworkImage(for: track.item.artworkFilename)
+        cover.load(track.item.artworkFilename, from: offline) { [weak self] in self?.updateNowPlaying() }
         loadState = .loading(track)
         loadTask = Task { [weak self] in
             await self?.performLoad(track, autoplay: autoplay, resumeAt: resumeAt)
@@ -922,8 +922,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     /// Este player assume: os outros pausam e a tela bloqueada passa a comandar aqui.
     private func takeOverPlayback() {
-        NotificationCenter.default.post(name: .stemsWillPlay, object: nil)
-        mainPlayer?.remoteOverride = self
+        mainPlayer?.router.activate(self)
         isFrontmost = true
         sessionCoordinator.setActiveOwner(self)
         if let mainPlayer {
@@ -966,7 +965,16 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
     }
 
     private func handleItemFailure(_ item: AVPlayerItem, message: String?) {
-        guard item === player.currentItem, let track = current else { return }
+        // O AVPlayer descarta sozinho o item que falha (currentItem vira nil), então comparar só
+        // com `player.currentItem` ignorava a falha e deixava o Now Playing preso em "tocando".
+        // Também vale o item que acabamos de carregar (`loadState`).
+        let isLoadedItem: Bool
+        if case .ready(let loaded) = loadState {
+            isLoadedItem = loaded.item === item
+        } else {
+            isLoadedItem = false
+        }
+        guard item === player.currentItem || isLoadedItem, let track = current else { return }
         let resolvedMessage: String
         if let message, !message.isEmpty {
             resolvedMessage = message
@@ -994,7 +1002,9 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         }
     }
 
-    private func handleExternalPlayerWillPlay() {
+    /// Outro player do app vai tocar: cancela carregamento em andamento, pausa e devolve
+    /// a tela bloqueada.
+    func yieldPlayback() {
         let wasLoading = isLoading
         resumeAfterInterruption = false
         reloadingAfterReset = false
@@ -1003,7 +1013,7 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
         if wasLoading {
             clearLoadedPlayback()
             loadState = .idle
-            artwork = nil
+            cover.clear()
         } else if isPlaying {
             pause()
         }
@@ -1123,14 +1133,6 @@ final class StemsPlayer: RemoteCommandTarget, AudioSessionLifecycleParticipant, 
 
     private func observe() {
         let center = NotificationCenter.default
-        // Outro player vai tocar: cancela carregamento em andamento, pausa e devolve a tela bloqueada.
-        for name in [Notification.Name.mainPlayerWillPlay, .surround714WillPlay] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.handleExternalPlayerWillPlay()
-                }
-            })
-        }
         observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 // Se o app for para segundo plano no meio de um arrasto, grava a mistura pendente.
@@ -1155,6 +1157,22 @@ struct StemsMix: Codable, Equatable {
     var stemGains: [String: Float] = [:]
 
     var isEmpty: Bool { muted.isEmpty && solo == nil && groupGains.isEmpty && stemGains.isEmpty }
+
+    /// O que mudou, em até duas palavras, para a lista do Estúdio (nil = como veio).
+    var shortSummary: String? {
+        if let solo { return "Só \(Self.shortName(solo))" }
+        if muted.count == 1, let group = muted.first { return "Sem \(Self.shortName(group))" }
+        return isEmpty ? nil : "Editada"
+    }
+
+    private static func shortName(_ group: String) -> String {
+        switch group {
+        case "Voz principal": return "voz"
+        case "Teclados e synth": return "teclados"
+        case "Cordas e sopros": return "cordas"
+        default: return group.lowercased()
+        }
+    }
 
     /// Remove referências a grupos ausentes no manifesto atual para que um solo órfão
     /// não silencie a música inteira ao carregar.

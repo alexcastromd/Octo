@@ -11,6 +11,10 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
   (ou manualmente via `gh workflow run build-ipa.yml --ref main`).
 - Erros de compilação: `gh run view <id> --log-failed | grep "error:"`.
 - O IPA sai no artefato `Octo-<versão>-<commit>-iOS-IPA` (`Octo-<versão>-<commit>.ipa`) e é instalado por Sideloadly/SideStore (conta grátis).
+- Testes ("Xcode Tests", `tests.yml`, só manual): `Tests/Logica` roda no Mac com `swift test`, sem simulador
+  (arquivo novo de `Sources/` testado ali precisa entrar no `Package.swift`); `Tests/Player` precisa do
+  simulador e só roda marcando a opção. Preferir `Tests/Logica`; nada de `sleep` fixo nem teste de desempenho.
+  Exceção: `Tests/Desempenho` só mede tempos (sem reprovar) e só roda com a opção `desempenho`.
 - Projeto gerado pelo XcodeGen (`project.yml`): arquivo novo em `Sources/` entra sozinho.
 
 ## Código
@@ -21,3 +25,9 @@ Google Drive e importação pelo Compartilhar/AirDrop/Wi-Fi. Nome no iPhone: **O
 - Cor por álbum: `ArtworkTint.color(from:)` (cor marcante da capa) e `ArtworkTint.readable(_:dark:)`
   (versão legível para ícones/textos). Personalização em `Sources/Views/AppAppearance.swift`.
 - Pendências e ideias: `docs/PLANOS.md`.
+
+## Design (referência visual para agentes)
+
+- Antes de mexer em UI, consulte `docs/design/DESIGN.md` e `docs/design/tokens.json` (cores, Liquid Glass, navegação, tipografia e componentes) e, quando presentes localmente, `docs/design/screenshots/` (PNGs Light/Dark) e `docs/design/hierarchy/` (`debugDescription`).
+- Para atualizar as capturas locais a partir do último run do workflow `Design & Screenshots` sem subir imagens para o Git: `./tools/sync-design.sh` (pastas ignoradas em `.git/info/exclude`).
+- Para regenerar os tokens estáticos após mudar cores, estilos ou telas: `python3 tools/extract-design.py`.

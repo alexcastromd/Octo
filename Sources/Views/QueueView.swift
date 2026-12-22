@@ -5,17 +5,6 @@ import SwiftUI
 struct QueueView: View {
     @Environment(AudioPlayerManager.self) private var player
     @Environment(OfflineManager.self) private var offline
-    @Environment(\.colorScheme) private var colorScheme
-    /// Cor da capa que está tocando: fundo da fila e destaques acompanham o álbum.
-    @AppStorage("nowPlaying.albumColors") private var albumColors = true
-
-    private var tint: Color? {
-        albumColors ? player.currentArtworkTint.map { ArtworkTint.stableSRGB(Color($0)) } : nil
-    }
-
-    private var accent: Color {
-        ArtworkTint.readable(tint, dark: colorScheme == .dark) ?? Color.accentColor
-    }
 
     var body: some View {
         Group {
@@ -27,7 +16,7 @@ struct QueueView: View {
                             artwork: player.currentArtwork,
                             isCurrent: true,
                             isPlaying: player.isPlaying,
-                            accent: accent
+                            accent: .primary
                         )
                     }
                 }
@@ -49,7 +38,7 @@ struct QueueView: View {
                                     artwork: nil,
                                     isCurrent: false,
                                     isPlaying: false,
-                                    accent: accent
+                                    accent: .primary
                                 )
                             }
                             .buttonStyle(.plain)
@@ -77,7 +66,9 @@ struct QueueView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(ArtworkTintBackground(tint: tint))
+            .background {
+                ArtworkBlurBackground(artwork: player.currentArtwork)
+            }
             .navigationTitle("Fila")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -86,7 +77,7 @@ struct QueueView: View {
                         player.toggleShuffle()
                     } label: {
                         Image(systemName: "shuffle")
-                            .foregroundStyle(player.isShuffled ? accent : .primary)
+                            .foregroundStyle(player.isShuffled ? .primary : .secondary)
                     }
                     .accessibilityLabel("Aleatório")
                     .accessibilityValue(player.isShuffled ? "Ligado" : "Desligado")
@@ -95,7 +86,7 @@ struct QueueView: View {
                         player.cycleRepeatMode()
                     } label: {
                         Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                            .foregroundStyle(player.repeatMode == .off ? .primary : accent)
+                            .foregroundStyle(player.repeatMode == .off ? .secondary : .primary)
                     }
                     .accessibilityLabel("Repetir")
                 }

@@ -19,15 +19,25 @@ enum NowPlayingCenterHelper {
         elapsed: Double,
         duration: Double?,
         isPlaying: Bool,
-        artwork: UIImage?
+        artwork: UIImage?,
+        queueIndex: Int? = nil,
+        queueCount: Int? = nil
     ) -> [String: Any] {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyArtist: artist,
             MPMediaItemPropertyAlbumTitle: album,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            // Sem isto o sistema não sabe se é música ou vídeo, nem a velocidade "normal".
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0
         ]
+        // "Faixa 3 de 12" no CarPlay e em alguns acessórios.
+        if let queueIndex, let queueCount, queueCount > 0 {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = queueIndex
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queueCount
+        }
         if let duration {
             info[MPMediaItemPropertyPlaybackDuration] = duration
         }
@@ -46,6 +56,8 @@ enum NowPlayingCenterHelper {
         duration: Double?,
         isPlaying: Bool,
         artwork: UIImage?,
+        queueIndex: Int? = nil,
+        queueCount: Int? = nil,
         center: MPNowPlayingInfoCenter = .default()
     ) {
         center.nowPlayingInfo = makeInfo(
@@ -55,14 +67,16 @@ enum NowPlayingCenterHelper {
             elapsed: elapsed,
             duration: duration,
             isPlaying: isPlaying,
-            artwork: artwork
+            artwork: artwork,
+            queueIndex: queueIndex,
+            queueCount: queueCount
         )
         center.playbackState = isPlaying ? .playing : .paused
     }
 
     /// Limpa o `MPNowPlayingInfoCenter` e devolve `remoteOverride` quando `owner` ainda comanda a tela bloqueada.
     static func clearIfOwned(
-        by owner: RemoteCommandTarget,
+        by owner: any PlaybackEngine,
         mainPlayer: AudioPlayerManager?,
         center: MPNowPlayingInfoCenter = .default()
     ) {
