@@ -29,6 +29,7 @@ let package = Package(
                 "Services/SavedChannelMix.swift",
                 "Stems/StemsLibrary.swift",
                 "Stems/StemsManifest.swift",
+                "Stems/StemsMix.swift",
                 "Surround714/Merged714Reader.swift",
                 "Surround714/Surround714Pair.swift"
             ]

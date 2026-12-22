@@ -147,4 +147,30 @@ final class MixerTests: XCTestCase {
             StemsManifest.fallback(audioTrackCount: 2)
         )
     }
+
+    func testLeavingStemSoloKeepsGroupsThatWereOff() {
+        var mix = StemsMix(muted: ["Bateria", "Baixo"], solo: "Voz principal")
+        mix.toggle("Guitarras")
+        XCTAssertNil(mix.solo)
+        XCTAssertEqual(mix.muted, ["Bateria", "Baixo"])
+        mix.toggle("Bateria")
+        XCTAssertEqual(mix.muted, ["Baixo"])
+    }
+
+    func testStemLevelSummaryShowsGroupAndStemVolumes() {
+        func stem(_ name: String, _ track: Int) -> StemsManifest.Stem {
+            .init(id: name, nome: name, faixa: track, db: nil)
+        }
+        let strings = StemsManifest.Group(nome: "Cordas e sopros", stems: [stem("Cordas", 0)])
+        let keys = StemsManifest.Group(nome: "Teclados e synth", stems: [stem("Piano", 1), stem("Teclado", 2)])
+        var mix = StemsMix()
+        XCTAssertNil(mix.levelSummary(for: strings))
+        mix.stemGains = ["Cordas": 0.8, "Teclado": 0.02]
+        XCTAssertEqual(mix.levelSummary(for: strings), "80%", "grupo de um stem só mostra o volume do stem")
+        XCTAssertEqual(mix.levelSummary(for: keys), "Teclado 2%")
+        mix.groupGains = ["Teclados e synth": 0.45]
+        XCTAssertEqual(mix.levelSummary(for: keys), "45% · Teclado 2%")
+        mix.stemGains["Piano"] = 0.5
+        XCTAssertEqual(mix.levelSummary(for: keys), "45% · 2 stems alterados")
+    }
 }

@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-21T22:58:40+00:00`
+- **Gerado em:** `2026-12-22T01:18:12+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -66,8 +66,8 @@ Cor personalizada padrão: `—`.
 | `.footnote` | 15 |
 | `.caption.weight(.semibold)` | 12 |
 | `.subheadline.weight(.semibold)` | 12 |
-| `.subheadline` | 10 |
-| `.headline` | 9 |
+| `.subheadline` | 11 |
+| `.headline` | 10 |
 | `.caption2.weight(.bold)` | 7 |
 | `.body.weight(.medium)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
@@ -84,8 +84,8 @@ Cor personalizada padrão: `—`.
 | `.caption2.weight(.medium)` | 3 |
 | `.caption.monospacedDigit()` | 2 |
 | `.title` | 2 |
-| `.system(size: 14, weight: .semibold)` | 2 |
 | `.caption.weight(.bold)` | 2 |
+| `.footnote.monospaced()` | 2 |
 
 Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **103** (lista completa em `tokens.json`).
 
@@ -108,9 +108,9 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `MiniPlayerPlacementReader` | ViewModifier | `Sources/Views/ContentView.swift:226` | Avisa se o mini player está recolhido. Só views dentro do acessório recebem essa informação. |
 | `PlayerAccessoryBar` | View | `Sources/Views/ContentView.swift:237` | Layout compartilhado dos três mini players no acessório da barra de abas do iOS 26. |
 | `Surround714MiniBar` | View | `Sources/Views/ContentView.swift:320` | Mini player da área 7.1.4 (mesmo visual do principal). |
-| `StemsMiniBar` | View | `Sources/Views/ContentView.swift:345` | Mini player das músicas em stems (mesmo visual do principal). |
-| `MiniPlayerBar` | View | `Sources/Views/ContentView.swift:371` | — |
-| `PlayerTabAccessoryModifier` | ViewModifier | `Sources/Views/ContentView.swift:406` | Compatibilidade iOS 26.0 / 26.1 para ocultar o acessório inferior quando não há faixa ativa. |
+| `StemsMiniBar` | View | `Sources/Views/ContentView.swift:344` | Mini player das músicas em stems (mesmo visual do principal). |
+| `MiniPlayerBar` | View | `Sources/Views/ContentView.swift:369` | — |
+| `PlayerTabAccessoryModifier` | ViewModifier | `Sources/Views/ContentView.swift:404` | Compatibilidade iOS 26.0 / 26.1 para ocultar o acessório inferior quando não há faixa ativa. |
 | `DriveBrowserView` | View | `Sources/Views/DriveBrowserView.swift:8` | Aba Fontes. Cada pasta do Drive é uma tela empurrada de verdade no `NavigationStack`: |
 | `DriveFolderView` | View | `Sources/Views/DriveBrowserView.swift:26` | Uma pasta do Drive (ou a raiz da aba, com as fontes no topo). |
 | `DriveFolderDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:593` | Resumo da pasta: quantas já estão no iPhone e quantas estão sendo baixadas. |
@@ -118,11 +118,11 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:649` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
 | `ImportNoticeBanner` | View | `Sources/Views/ImportNoticeBanner.swift:6` | Aviso no topo depois de abrir uma música no Octo (Compartilhar, AirDrop, Arquivos, "+"): |
 | `LibraryTrackRow` | View | `Sources/Views/LibraryExtraViews.swift:4` | Linha simples de faixa (capa, título, subtítulo e selo de canais). |
-| `VersionsListView` | View | `Sources/Views/LibraryExtraViews.swift:42` | Faixas sem álbum juntas pelo nome da música. |
-| `VersionDetailView` | View | `Sources/Views/LibraryExtraViews.swift:118` | Todas as versões de uma música: rótulo curto em cima, arquivo embaixo. |
-| `VersionPickerView` | View | `Sources/Views/LibraryExtraViews.swift:258` | Escolhe à mão o grupo de "Minhas versões" de uma ou mais faixas. |
-| `VersionGroupComposerView` | View | `Sources/Views/LibraryExtraViews.swift:351` | Cria uma música em "Minhas versões" escolhendo as faixas (ou adiciona a uma que já existe). |
-| `LibrarySearchView` | View | `Sources/Views/LibraryExtraViews.swift:508` | Aba de busca (no iOS 26 vira a lupa de vidro ao lado da barra de abas). |
+| `VersionsListView` | View | `Sources/Views/LibraryExtraViews.swift:41` | Faixas sem álbum juntas pelo nome da música. |
+| `VersionDetailView` | View | `Sources/Views/LibraryExtraViews.swift:117` | Todas as versões de uma música: rótulo curto em cima, arquivo embaixo. |
+| `VersionPickerView` | View | `Sources/Views/LibraryExtraViews.swift:257` | Escolhe à mão o grupo de "Minhas versões" de uma ou mais faixas. |
+| `VersionGroupComposerView` | View | `Sources/Views/LibraryExtraViews.swift:350` | Cria uma música em "Minhas versões" escolhendo as faixas (ou adiciona a uma que já existe). |
+| `LibrarySearchView` | View | `Sources/Views/LibraryExtraViews.swift:507` | Aba de busca (no iOS 26 vira a lupa de vidro ao lado da barra de abas). |
 | `LibraryOrganizerView` | View | `Sources/Views/LibraryOrganizerView.swift:4` | "Organizar biblioteca": músicas repetidas e metades de pares 7.1.4 sem o outro arquivo. |
 | `LinkedFoldersSection` | View | `Sources/Views/LinkedFoldersView.swift:5` | Seção da aba Fontes: pastas do iCloud Drive (ou de outro app do Arquivos) vinculadas. |
 | `LinkedFolderBrowserView` | View | `Sources/Views/LinkedFoldersView.swift:91` | Conteúdo de uma pasta vinculada: subpastas, faixas (com o que já foi importado) e |
@@ -192,10 +192,10 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:168` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:204` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |
 | `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:8` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
-| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:127` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
-| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:160` | — |
-| `StemsLevelsSheet` | View | `Sources/Stems/StemsViews.swift:259` | Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…). |
-| `StemLevelRow` | View | `Sources/Stems/StemsViews.swift:321` | Linha de volume de um stem: ícone, nome e porcentagem em cima; slider nativo com |
+| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:118` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
+| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:156` | — |
+| `StemsLevelsPopover` | View | `Sources/Stems/StemsViews.swift:272` | Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…). |
+| `StemLevelRow` | View | `Sources/Stems/StemsViews.swift:327` | Linha de volume de um stem: ícone, nome e porcentagem em cima; slider nativo com |
 
 ## 7. Capturas e árvores de acessibilidade
 

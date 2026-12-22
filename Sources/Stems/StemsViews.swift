@@ -47,7 +47,7 @@ struct StemsPlayerView: View {
                 panelRaw = Panel.allCases[index].rawValue
             },
             alternatePanel: {
-                StemsGroupList { levelsGroup = $0 }
+                StemsGroupList(levelsGroup: $levelsGroup)
             },
             underStage: {
                 EmptyView()
@@ -102,16 +102,11 @@ struct StemsPlayerView: View {
         .onChange(of: player.isLoading) { _, isLoading in
             if isLoading { levelsGroup = nil }
         }
-        .sheet(item: $levelsGroup) { group in
-            StemsLevelsSheet(group: group)
-                .environment(player)
-                .preferredColorScheme(.dark)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
     }
 
     private var stemsDetail: String {
+        // Com algo desligado ou com volume alterado, avisa também com a Capa aberta.
+        if player.isReady && player.hasEdits { return "Editada" }
         let count = player.manifest?.grupos.count ?? 0
         return count > 0 ? "\(count) grupos" : ""
     }
@@ -119,9 +114,10 @@ struct StemsPlayerView: View {
 
 /// Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele
 /// (os mesmos gestos das caixas do Palco); o ícone de controles abre os níveis do grupo.
+/// Uma superfície só, com divisórias como nas listas do iOS (sem um cartão por linha).
 private struct StemsGroupList: View {
     @Environment(StemsPlayer.self) private var player
-    let onLevels: (StemsManifest.Group) -> Void
+    @Binding var levelsGroup: StemsManifest.Group?
 
     var body: some View {
         if player.isLoading {
@@ -133,8 +129,8 @@ private struct StemsGroupList: View {
                 ScrollView { rows(groups) }
                     .scrollIndicators(.hidden)
             }
-            .padding(6)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .disabled(!player.isReady)
         } else {
             Text("Nenhum stem carregado")
@@ -144,9 +140,14 @@ private struct StemsGroupList: View {
     }
 
     private func rows(_ groups: [StemsManifest.Group]) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 0) {
             ForEach(groups) { group in
-                StemsGroupRow(group: group) { onLevels(group) }
+                StemsGroupRow(group: group, levelsGroup: $levelsGroup)
+                    .overlay(alignment: .top) {
+                        if group.id != groups.first?.id {
+                            Divider().padding(.leading, 50) // alinhada ao nome, depois do ícone
+                        }
+                    }
             }
         }
     }
@@ -155,12 +156,25 @@ private struct StemsGroupList: View {
 private struct StemsGroupRow: View {
     @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
-    let onLevels: () -> Void
+    @Binding var levelsGroup: StemsManifest.Group?
+
+    private var showsLevels: Binding<Bool> {
+        Binding(
+            get: { levelsGroup?.id == group.id },
+            set: { isShown in
+                if isShown {
+                    levelsGroup = group
+                } else if levelsGroup?.id == group.id {
+                    levelsGroup = nil
+                }
+            }
+        )
+    }
 
     var body: some View {
         let isOn = player.isGroupOn(group)
         let isSolo = player.mix.solo == group.nome
-        let gain = player.groupGain(group)
+        let levels = player.mix.levelSummary(for: group)
         HStack(spacing: 4) {
             HStack(spacing: 12) {
                 Image(systemName: StemsGroupRow.symbol(for: group.nome))
@@ -172,19 +186,15 @@ private struct StemsGroupRow: View {
                         .font(.body.weight(isSolo ? .bold : .semibold))
                         .foregroundStyle(isOn ? Color.primary : Color.secondary.opacity(0.7))
                         .lineLimit(1)
-                    // Só quando o nível do grupo não está em 100%: mostra quanto está.
-                    if gain < 0.995 {
-                        Text("\(Int((gain * 100).rounded()))%")
+                    // Só quando algum volume (do grupo ou de um stem) não está em 100%.
+                    if let levels {
+                        Text(levels)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "waveform")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .symbolEffect(.variableColor.iterative, isActive: isOn && player.isPlaying)
-                    .opacity(isOn && player.isPlaying ? 1 : 0)
             }
             .padding(.leading, 14)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
@@ -204,7 +214,8 @@ private struct StemsGroupRow: View {
             )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(group.nome)
-            .accessibilityValue(isSolo ? "Só ele" : (isOn ? "Tocando" : "Desligado"))
+            .accessibilityValue([isSolo ? "Só ele" : (isOn ? "Ligado" : "Desligado"), levels]
+                .compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Toque para tirar ou colocar. Segure para ouvir só ele.")
             .accessibilityAction(named: "Ouvir só ele") {
@@ -212,7 +223,9 @@ private struct StemsGroupRow: View {
                 player.solo(group)
             }
 
-            Button(action: onLevels) {
+            Button {
+                levelsGroup = group
+            } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -222,12 +235,17 @@ private struct StemsGroupRow: View {
             .buttonStyle(.plain)
             .disabled(!player.isReady)
             .accessibilityLabel("Níveis de \(group.nome)")
+            // Popover do sistema: sai do próprio botão, já com o vidro e a animação do iOS, e fecha
+            // tocando fora. A lista, a música e o pause continuam à vista.
+            .popover(isPresented: showsLevels) {
+                StemsLevelsPopover(group: group)
+                    .environment(player)
+                    .preferredColorScheme(.dark)
+                    .presentationCompactAdaptation(.popover)
+            }
         }
         .disabled(!player.isReady)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(isSolo ? Color.white.opacity(0.22) : (isOn ? Color.primary.opacity(0.06) : Color.clear))
-        )
+        .background(isSolo ? Color.white.opacity(0.22) : Color.clear)
     }
 
     /// Ícone de cada grupo (monocromático, como o Palco: a cor fica com a capa).
@@ -249,65 +267,58 @@ private struct StemsGroupRow: View {
 // MARK: - Níveis dentro do grupo
 
 /// Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…).
-/// Uma linha por stem com controles nativos (List + Slider), como nos Ajustes do iOS:
-/// pílulas e blocos personalizados destoavam do resto do sistema.
-private struct StemsLevelsSheet: View {
+/// Só controles nativos (popover + Slider): o arraste é para os lados e não disputa com o
+/// gesto de puxar o player para baixo.
+private struct StemsLevelsPopover: View {
     @Environment(StemsPlayer.self) private var player
-    @Environment(\.dismiss) private var dismiss
     let group: StemsManifest.Group
 
     var body: some View {
-        NavigationStack {
-            List {
-                if group.stems.count > 1 {
-                    Section {
-                        StemLevelRow(
-                            title: "Grupo inteiro",
-                            symbol: "slider.horizontal.3",
-                            detail: nil,
-                            value: Double(player.groupGain(group)),
-                            set: { player.setGroupGain(Float($0), for: group, persist: false) },
-                            onCommit: { player.commitMix() }
-                        )
-                    } footer: {
-                        Text("Muda todos os stems do grupo juntos.")
-                    }
-                }
-                Section {
-                    ForEach(group.stems) { stem in
-                        StemLevelRow(
-                            title: stem.nome,
-                            symbol: StemLevelRow.symbol(forStem: stem.nome, group: group.nome),
-                            detail: stem.db.map { String(format: "%.0f dB", $0).replacingOccurrences(of: "-", with: "−") },
-                            value: Double(player.stemGain(stem)),
-                            set: { player.setStemGain(Float($0), for: stem, persist: false) },
-                            onCommit: { player.commitMix() }
-                        )
-                    }
-                } header: {
-                    if group.stems.count > 1 { Text("Stems") }
-                } footer: {
-                    if group.stems.contains(where: { $0.db != nil }) {
-                        Text("O dB é o volume médio do stem na música, para saber o que pesa mais.")
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle(group.nome)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // Fora de .cancellationAction para que Esc no teclado feche a folha sem zerar os níveis.
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Restaurar níveis", systemImage: "arrow.counterclockwise") {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(group.nome)
+                        .font(.headline)
+                    Spacer()
+                    // Só com algo alterado; invisível (e não ausente) para o painel não mudar de tamanho.
+                    let hasChanges = player.mix.levelSummary(for: group) != nil
+                    Button("Restaurar") {
                         withAnimation(.snappy) { player.resetLevels(of: group) }
                     }
+                    .font(.subheadline)
+                    .opacity(hasChanges ? 1 : 0)
+                    .disabled(!hasChanges)
+                    .accessibilityHidden(!hasChanges)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("OK") { dismiss() }
+                if group.stems.count > 1 {
+                    StemLevelRow(
+                        title: "Grupo inteiro",
+                        symbol: "slider.horizontal.3",
+                        detail: nil,
+                        value: Double(player.groupGain(group)),
+                        set: { player.setGroupGain(Float($0), for: group, persist: false) },
+                        onCommit: { player.commitMix() }
+                    )
+                    Divider()
+                }
+                ForEach(group.stems) { stem in
+                    StemLevelRow(
+                        title: stem.nome,
+                        symbol: StemLevelRow.symbol(forStem: stem.nome, group: group.nome),
+                        detail: stem.db.map { String(format: "%.0f dB", $0).replacingOccurrences(of: "-", with: "−") },
+                        value: Double(player.stemGain(stem)),
+                        set: { player.setStemGain(Float($0), for: stem, persist: false) },
+                        onCommit: { player.commitMix() }
+                    )
                 }
             }
-            .onDisappear { player.commitMix() }
+            .padding(20)
         }
+        // Tem a altura do conteúdo; só rola quando o grupo tem stems demais.
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 310)
+        .frame(maxHeight: 460)
+        .onDisappear { player.commitMix() }
     }
 }
 
@@ -330,7 +341,7 @@ private struct StemLevelRow: View {
                 Label(title, systemImage: symbol)
                 Spacer()
                 if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.tertiary)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
                 Text("\(percent)%")
                     .monospacedDigit()
