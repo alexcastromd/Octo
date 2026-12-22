@@ -71,9 +71,10 @@ final class LibraryTests: XCTestCase {
         fromDrive.userEdits = TrackEdits(title: "Novo", album: "Disco")
         var local = item("b [stems].m4a", id: "local-1", path: "Importadas/b [stems].m4a")
         local.isLocalImport = true
+        local.linkedDriveIDs = ["drive3"]
         let export = LibraryExport(
             tracks: [fromDrive, local],
-            driveFolders: [DriveSongFolder(id: "f", title: "Pasta", tracks: [item("a.flac", id: "drive1"), item("c.flac", id: "drive2")])],
+            driveFolders: [DriveSongFolder(id: "f", title: "Pasta", tracks: [item("a.flac", id: "drive1"), item("c.flac", id: "drive2"), item("b [stems].m4a", id: "drive3")])],
             hiddenIDs: ["local-1"], albumArtists: [:], versionNames: [:]
         )
         XCTAssertEqual(export.summary, .init(fromDrive: 1, imported: 1, onlyInDrive: 1))
@@ -82,6 +83,7 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(lines[1].hasPrefix("No iPhone;Google Drive;Música;a;\"A; \"\"B\"\"\";Disco;"))
         XCTAssertTrue(lines[1].contains(";título, álbum;"))
         XCTAssertTrue(lines[2].hasPrefix("No iPhone;Importada;Stems;"))
+        XCTAssertTrue(lines[2].hasSuffix(";drive3"))
         XCTAssertTrue(lines[3].hasPrefix("Só no Drive;Google Drive;Música;c;"))
         XCTAssertTrue(lines[3].hasSuffix(";drive2"))
         // Mesmo número de colunas em todas as linhas sem campo entre aspas.

@@ -27,7 +27,8 @@ struct LibraryExport: Sendable {
 
     /// Pasta e faixa do que está no Drive e ainda não foi baixado, sem repetir.
     private var onlyInDrive: [(folder: String, track: DriveItem)] {
-        var seen = Set(tracks.map(\.id))
+        // A que entrou por Wi-Fi/AirDrop e foi reconhecida no Drive também já está no iPhone.
+        var seen = Set(tracks.flatMap { [$0.id] + ($0.linkedDriveIDs ?? []) })
         return driveFolders.flatMap { folder in
             folder.tracks.filter { seen.insert($0.id).inserted }.map { (folder.title, $0) }
         }
@@ -95,7 +96,7 @@ struct LibraryExport: Sendable {
             Self.editedFields(t.userEdits),
             versionNames[t.id] ?? "",
             isLocal ? Self.yesNo(t.artworkFilename != nil) : "",
-            t.id.hasPrefix("local-") ? "" : t.id
+            ((t.id.hasPrefix("local-") ? [] : [t.id]) + (t.linkedDriveIDs ?? [])).joined(separator: ", ")
         ]
     }
 
