@@ -42,7 +42,6 @@ struct StudioAlbumSnapshot<Item> {
 /// Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca.
 struct StudioAlbumDetailView<Item: Identifiable>: View {
     @Environment(OfflineManager.self) private var offline
-    @Environment(\.colorScheme) private var colorScheme
     @State private var backdrop = AlbumPageBackdrop()
     let badge: StudioBadge.Style
     let liveAlbum: (OfflineManager) -> StudioAlbumSnapshot<Item>
@@ -59,14 +58,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
         List {
             Section {
                 VStack(spacing: 12) {
-                    ArtworkView(
-                        filename: album.artworkFilename,
-                        size: .full,
-                        cornerRadius: 12,
-                        symbolName: "square.stack.fill"
-                    )
-                    .frame(width: 250, height: 250)
-                    .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
+                    AlbumHeaderCover(backdrop: backdrop, filename: album.artworkFilename)
 
                     VStack(spacing: 4) {
                         Text(album.title)
@@ -80,25 +72,17 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                     }
                     .foregroundStyle(.primary)
 
-                    OctoGlassContainer(spacing: 12) {
-                        HStack(spacing: 12) {
-                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: .primary) {
-                                if let first = album.items.first { onPlay(first, album.items) }
-                            }
-                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: .primary) {
-                                let shuffled = album.items.shuffled()
-                                if let first = shuffled.first { onPlay(first, shuffled) }
-                            }
-                        }
+                    AlbumHeaderActions(isEmpty: album.items.isEmpty) {
+                        if let first = album.items.first { onPlay(first, album.items) }
+                    } onShuffle: {
+                        let shuffled = album.items.shuffled()
+                        if let first = shuffled.first { onPlay(first, shuffled) }
                     }
                     .padding(.top, 6)
-                    .disabled(album.items.isEmpty)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 4)
-                // Espaço para a cor sumir entre os botões e a primeira música.
-                .padding(.bottom, 44)
-                .albumPageHeader(backdrop, scheme: colorScheme)
+                .padding(.bottom, 20)
+                .albumPageHeader(backdrop)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -163,6 +147,8 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
         .scrollContentBackground(.hidden)
         .albumPageBackground(backdrop, filename: album.artworkFilename, offline: offline)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(backdrop.isHeaderAway ? album.title : "")
+        .albumBackButton(isHidden: !backdrop.isHeaderAway, allowsSwipe: true)
     }
 }
 

@@ -78,6 +78,22 @@ enum ArtworkTint {
         return UIColor(hue: h, saturation: min(1, s * 1.15 + 0.05), brightness: min(max(b, 0.38), 0.86), alpha: 1)
     }
 
+    /// Branco ou preto por cima da cor da capa, o que der para ler.
+    static func textScheme(over ui: UIColor) -> ColorScheme {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) < 0.3 ? .dark : .light
+    }
+
+    /// Versão viva da cor da capa, para o meio do degradê: uma cor escura (azul-marinho) indo direto
+    /// para o branco passa por cinza.
+    static func washColor(_ ui: UIColor) -> Color {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return Color(uiColor: UIColor(hue: h, saturation: min(s, 0.85), brightness: max(b, 0.88), alpha: 1))
+    }
+
     /// Cor da capa escurecida o bastante para texto branco por cima (matiz da capa, brilho até 42%).
     static func panelColor(_ ui: UIColor?) -> Color? {
         guard let ui else { return nil }

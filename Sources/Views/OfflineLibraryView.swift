@@ -593,7 +593,7 @@ struct OfflineLibraryView: View {
                 .aspectRatio(1, contentMode: .fit)
                 .matchedTransitionSource(id: album.id, in: albumZoom)
                 // O fundo da página já fica pronto: calculado durante o zoom, a tela era refeita no meio dele.
-                .task { _ = await offline.loadBackdropImage(for: album.artworkFilename) }
+                .task { _ = await offline.loadAlbumTint(for: album.artworkFilename) }
                 .overlay(alignment: .bottomTrailing) {
                     if let badge = OctoFormat.albumBadge(for: album) {
                         ArtworkFormatBadge(text: badge)
@@ -929,7 +929,6 @@ struct AlbumDetailView: View {
     @State private var confirmRemoveFromAlbum = false
     @AppStorage("libraryShowFileNames") private var showFileNames = false
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
 
     /// "Editar": escolher várias faixas e agir sobre elas de uma vez.
     @State private var isSelecting = false
@@ -962,14 +961,7 @@ struct AlbumDetailView: View {
         List {
             Section {
                 VStack(spacing: 12) {
-                    ArtworkView(
-                        filename: album.artworkFilename,
-                        size: .full,
-                        cornerRadius: 12,
-                        symbolName: "square.stack.fill"
-                    )
-                    .frame(width: 250, height: 250)
-                    .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
+                    AlbumHeaderCover(backdrop: backdrop, filename: album.artworkFilename, isSelecting: isSelecting)
 
                     VStack(spacing: 2) {
                         Text(album.title)
@@ -987,23 +979,19 @@ struct AlbumDetailView: View {
                     }
                     .foregroundStyle(.primary)
 
-                    OctoGlassContainer(spacing: 12) {
-                        HStack(spacing: 12) {
-                            AlbumHeaderButton("Reproduzir", icon: "play.fill", foreground: .primary) {
-                                Task { await player.playInOrder(list: album.tracks) }
-                            }
-                            AlbumHeaderButton("Aleatório", icon: "shuffle", foreground: .primary) {
-                                Task { await player.playShuffled(list: album.tracks) }
-                            }
-                        }
+                    AlbumHeaderActions(isEmpty: album.tracks.isEmpty) {
+                        Task { await player.playInOrder(list: album.tracks) }
+                    } onShuffle: {
+                        Task { await player.playShuffled(list: album.tracks) }
+                    } menuItems: {
+                        editMenuItems
                     }
                     .padding(.top, 6)
+                    .disabled(isSelecting)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 4)
-                // Espaço para a cor sumir entre os botões e a primeira música.
-                .padding(.bottom, 44)
-                .albumPageHeader(backdrop, scheme: colorScheme)
+                .padding(.bottom, 20)
+                .albumPageHeader(backdrop)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1106,8 +1094,8 @@ struct AlbumDetailView: View {
         .scrollContentBackground(.hidden)
         .albumPageBackground(backdrop, filename: album.artworkFilename, offline: offline)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationTitle(isSelecting ? selectionTitle : "")
-        .navigationBarBackButtonHidden(isSelecting)
+        .navigationTitle(isSelecting ? selectionTitle : (backdrop.isHeaderAway ? album.title : ""))
+        .albumBackButton(isHidden: isSelecting || !backdrop.isHeaderAway, allowsSwipe: !isSelecting)
         .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             if isSelecting {
@@ -1121,22 +1109,10 @@ struct AlbumDetailView: View {
                     Button("OK") { endSelection() }
                         .fontWeight(.semibold)
                 }
-            } else {
+            } else if backdrop.isHeaderAway {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            showAlbumEditor = true
-                        } label: {
-                            Label("Nome e capa do álbum…", systemImage: "square.and.pencil")
-                        }
-                    } label: {
+                    Menu { editMenuItems } label: {
                         Label("Mais", systemImage: "ellipsis")
-                    }
-                    .disabled(liveAlbum.tracks.isEmpty)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Editar") {
-                        withAnimation(.snappy) { isSelecting = true }
                     }
                     .disabled(liveAlbum.tracks.isEmpty)
                 }
@@ -1195,6 +1171,21 @@ struct AlbumDetailView: View {
             Text("Os arquivos continuam no iPhone e passam para Minhas versões. Para voltar, use Mudar álbum ou Restaurar informações do arquivo.")
         }
         .trackActionSheets($trackActions)
+    }
+
+    /// O mesmo menu no cabeçalho e, depois de rolar, na barra de cima.
+    @ViewBuilder
+    private var editMenuItems: some View {
+        Button {
+            withAnimation(.snappy) { isSelecting = true }
+        } label: {
+            Label("Selecionar músicas", systemImage: "checkmark.circle")
+        }
+        Button {
+            showAlbumEditor = true
+        } label: {
+            Label("Nome e capa do álbum…", systemImage: "square.and.pencil")
+        }
     }
 
     private var selectionTitle: String {

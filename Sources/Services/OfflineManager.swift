@@ -422,30 +422,31 @@ final class OfflineManager {
         artworkStore.imageSync(for: filename, size: size)
     }
 
-    /// Capa desfocada da página do álbum, se já foi preparada (sem ler o disco).
-    func cachedBackdropImage(for filename: String?) -> UIImage? {
+    /// Cor da página do álbum, se já foi calculada (sem ler o disco).
+    func cachedAlbumTint(for filename: String?) -> UIColor? {
         guard let filename, !filename.isEmpty else { return nil }
-        return backdropCache.object(forKey: filename as NSString)
+        return albumTintCache.object(forKey: filename as NSString)
     }
 
-    /// Prepara a capa desfocada a partir da miniatura, fora da thread da tela.
-    func loadBackdropImage(for filename: String?) async -> UIImage? {
+    /// Calcula a cor da capa a partir da miniatura, fora da thread da tela.
+    func loadAlbumTint(for filename: String?) async -> UIColor? {
         guard let filename, !filename.isEmpty else { return nil }
-        if let ready = cachedBackdropImage(for: filename) { return ready }
+        if let ready = cachedAlbumTint(for: filename) { return ready }
         guard let thumb = await loadArtworkImage(for: filename, size: .thumb) else { return nil }
-        guard let image = await ArtworkBackdrop.prepare(thumb).soft else { return nil }
-        backdropCache.setObject(image, forKey: filename as NSString)
-        return image
+        guard let tint = await Task.detached(priority: .userInitiated, operation: {
+            ArtworkTint.color(from: thumb)
+        }).value else { return nil }
+        albumTintCache.setObject(tint, forKey: filename as NSString)
+        return tint
     }
 
     /// Tira do cache todas as versões de uma capa apagada ou regravada.
     private func forgetArtwork(_ filename: String) {
         artworkStore.remove(filename: filename)
-        backdropCache.removeObject(forKey: filename as NSString)
+        albumTintCache.removeObject(forKey: filename as NSString)
     }
 
-    /// ~64 KB por capa (128 px).
-    @ObservationIgnored private let backdropCache = NSCache<NSString, UIImage>()
+    @ObservationIgnored private let albumTintCache = NSCache<NSString, UIColor>()
 
     // MARK: - File Path Resolution
 
@@ -1151,7 +1152,7 @@ final class OfflineManager {
         }
         try? fileManager.removeItem(at: artworkDir)
         artworkStore.removeAll()
-        backdropCache.removeAllObjects()
+        albumTintCache.removeAllObjects()
         rewrittenArtwork.removeAll()
         forgetTrackState(Set(downloadedTracks.map(\.id)))
         downloadedTracks.removeAll()

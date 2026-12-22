@@ -73,7 +73,7 @@ struct StudioShelf<AlbumPage: View>: View {
         .frame(width: coverSide, height: coverSide)
         .matchedTransitionSource(id: album.id, in: zoomNamespace)
         // O fundo da página do álbum já fica pronto antes de ela abrir.
-        .task { _ = await offline.loadBackdropImage(for: album.artworkFilename) }
+        .task { _ = await offline.loadAlbumTint(for: album.artworkFilename) }
         .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
     }
 }

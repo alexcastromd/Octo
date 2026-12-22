@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
     @AppStorage("libraryShowFileNames") private var showFileNames = false
     @AppStorage(ArtworkBlurBackground.softKey) private var softPlayerBackground = false
+    @AppStorage(AlbumPageBackdrop.edgeCoverKey) private var edgeCover = false
 
     var body: some View {
         @Bindable var player = player
@@ -32,6 +33,14 @@ struct SettingsView: View {
                 }
             } footer: {
                 Text("Mantém as cores da capa desfocada, com menos preto por cima.")
+            }
+
+            Section {
+                Toggle(isOn: $edgeCover) {
+                    SettingsRow(title: "Capa do álbum até a borda", icon: "photo.fill", color: .blue)
+                }
+            } footer: {
+                Text("A capa ocupa a largura da tela e a cor dela cobre a página do álbum. Desligado, a lista de músicas fica com fundo branco (preto no modo escuro).")
             }
 
             // MARK: Som

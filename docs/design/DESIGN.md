@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-22T01:48:13+00:00`
+- **Gerado em:** `2026-12-22T19:16:37+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -44,7 +44,7 @@ Cor personalizada padrão: `—`.
 ### Fundos do player e extração de cor da capa
 
 - **Estilos (`PlayerBackgroundStyle`):** .
-- **`ArtworkBlurBackground`** (`Sources/Views/ArtworkTint.swift:L183`): Fundo dos players: a capa ampliada e desfocada sobre o tom base da capa.
+- **`ArtworkBlurBackground`** (`Sources/Views/ArtworkTint.swift:L199`): Fundo dos players: a capa ampliada e desfocada sobre o tom base da capa.
 
 ## 4. Navegação
 
@@ -61,21 +61,21 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 55 |
-| `.title3` | 19 |
-| `.footnote` | 15 |
+| `.caption` | 56 |
+| `.title3` | 20 |
+| `.footnote` | 16 |
 | `.caption.weight(.semibold)` | 12 |
 | `.subheadline.weight(.semibold)` | 12 |
-| `.subheadline` | 11 |
-| `.headline` | 9 |
-| `.body.weight(.medium)` | 8 |
+| `.headline` | 10 |
+| `.subheadline` | 10 |
+| `.body.weight(.medium)` | 9 |
 | `.caption2.weight(.bold)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
-| `.title3.weight(.bold)` | 5 |
 | `.caption.weight(.medium)` | 5 |
 | `.caption2.weight(.semibold)` | 5 |
 | `.body.weight(.semibold)` | 4 |
 | `.caption2` | 4 |
+| `.title3.weight(.bold)` | 4 |
 | `.body` | 3 |
 | `.title2` | 3 |
 | `.footnote.weight(.semibold)` | 3 |
@@ -87,19 +87,22 @@ Cor personalizada padrão: `—`.
 | `.caption.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **102** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **104** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
 | Componente | Tipo | Arquivo | Descrição |
 |---|---|---|---|
-| `AlbumPageBackground` | View | `Sources/Views/AlbumPageBackdrop.swift:61` | Desenha a capa desfocada até o fim do cabeçalho. View à parte para só ela ser refeita ao rolar. |
-| `AlbumHeaderButton` | View | `Sources/Views/AlbumSharedComponents.swift:5` | Botão de vidro em pílula usado no cabeçalho de álbuns (Biblioteca e Estúdio). |
-| `ArtworkFormatBadge` | View | `Sources/Views/AlbumSharedComponents.swift:32` | Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio. |
+| `AlbumPageBackground` | View | `Sources/Views/AlbumPageBackdrop.swift:93` | View à parte para só ela ser refeita ao rolar. |
+| `AlbumHeaderCover` | View | `Sources/Views/AlbumPageBackdrop.swift:184` | Capa no cabeçalho do álbum. Com a capa até a borda, ela é desenhada no fundo e aqui fica só o lugar. |
+| `AlbumEdgeCoverSpace` | View | `Sources/Views/AlbumPageBackdrop.swift:204` | — |
+| `AlbumPageBackgroundModifier` | ViewModifier | `Sources/Views/AlbumPageBackdrop.swift:219` | — |
+| `AlbumHeaderActions` | View | `Sources/Views/AlbumSharedComponents.swift:7` | Botões do cabeçalho do álbum (Biblioteca e Estúdio): voltar, tocar, aleatório e, se houver, "Mais". |
+| `ArtworkFormatBadge` | View | `Sources/Views/AlbumSharedComponents.swift:105` | Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio. |
 | `SettingsIcon` | View | `Sources/Views/AppAppearance.swift:6` | Ícone em quadrado colorido arredondado, como nas linhas do app Ajustes. |
 | `SettingsRow` | View | `Sources/Views/AppAppearance.swift:20` | Linha "ícone + título", com valor opcional à direita. |
 | `ArtworkSearchView` | View | `Sources/Views/ArtworkSearchView.swift:5` | "Buscar capa na internet": grade com as capas encontradas no iTunes e no Deezer. |
-| `ArtworkBlurBackground` | View | `Sources/Views/ArtworkTint.swift:183` | Fundo dos players: a capa ampliada e desfocada sobre o tom base da capa. |
+| `ArtworkBlurBackground` | View | `Sources/Views/ArtworkTint.swift:199` | Fundo dos players: a capa ampliada e desfocada sobre o tom base da capa. |
 | `ArtworkView` | View | `Sources/Views/ArtworkView.swift:4` | — |
 | `CompareFlowView` | View | `Sources/Views/CompareView.swift:4` | "Comparar com…": escolhe a segunda versão e abre o A/B. Uma folha só, com navegação. |
 | `CompareTrackRow` | View | `Sources/Views/CompareView.swift:101` | — |
@@ -112,10 +115,13 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `MiniPlayerBar` | View | `Sources/Views/ContentView.swift:369` | — |
 | `PlayerTabAccessoryModifier` | ViewModifier | `Sources/Views/ContentView.swift:404` | Compatibilidade iOS 26.0 / 26.1 para ocultar o acessório inferior quando não há faixa ativa. |
 | `DriveBrowserView` | View | `Sources/Views/DriveBrowserView.swift:8` | Aba Fontes. Cada pasta do Drive é uma tela empurrada de verdade no `NavigationStack`: |
-| `DriveFolderView` | View | `Sources/Views/DriveBrowserView.swift:26` | Uma pasta do Drive (ou a raiz da aba, com as fontes no topo). |
-| `DriveFolderDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:593` | Resumo da pasta: quantas já estão no iPhone e quantas estão sendo baixadas. |
-| `DriveTrackDownloadBadge` | View | `Sources/Views/DriveBrowserView.swift:630` | Rótulo de status de download na linha da faixa ("Baixada" / "Baixando…"). |
-| `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:649` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
+| `DriveFolderView` | View | `Sources/Views/DriveBrowserView.swift:26` | Uma pasta do Drive, ou a raiz da aba: as fontes e os atalhos para o Drive. |
+| `DriveTrackRow` | View | `Sources/Views/DriveBrowserView.swift:526` | Linha de uma faixa do Drive: toca ao tocar, com o estado do download e o botão de baixar. |
+| `DriveErrorSection` | View | `Sources/Views/DriveBrowserView.swift:605` | Aviso de falha ao ler o Drive, com o botão de reconectar quando o problema é a sessão. |
+| `DriveFolderDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:643` | Resumo da pasta: quantas já estão no iPhone e quantas estão sendo baixadas. |
+| `DriveTrackDownloadBadge` | View | `Sources/Views/DriveBrowserView.swift:680` | Rótulo de status de download na linha da faixa ("Baixada" / "Baixando…"). |
+| `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:699` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
+| `DriveSongsView` | View | `Sources/Views/DriveSongsView.swift:5` | "Músicas do Drive" (aba Fontes): as faixas das pastas fixadas numa lista só, para ver o que |
 | `ImportNoticeBanner` | View | `Sources/Views/ImportNoticeBanner.swift:6` | Aviso no topo depois de abrir uma música no Octo (Compartilhar, AirDrop, Arquivos, "+"): |
 | `LibraryTrackRow` | View | `Sources/Views/LibraryExtraViews.swift:4` | Linha simples de faixa (capa, título, subtítulo e selo de canais). |
 | `VersionsListView` | View | `Sources/Views/LibraryExtraViews.swift:41` | Faixas sem álbum juntas pelo nome da música. |
@@ -159,12 +165,12 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `LiveChannelStage` | View | `Sources/Views/OctoStyle.swift:352` | Palco ligado ao medidor. Só a subview de nós observa os níveis (15x/s); |
 | `OfflineLibraryView` | View | `Sources/Views/OfflineLibraryView.swift:4` | — |
 | `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:919` | — |
-| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1300` | — |
-| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1394` | — |
-| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1509` | — |
-| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1547` | — |
-| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1575` | Menu de contexto compartilhado pelas faixas da biblioteca. |
-| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1616` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
+| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1291` | — |
+| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1385` | — |
+| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1500` | — |
+| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1538` | — |
+| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1566` | Menu de contexto compartilhado pelas faixas da biblioteca. |
+| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1607` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
 | `PlayerProgressSection` | View | `Sources/Views/PlayerChrome.swift:5` | Barra de progresso compartilhada pelos players em tela cheia. |
 | `PlayerTransportControls` | View | `Sources/Views/PlayerChrome.swift:45` | Linha de transporte compartilhada pelos players em tela cheia (anterior, play/pausa, próxima). |
 | `StudioPanelBar` | View | `Sources/Views/PlayerChrome.swift:123` | Barra de vidro de baixo dos players em tela cheia: saída (AirPlay) à esquerda e o seletor |
@@ -178,25 +184,26 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `QueueRow` | View | `Sources/Views/QueueView.swift:116` | — |
 | `QueueContextMenu` | View | `Sources/Views/QueueView.swift:157` | Itens "Tocar a seguir" / "Adicionar à fila" para menus de contexto. |
 | `SettingsView` | View | `Sources/Views/SettingsView.swift:6` | Ajustes no jeito do app Ajustes do iOS: linhas curtas com ícone colorido e o que é |
-| `GoogleDriveSettingsView` | View | `Sources/Views/SettingsView.swift:129` | — |
-| `StorageSettingsView` | View | `Sources/Views/SettingsView.swift:187` | — |
-| `AudioDiagnosticsView` | View | `Sources/Views/SettingsView.swift:231` | — |
+| `GoogleDriveSettingsView` | View | `Sources/Views/SettingsView.swift:138` | — |
+| `StorageSettingsView` | View | `Sources/Views/SettingsView.swift:196` | — |
+| `AudioDiagnosticsView` | View | `Sources/Views/SettingsView.swift:240` | — |
 | `StudioShelf` | View | `Sources/Views/StudioShelf.swift:5` | Prateleira do Estúdio: a capa de um lado e as músicas do álbum do outro. No Estúdio se escolhe uma |
 | `StudioShelfTrack` | View | `Sources/Views/StudioShelf.swift:82` | Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz"). |
 | `StudioBadge` | View | `Sources/Views/StudioTheme.swift:10` | Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca. |
 | `StudioAlbumDetailView` | View | `Sources/Views/StudioTheme.swift:43` | Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca. |
-| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:170` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
+| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:156` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
 | `Surround714View` | View | `Sources/Views/Surround714View.swift:6` | Aba "Estúdio": músicas em stems ("[stems]"), uma faixa por instrumento, para ir tirando instrumentos. |
 | `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:263` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
 | `TrackDetailsView` | View | `Sources/Views/TrackDetailsView.swift:8` | Tudo sobre uma faixa: arquivo, formato real, informações exibidas (com o que foi editado) |
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:168` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:204` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |
-| `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:8` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
-| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:111` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
-| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:148` | — |
-| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:230` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
-| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:259` | — |
-| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:295` | Um stem: tocar liga ou desliga; deslizar para os lados muda o volume, e a própria linha enche |
+| `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:9` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
+| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:114` | Lista dos grupos num cartão translúcido, que ocupa a altura toda do quadrado: com poucos grupos as |
+| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:152` | — |
+| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:251` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
+| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:281` | — |
+| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:306` | Um stem dentro da janela: tocar liga ou desliga; deslizar para os lados muda o volume. |
+| `StemVolumeSurface` | View | `Sources/Stems/StemsViews.swift:340` | Volume de um stem na própria linha: deslizar para os lados enche ou esvazia o fundo (como o brilho |
 
 ## 7. Capturas e árvores de acessibilidade
 
