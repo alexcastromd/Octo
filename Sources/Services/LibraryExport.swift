@@ -1,6 +1,6 @@
 import Foundation
 
-/// Planilha (CSV) com o que o app sabe da biblioteca, sem as músicas: uma linha por arquivo,
+/// Planilha (CSV) ou JSON (para agentes de IA) com o que o app sabe da biblioteca, sem as músicas: uma linha por arquivo,
 /// incluindo ocultas, stems e as duas metades dos pares 7.1.4, que a Biblioteca não mostra.
 struct LibraryExport: Sendable {
     struct Summary: Equatable, Sendable {
@@ -47,20 +47,70 @@ struct LibraryExport: Sendable {
 
     /// Ponto e vírgula: é o separador que o Excel em português espera.
     var csv: String {
-        let dates = DateFormatter()
-        dates.locale = Locale(identifier: "en_US_POSIX")
-        dates.dateFormat = "yyyy-MM-dd HH:mm"
-        let rows = [Self.header]
-            + tracks.map { row($0, folder: $0.folderName ?? "", isLocal: true, dates: dates) }
+        ([Self.header] + rows).map { $0.map(Self.escape).joined(separator: ";") }.joined(separator: "\r\n") + "\r\n"
+    }
+
+    private var rows: [[String]] {
+        let dates = Self.formatter("yyyy-MM-dd HH:mm")
+        return tracks.map { row($0, folder: $0.folderName ?? "", isLocal: true, dates: dates) }
             + onlyInDrive.map { row($0.track, folder: $0.folder, isLocal: false, dates: dates) }
-        return rows.map { $0.map(Self.escape).joined(separator: ";") }.joined(separator: "\r\n") + "\r\n"
+    }
+
+    private static func formatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    private static let numberFields: Set<String> = ["Disco", "Faixa", "Duração (s)", "Canais", "Tamanho (bytes)"]
+    private static let yesNoFields: Set<String> = ["Atmos", "Oculta", "Tem capa"]
+
+    /// Os mesmos campos da planilha, cada valor com o nome ao lado, e uma explicação no começo:
+    /// quem lê (um agente de IA) não conhece o app. Campo vazio fica de fora, para gastar menos texto.
+    func json(now: Date = Date()) throws -> Data {
+        let files = rows.map { row -> [String: Any] in
+            var fields: [String: Any] = [:]
+            for (name, value) in zip(Self.header, row) where !value.isEmpty {
+                if Self.numberFields.contains(name), let number = Int(value) {
+                    fields[name] = number
+                } else if Self.yesNoFields.contains(name) {
+                    fields[name] = value == "Sim"
+                } else {
+                    fields[name] = value
+                }
+            }
+            return fields
+        }
+        let counts = summary
+        let root: [String: Any] = [
+            "Sobre": "Biblioteca do Octo, player de música multicanal para iPhone. Cada item de \"Arquivos\" é um "
+                + "arquivo de áudio; campo ausente = desconhecido ou vazio. \"Só no Drive\" ainda não foi baixado, e "
+                + "por isso não tem tags; a lista vem da última atualização da tela Músicas do Drive. Um par "
+                + "\"7.1.4 (base)\" + \"7.1.4 (alturas)\" é uma música só. \"Stems\" é a música separada em instrumentos.",
+            "Exportado em": Self.formatter("yyyy-MM-dd HH:mm").string(from: now),
+            "Resumo": [
+                "Baixadas do Google Drive": counts.fromDrive,
+                "Importadas no iPhone": counts.imported,
+                "Só no Drive": counts.onlyInDrive
+            ],
+            "Arquivos": files
+        ]
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
+    func writeJSON(to directory: URL, now: Date = Date()) throws -> URL {
+        let url = Self.fileURL(in: directory, extension: "json", now: now)
+        try json(now: now).write(to: url, options: .atomic)
+        return url
+    }
+
+    private static func fileURL(in directory: URL, extension ext: String, now: Date) -> URL {
+        directory.appendingPathComponent("Octo biblioteca \(formatter("yyyy-MM-dd").string(from: now)).\(ext)")
     }
 
     func write(to directory: URL, now: Date = Date()) throws -> URL {
-        let day = DateFormatter()
-        day.locale = Locale(identifier: "en_US_POSIX")
-        day.dateFormat = "yyyy-MM-dd"
-        let url = directory.appendingPathComponent("Octo biblioteca \(day.string(from: now)).csv")
+        let url = Self.fileURL(in: directory, extension: "csv", now: now)
         // Com BOM: sem ele o Excel lê os acentos errados.
         try Data(("\u{FEFF}" + csv).utf8).write(to: url, options: .atomic)
         return url

@@ -252,14 +252,19 @@ private struct StorageSettingsView: View {
 
 private struct LibraryExportView: View {
     @Environment(OfflineManager.self) private var offline
-    @State private var file: URL?
-    @State private var summary: LibraryExport.Summary?
+    private struct Files: Sendable {
+        let json: URL
+        let csv: URL
+        let summary: LibraryExport.Summary
+    }
+
+    @State private var files: Files?
     @State private var errorMessage: String?
 
     var body: some View {
         List {
             Section {
-                if let summary {
+                if let summary = files?.summary {
                     LabeledContent("Baixadas do Google Drive", value: "\(summary.fromDrive)")
                     LabeledContent("Importadas no iPhone", value: "\(summary.imported)")
                     LabeledContent("Só no Drive", value: "\(summary.onlyInDrive)")
@@ -269,9 +274,12 @@ private struct LibraryExportView: View {
             }
 
             Section {
-                if let file {
-                    ShareLink(item: file) {
-                        Label("Exportar planilha", systemImage: "square.and.arrow.up")
+                if let files {
+                    ShareLink(item: files.json) {
+                        Label("Para agentes de IA (JSON)", systemImage: "sparkles")
+                    }
+                    ShareLink(item: files.csv) {
+                        Label("Planilha (CSV)", systemImage: "tablecells")
                     }
                 } else if let errorMessage {
                     Text(errorMessage).foregroundStyle(.red)
@@ -283,7 +291,7 @@ private struct LibraryExportView: View {
                     }
                 }
             } footer: {
-                Text("Um arquivo CSV (abre no Numbers e no Excel) com uma linha por arquivo: origem, título, artista, álbum, formato, canais, duração, tamanho, pasta, data e o que foi editado ou ocultado no app. As músicas não vão junto.")
+                Text("Os dois têm as mesmas informações; a planilha abre no Numbers e no Excel. Para cada arquivo de música: origem, título, artista, álbum, formato, canais, duração, tamanho, pasta, data e o que foi editado ou ocultado no app. As músicas não vão junto.")
             }
         }
         .navigationTitle("Exportar informações")
@@ -292,7 +300,7 @@ private struct LibraryExportView: View {
     }
 
     private func prepare() async {
-        file = nil
+        files = nil
         errorMessage = nil
         let tracks = offline.downloadedTracks
         let hidden = offline.hiddenTrackIDs
@@ -303,22 +311,22 @@ private struct LibraryExportView: View {
         }
         let versionNames = versions
         // Ler a lista do Drive e montar o texto fora da thread da tela.
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<(URL, LibraryExport.Summary), Error> in
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<Files, Error> in
             Result {
                 let export = LibraryExport(
                     tracks: tracks, driveFolders: DriveSongsCache.loadLast(),
                     hiddenIDs: hidden, albumArtists: albumArtists, versionNames: versionNames
                 )
-                return (try export.write(to: FileManager.default.temporaryDirectory), export.summary)
+                let folder = FileManager.default.temporaryDirectory
+                return Files(json: try export.writeJSON(to: folder), csv: try export.write(to: folder), summary: export.summary)
             }
         }.value
         guard !Task.isCancelled else { return }
         switch result {
-        case .success(let (url, counts)):
-            file = url
-            summary = counts
+        case .success(let ready):
+            files = ready
         case .failure(let error):
-            errorMessage = "Não foi possível criar o arquivo: \(error.localizedDescription)"
+            errorMessage = "Não foi possível criar os arquivos: \(error.localizedDescription)"
         }
     }
 }

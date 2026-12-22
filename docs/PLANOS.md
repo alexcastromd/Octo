@@ -58,7 +58,7 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Separar Atmos dos outros formatos**: chave geral em Ajustes › Biblioteca (desligada por padrão) e
   escolha por álbum no menu … dele, que vale mais que a geral. O álbum vira dois com o mesmo título
   (`AlbumGroup.part`); os arquivos e as tags não mudam. Renomear o álbum esquece a escolha dele.
-- **Exportar informações da biblioteca** (Ajustes › Biblioteca): CSV com uma linha por arquivo, com o
+- **Exportar informações da biblioteca** (Ajustes › Biblioteca): JSON para agentes de IA ou planilha CSV, com o
   que veio do Drive, o que foi importado e o que está só no Drive (última lista de Músicas do Drive).
   Montado em `LibraryExport`.
 

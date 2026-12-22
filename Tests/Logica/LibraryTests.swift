@@ -90,6 +90,12 @@ final class LibraryTests: XCTestCase {
         let columns = lines[0].components(separatedBy: ";").count
         XCTAssertEqual(lines[2].components(separatedBy: ";").count, columns)
         XCTAssertEqual(lines[3].components(separatedBy: ";").count, columns)
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: export.writeJSON(to: dir))) as? [String: Any]
+        let files = try XCTUnwrap(json?["Arquivos"] as? [[String: Any]])
+        XCTAssertEqual(files.count, 3)
+        XCTAssertEqual(files[0]["Artista"] as? String, "A; \"B\"")
+        XCTAssertEqual(files[1]["Oculta"] as? Bool, true)
+        XCTAssertNil(files[2]["Artista"])
         let data = try Data(contentsOf: export.write(to: dir))
         XCTAssertEqual(Array(data.prefix(3)), [0xEF, 0xBB, 0xBF])
     }
