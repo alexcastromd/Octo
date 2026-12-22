@@ -157,20 +157,33 @@ final class MixerTests: XCTestCase {
         XCTAssertEqual(mix.muted, ["Baixo"])
     }
 
-    func testStemLevelSummaryShowsGroupAndStemVolumes() {
+    func testStemTogglesAndSummary() {
         func stem(_ name: String, _ track: Int) -> StemsManifest.Stem {
             .init(id: name, nome: name, faixa: track, db: nil)
         }
-        let strings = StemsManifest.Group(nome: "Cordas e sopros", stems: [stem("Cordas", 0)])
-        let keys = StemsManifest.Group(nome: "Teclados e synth", stems: [stem("Piano", 1), stem("Teclado", 2)])
+        let drums = StemsManifest.Group(nome: "Bateria", stems: [stem("Bumbo", 0), stem("Caixa", 1), stem("Tons", 2)])
         var mix = StemsMix()
-        XCTAssertNil(mix.levelSummary(for: strings))
-        mix.stemGains = ["Cordas": 0.8, "Teclado": 0.02]
-        XCTAssertEqual(mix.levelSummary(for: strings), "80%", "grupo de um stem só mostra o volume do stem")
-        XCTAssertEqual(mix.levelSummary(for: keys), "Teclado 2%")
-        mix.groupGains = ["Teclados e synth": 0.45]
-        XCTAssertEqual(mix.levelSummary(for: keys), "45% · Teclado 2%")
-        mix.stemGains["Piano"] = 0.5
-        XCTAssertEqual(mix.levelSummary(for: keys), "45% · 2 stems alterados")
+        XCTAssertNil(mix.summary(for: drums))
+
+        mix.toggleStem(drums.stems[0], in: drums)
+        XCTAssertFalse(mix.isStemOn(drums.stems[0], in: drums))
+        XCTAssertEqual(mix.summary(for: drums), "Sem Bumbo")
+        mix.toggleStem(drums.stems[1], in: drums)
+        mix.groupGains = ["Bateria": 0.5]
+        XCTAssertEqual(mix.summary(for: drums), "50% · 1 de 3 ligados")
+        mix.groupGains = [:]
+
+        mix.solo = "Bateria"
+        mix.toggleStem(drums.stems[2], in: drums)
+        XCTAssertEqual(mix, StemsMix(muted: ["Bateria"]), "sem nenhum stem, o grupo fica desligado")
+
+        mix.toggleStem(drums.stems[1], in: drums)
+        XCTAssertEqual(drums.stems.map { mix.isStemOn($0, in: drums) }, [false, true, false], "volta só o que foi ligado")
+        mix.toggleStem(drums.stems[0], in: drums)
+        mix.toggleStem(drums.stems[2], in: drums)
+        XCTAssertEqual(mix, StemsMix(), "tudo ligado = como veio")
+
+        mix.stemGains = ["Bumbo": 0.18]
+        XCTAssertEqual(mix.summary(for: drums), "Volume alterado")
     }
 }

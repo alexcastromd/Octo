@@ -8,7 +8,6 @@ import SwiftUI
 struct StemsPlayerView: View {
     @Environment(StemsPlayer.self) private var player
     @AppStorage("stems.panel") private var panelRaw = Panel.stems.rawValue
-    @State private var levelsGroup: StemsManifest.Group?
 
     enum Panel: String, CaseIterable, Identifiable {
         case capa, stems
@@ -47,7 +46,7 @@ struct StemsPlayerView: View {
                 panelRaw = Panel.allCases[index].rawValue
             },
             alternatePanel: {
-                StemsGroupList(levelsGroup: $levelsGroup)
+                StemsGroupList()
             },
             underStage: {
                 EmptyView()
@@ -96,12 +95,6 @@ struct StemsPlayerView: View {
                 .accessibilityLabel("Restaurar a mistura original")
             }
         )
-        .onChange(of: player.current?.id) { _, _ in
-            levelsGroup = nil
-        }
-        .onChange(of: player.isLoading) { _, isLoading in
-            if isLoading { levelsGroup = nil }
-        }
     }
 
     private var stemsDetail: String {
@@ -113,11 +106,10 @@ struct StemsPlayerView: View {
 }
 
 /// Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele
-/// (os mesmos gestos das caixas do Palco); o ícone de controles abre os níveis do grupo.
+/// (os mesmos gestos das caixas do Palco); o ícone de controles abre o menu dos stems do grupo.
 /// Uma superfície só, com divisórias como nas listas do iOS (sem um cartão por linha).
 private struct StemsGroupList: View {
     @Environment(StemsPlayer.self) private var player
-    @Binding var levelsGroup: StemsManifest.Group?
 
     var body: some View {
         if player.isLoading {
@@ -142,7 +134,7 @@ private struct StemsGroupList: View {
     private func rows(_ groups: [StemsManifest.Group]) -> some View {
         VStack(spacing: 0) {
             ForEach(groups) { group in
-                StemsGroupRow(group: group, levelsGroup: $levelsGroup)
+                StemsGroupRow(group: group)
                     .overlay(alignment: .top) {
                         if group.id != groups.first?.id {
                             Divider().padding(.leading, 50) // alinhada ao nome, depois do ícone
@@ -156,25 +148,11 @@ private struct StemsGroupList: View {
 private struct StemsGroupRow: View {
     @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
-    @Binding var levelsGroup: StemsManifest.Group?
-
-    private var showsLevels: Binding<Bool> {
-        Binding(
-            get: { levelsGroup?.id == group.id },
-            set: { isShown in
-                if isShown {
-                    levelsGroup = group
-                } else if levelsGroup?.id == group.id {
-                    levelsGroup = nil
-                }
-            }
-        )
-    }
 
     var body: some View {
         let isOn = player.isGroupOn(group)
         let isSolo = player.mix.solo == group.nome
-        let levels = player.mix.levelSummary(for: group)
+        let summary = player.mix.summary(for: group)
         HStack(spacing: 4) {
             HStack(spacing: 12) {
                 Image(systemName: StemsGroupRow.symbol(for: group.nome))
@@ -186,9 +164,9 @@ private struct StemsGroupRow: View {
                         .font(.body.weight(isSolo ? .bold : .semibold))
                         .foregroundStyle(isOn ? Color.primary : Color.secondary.opacity(0.7))
                         .lineLimit(1)
-                    // Só quando algum volume (do grupo ou de um stem) não está em 100%.
-                    if let levels {
-                        Text(levels)
+                    // Só quando algo dentro do grupo foi mexido.
+                    if let summary {
+                        Text(summary)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -214,7 +192,7 @@ private struct StemsGroupRow: View {
             )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(group.nome)
-            .accessibilityValue([isSolo ? "Só ele" : (isOn ? "Ligado" : "Desligado"), levels]
+            .accessibilityValue([isSolo ? "Só ele" : (isOn ? "Ligado" : "Desligado"), summary]
                 .compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Toque para tirar ou colocar. Segure para ouvir só ele.")
@@ -223,26 +201,7 @@ private struct StemsGroupRow: View {
                 player.solo(group)
             }
 
-            Button {
-                levelsGroup = group
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 50)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!player.isReady)
-            .accessibilityLabel("Níveis de \(group.nome)")
-            // Popover do sistema: sai do próprio botão, já com o vidro e a animação do iOS, e fecha
-            // tocando fora. A lista, a música e o pause continuam à vista.
-            .popover(isPresented: showsLevels) {
-                StemsLevelsPopover(group: group)
-                    .environment(player)
-                    .preferredColorScheme(.dark)
-                    .presentationCompactAdaptation(.popover)
-            }
+            StemsGroupMenu(group: group)
         }
         .disabled(!player.isReady)
         .background(isSolo ? Color.white.opacity(0.22) : Color.clear)
@@ -264,135 +223,57 @@ private struct StemsGroupRow: View {
     }
 }
 
-// MARK: - Níveis dentro do grupo
+// MARK: - Stems dentro do grupo
 
-/// Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…).
-/// Só controles nativos (popover + Slider): o arraste é para os lados e não disputa com o
-/// gesto de puxar o player para baixo.
-private struct StemsLevelsPopover: View {
+/// Menu do sistema com os stems do grupo: um toque liga ou desliga, e o menu continua aberto
+/// para mexer em vários. O volume fica num submenu com valores prontos: arrastar vários sliders
+/// refazia a mistura de todas as faixas a cada passo e engasgava.
+private struct StemsGroupMenu: View {
     @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(group.nome)
-                        .font(.headline)
-                    Spacer()
-                    // Só com algo alterado; invisível (e não ausente) para o painel não mudar de tamanho.
-                    let hasChanges = player.mix.levelSummary(for: group) != nil
-                    Button("Restaurar") {
-                        withAnimation(.snappy) { player.resetLevels(of: group) }
+        Menu {
+            if group.stems.count > 1 {
+                Section(group.nome) {
+                    ForEach(group.stems) { stem in
+                        Toggle(stem.nome, isOn: Binding(
+                            get: { player.mix.isStemOn(stem, in: group) },
+                            set: { _ in player.toggleStem(stem, in: group) }
+                        ))
                     }
-                    .font(.subheadline)
-                    .opacity(hasChanges ? 1 : 0)
-                    .disabled(!hasChanges)
-                    .accessibilityHidden(!hasChanges)
                 }
-                if group.stems.count > 1 {
-                    StemLevelRow(
-                        title: "Grupo inteiro",
-                        symbol: "slider.horizontal.3",
-                        detail: nil,
-                        value: Double(player.groupGain(group)),
-                        set: { player.setGroupGain(Float($0), for: group, persist: false) },
-                        onCommit: { player.commitMix() }
-                    )
-                    Divider()
-                }
-                ForEach(group.stems) { stem in
-                    StemLevelRow(
-                        title: stem.nome,
-                        symbol: StemLevelRow.symbol(forStem: stem.nome, group: group.nome),
-                        detail: stem.db.map { String(format: "%.0f dB", $0).replacingOccurrences(of: "-", with: "−") },
-                        value: Double(player.stemGain(stem)),
-                        set: { player.setStemGain(Float($0), for: stem, persist: false) },
-                        onCommit: { player.commitMix() }
-                    )
+                .menuActionDismissBehavior(.disabled)
+                Menu("Volume do grupo") { volumePicker }
+            } else {
+                volumePicker
+            }
+            if player.mix.summary(for: group) != nil {
+                Button("Restaurar", systemImage: "arrow.counterclockwise") {
+                    player.resetLevels(of: group)
                 }
             }
-            .padding(20)
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 50)
+                .contentShape(Rectangle())
         }
-        // Tem a altura do conteúdo; só rola quando o grupo tem stems demais.
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 310)
-        .frame(maxHeight: 460)
-        .onDisappear { player.commitMix() }
-    }
-}
-
-/// Linha de volume de um stem: ícone, nome e porcentagem em cima; slider nativo com
-/// alto-falantes nas pontas embaixo, como o volume nos Ajustes > Sons.
-private struct StemLevelRow: View {
-    let title: String
-    let symbol: String
-    let detail: String?
-    let value: Double
-    let set: (Double) -> Void
-    let onCommit: () -> Void
-    @State private var isEditing = false
-
-    private var percent: Int { Int((value * 100).rounded()) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Label(title, systemImage: symbol)
-                Spacer()
-                if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-                Text("\(percent)%")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-                    .frame(minWidth: 44, alignment: .trailing)
-            }
-            Slider(
-                value: Binding(get: { value }, set: { newValue in
-                    set(newValue)
-                    // Ajustes discretos (ex.: VoiceOver) não passam por onEditingChanged: salva na hora.
-                    if !isEditing {
-                        onCommit()
-                    }
-                }),
-                in: 0...1,
-                label: {
-                    Text(title)
-                },
-                minimumValueLabel: {
-                    Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                },
-                maximumValueLabel: {
-                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
-                },
-                onEditingChanged: { editing in
-                    isEditing = editing
-                    if !editing {
-                        onCommit()
-                    }
-                }
-            )
-            .accessibilityValue(detail.map { "\(percent)%, média \($0)" } ?? "\(percent)%")
-        }
-        .padding(.vertical, 4)
+        // Ordem fixa: sem isto o iOS inverte a lista quando o menu abre para cima.
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .disabled(!player.isReady)
+        .accessibilityLabel("Stems de \(group.nome)")
     }
 
-    /// Ícone do instrumento pelo nome do stem (nomes do `tools/octo-stems.py`).
-    /// O SF Symbols não tem desenho para todo instrumento: sem um próprio, usa o do grupo.
-    static func symbol(forStem name: String, group: String) -> String {
-        let n = name.lowercased()
-        func has(_ words: String...) -> Bool { words.contains { n.contains($0) } }
-        if has("voz", "vozes") { return "music.mic" }
-        if has("backing", "coro") { return "person.2" }
-        if has("piano", "teclado", "órgão", "cravo", "acordeão") { return "pianokeys" }
-        if has("synth", "pad") { return "waveform.path" }
-        if has("guitarra", "violão") { return "guitars" }
-        if has("baixo") { return "waveform" }
-        if has("sinos", "glockenspiel") { return "bell" }
-        if has("trompete", "trombone", "trompa", "metais", "sax", "flauta", "madeiras", "clarinete", "oboé") { return "wind" }
-        if has("violino", "viola", "violoncelo", "cordas", "harpa") { return "music.quarternote.3" }
-        return StemsGroupRow.symbol(for: group)
+    private var volumePicker: some View {
+        Picker("Volume", selection: Binding(
+            get: { Int((player.groupGain(group) * 100).rounded()) },
+            set: { player.setGroupGain(Float($0) / 100, for: group) }
+        )) {
+            ForEach([100, 75, 50, 25], id: \.self) { Text("\($0)%").tag($0) }
+        }
+        .pickerStyle(.inline)
     }
 }

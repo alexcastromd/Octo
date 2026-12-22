@@ -139,19 +139,12 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     @ObservationIgnored var seekHandlerForTesting: SeekHandler?
     @ObservationIgnored var onPlayForTesting: (() -> Void)?
     @ObservationIgnored var currentTimeForTesting: (() -> Double)?
-    /// Limita reconstruções do AVMutableAudioMix durante arrasto contínuo (~30 Hz).
-    private static let mixApplyInterval: TimeInterval = 1.0 / 30.0
-    @ObservationIgnored private var mixDirty = false
-    @ObservationIgnored private var audioMixPending = false
-    @ObservationIgnored private var lastAudioMixApplyTime: TimeInterval = 0
-    @ObservationIgnored nonisolated(unsafe) private var pendingAudioMixTask: Task<Void, Never>?
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
     @ObservationIgnored nonisolated(unsafe) private var timeObserver: Any?
     @ObservationIgnored nonisolated(unsafe) private var timeControlObservation: NSKeyValueObservation?
     @ObservationIgnored nonisolated(unsafe) private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored nonisolated(unsafe) private var endObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var failObserver: NSObjectProtocol?
-    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var reloadingAfterReset = false
     @ObservationIgnored private var pendingAutoplayAfterReset = false
@@ -172,7 +165,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         sessionCoordinator.register(self)
         lifecycle.register(self)
         observeTimeControlStatus()
-        observe()
     }
 
     private func observeTimeControlStatus() {
@@ -224,7 +216,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
 
     deinit {
         loadTask?.cancel()
-        pendingAudioMixTask?.cancel()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
         }
@@ -236,9 +227,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         }
         if let failObserver {
             center.removeObserver(failObserver)
-        }
-        for observer in observers {
-            center.removeObserver(observer)
         }
     }
 
@@ -320,7 +308,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     }
 
     func pause() {
-        commitMix()
         resumeAfterInterruption = false
         if !lifecycle.isForeground { syncClockFromPlayer() }
         pendingAutoplay = false
@@ -516,30 +503,21 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         mix.groupGains[group.nome] ?? 1
     }
 
-    func setGroupGain(_ value: Float, for group: StemsManifest.Group, persist: Bool = true) {
+    func setGroupGain(_ value: Float, for group: StemsManifest.Group) {
         guard case .ready = loadState else { return }
-        let next = Self.normalizedGain(value)
-        guard mix.groupGains[group.nome] != next else {
-            if persist { commitMix() }
-            return
-        }
-        mix.groupGains[group.nome] = next
-        mixChanged(persist: persist)
+        let clamped = max(0, min(1, value))
+        mix.groupGains[group.nome] = clamped >= 0.995 ? nil : clamped
+        mixChanged()
     }
 
     func stemGain(_ stem: StemsManifest.Stem) -> Float {
         mix.stemGains[stem.id] ?? 1
     }
 
-    func setStemGain(_ value: Float, for stem: StemsManifest.Stem, persist: Bool = true) {
+    func toggleStem(_ stem: StemsManifest.Stem, in group: StemsManifest.Group) {
         guard case .ready = loadState else { return }
-        let next = Self.normalizedGain(value)
-        guard mix.stemGains[stem.id] != next else {
-            if persist { commitMix() }
-            return
-        }
-        mix.stemGains[stem.id] = next
-        mixChanged(persist: persist)
+        mix.toggleStem(stem, in: group)
+        mixChanged()
     }
 
     /// Volta os níveis de um grupo (o próprio e os dos stems) para 100%.
@@ -556,73 +534,16 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         mixChanged()
     }
 
-    /// Aplica qualquer ganho pendente do arrasto e grava a mistura uma vez no disco.
-    func commitMix() {
-        pendingAudioMixTask?.cancel()
-        pendingAudioMixTask = nil
-        guard case .ready(let loaded) = loadState else {
-            audioMixPending = false
-            mixDirty = false
-            return
-        }
-        if audioMixPending {
-            applyMix(to: loaded)
-        }
-        guard mixDirty else { return }
-        mixDirty = false
-        StemsMixStore.save(mix, for: loaded.track.id)
-    }
-
     var hasEdits: Bool { !mix.isEmpty }
 
-    private static func normalizedGain(_ value: Float) -> Float? {
-        let clamped = max(0, min(1, value))
-        return clamped >= 0.995 ? nil : clamped
-    }
-
-    private func mixChanged(persist: Bool = true) {
+    private func mixChanged() {
         guard case .ready(let loaded) = loadState else { return }
-        if persist {
-            pendingAudioMixTask?.cancel()
-            pendingAudioMixTask = nil
-            applyMix(to: loaded)
-            mixDirty = false
-            StemsMixStore.save(mix, for: loaded.track.id)
-        } else {
-            // Durante arrasto contínuo: atualiza o áudio com throttling (~30 Hz) e grava ao soltar.
-            mixDirty = true
-            scheduleApplyMix()
-        }
-    }
-
-    private func scheduleApplyMix() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = now - lastAudioMixApplyTime
-        if elapsed >= Self.mixApplyInterval {
-            pendingAudioMixTask?.cancel()
-            pendingAudioMixTask = nil
-            if case .ready(let loaded) = loadState {
-                applyMix(to: loaded)
-            }
-        } else {
-            audioMixPending = true
-            guard pendingAudioMixTask == nil else { return }
-            let remaining = max(0, Self.mixApplyInterval - elapsed)
-            pendingAudioMixTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                guard !Task.isCancelled, let self else { return }
-                self.pendingAudioMixTask = nil
-                if self.audioMixPending, case .ready(let loaded) = self.loadState {
-                    self.applyMix(to: loaded)
-                }
-            }
-        }
+        applyMix(to: loaded)
+        StemsMixStore.save(mix, for: loaded.track.id)
     }
 
     /// Volume final de cada faixa: grupo ligado × nível do grupo × nível do stem.
     private func applyMix(to loaded: LoadedStems) {
-        audioMixPending = false
-        lastAudioMixApplyTime = ProcessInfo.processInfo.systemUptime
         let audioMix = AVMutableAudioMix()
         var params: [AVMutableAudioMixInputParameters] = []
         var assignedTrackIDs = Set<CMPersistentTrackID>()
@@ -693,10 +614,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     }
 
     private func clearLoadedPlayback(resetClock: Bool = true) {
-        pendingAudioMixTask?.cancel()
-        pendingAudioMixTask = nil
-        audioMixPending = false
-        mixDirty = false
         pendingAutoplay = false
         loadGeneration += 1
         resumeAfterInterruption = false
@@ -729,12 +646,8 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     private func startLoad(
         _ track: StemsTrack,
         autoplay: Bool,
-        resumeAt: Double? = nil,
-        commitCurrentMix: Bool = true
+        resumeAt: Double? = nil
     ) {
-        if commitCurrentMix {
-            commitMix()
-        }
         reloadingAfterReset = (resumeAt != nil)
         pendingAutoplayAfterReset = false
         cancelLoad()
@@ -1072,7 +985,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         let currentPos = position
         let savedPosition = max(0, currentPos > 0 ? currentPos : clock.time)
 
-        commitMix()
         cancelLoad()
         cancelPendingSeek()
         resumeAfterInterruption = false
@@ -1084,28 +996,12 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
 
         replacePlayerInstance()
         isPlaying = false
-        pendingAudioMixTask?.cancel()
-        pendingAudioMixTask = nil
-        audioMixPending = false
-        mixDirty = false
 
         if let trackToReload {
-            startLoad(trackToReload, autoplay: false, resumeAt: savedPosition, commitCurrentMix: false)
+            startLoad(trackToReload, autoplay: false, resumeAt: savedPosition)
         } else {
             updateNowPlaying()
         }
-    }
-
-    // MARK: - Eventos do sistema
-
-    private func observe() {
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                // Se o app for para segundo plano no meio de um arrasto, grava a mistura pendente.
-                self?.commitMix()
-            }
-        })
     }
 
     #if DEBUG

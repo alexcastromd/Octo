@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-22T01:18:12+00:00`
+- **Gerado em:** `2026-12-22T01:37:37+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -61,13 +61,13 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 56 |
+| `.caption` | 55 |
 | `.title3` | 19 |
 | `.footnote` | 15 |
 | `.caption.weight(.semibold)` | 12 |
 | `.subheadline.weight(.semibold)` | 12 |
-| `.subheadline` | 11 |
-| `.headline` | 10 |
+| `.subheadline` | 10 |
+| `.headline` | 9 |
 | `.caption2.weight(.bold)` | 7 |
 | `.body.weight(.medium)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
@@ -87,7 +87,7 @@ Cor personalizada padrão: `—`.
 | `.caption.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **103** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **102** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -158,13 +158,13 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `LiveChannelStageNodesView` | View | `Sources/Views/OctoStyle.swift:326` | Subview isolada que observa `meter.levels` (15x/s), mantendo o fundo estático e o |
 | `LiveChannelStage` | View | `Sources/Views/OctoStyle.swift:352` | Palco ligado ao medidor. Só a subview de nós observa os níveis (15x/s); |
 | `OfflineLibraryView` | View | `Sources/Views/OfflineLibraryView.swift:4` | — |
-| `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:916` | — |
-| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1294` | — |
-| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1388` | — |
-| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1503` | — |
-| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1541` | — |
-| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1569` | Menu de contexto compartilhado pelas faixas da biblioteca. |
-| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1610` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
+| `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:919` | — |
+| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1300` | — |
+| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1394` | — |
+| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1509` | — |
+| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1547` | — |
+| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1575` | Menu de contexto compartilhado pelas faixas da biblioteca. |
+| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1616` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
 | `PlayerProgressSection` | View | `Sources/Views/PlayerChrome.swift:5` | Barra de progresso compartilhada pelos players em tela cheia. |
 | `PlayerTransportControls` | View | `Sources/Views/PlayerChrome.swift:45` | Linha de transporte compartilhada pelos players em tela cheia (anterior, play/pausa, próxima). |
 | `StudioPanelBar` | View | `Sources/Views/PlayerChrome.swift:123` | Barra de vidro de baixo dos players em tela cheia: saída (AirPlay) à esquerda e o seletor |
@@ -185,17 +185,16 @@ Total de padrões de fonte distintos: **56**. SF Symbols únicos encontrados: **
 | `StudioShelfTrack` | View | `Sources/Views/StudioShelf.swift:82` | Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz"). |
 | `StudioBadge` | View | `Sources/Views/StudioTheme.swift:10` | Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca. |
 | `StudioAlbumDetailView` | View | `Sources/Views/StudioTheme.swift:43` | Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca. |
-| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:167` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
+| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:170` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
 | `Surround714View` | View | `Sources/Views/Surround714View.swift:6` | Aba "Estúdio": músicas em stems ("[stems]"), uma faixa por instrumento, para ir tirando instrumentos. |
-| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:260` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
+| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:263` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
 | `TrackDetailsView` | View | `Sources/Views/TrackDetailsView.swift:8` | Tudo sobre uma faixa: arquivo, formato real, informações exibidas (com o que foi editado) |
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:168` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:204` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |
 | `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:8` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
-| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:118` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
-| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:156` | — |
-| `StemsLevelsPopover` | View | `Sources/Stems/StemsViews.swift:272` | Volume do grupo inteiro e de cada stem dele (ex.: Teclados → teclado, órgão, synth…). |
-| `StemLevelRow` | View | `Sources/Stems/StemsViews.swift:327` | Linha de volume de um stem: ícone, nome e porcentagem em cima; slider nativo com |
+| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:111` | Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele |
+| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:148` | — |
+| `StemsGroupMenu` | View | `Sources/Stems/StemsViews.swift:231` | Menu do sistema com os stems do grupo: um toque liga ou desliga, e o menu continua aberto |
 
 ## 7. Capturas e árvores de acessibilidade
 
