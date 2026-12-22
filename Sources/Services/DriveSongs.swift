@@ -34,12 +34,33 @@ enum DriveSongs {
         let root: Int
     }
 
+    struct Found {
+        var folders: [DriveSongFolder] = []
+        /// Pastas que não existem mais no Drive.
+        var missingFolders: [BreadcrumbFolder] = []
+    }
+
+    /// A pasta foi apagada do Drive ou esta conta não tem acesso a ela.
+    static func isMissingFolder(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == errorDomain && error.code == 404
+    }
+
+    /// Domínio dos erros HTTP do Drive (o código é o do HTTP).
+    static let errorDomain = "GoogleDrive"
+
+    static func isStemsFolder(_ name: String) -> Bool {
+        name.range(of: StemsLibrary.tag, options: .caseInsensitive) != nil
+    }
+
     /// `list` devolve o conteúdo de uma pasta. Uma falha interrompe tudo: uma lista
-    /// incompleta faria parecer que não falta baixar nada.
+    /// incompleta faria parecer que não falta baixar nada. A exceção é a pasta que não existe
+    /// mais: uma só, fixada, deixava a tela inteira sem atualizar.
     static func collect(
         from roots: [BreadcrumbFolder],
         list: @escaping @Sendable (BreadcrumbFolder) async throws -> [DriveItem]
-    ) async throws -> [DriveSongFolder] {
+    ) async throws -> Found {
+        var missing: [BreadcrumbFolder] = []
         // Uma pasta fixada dentro de outra, ou um atalho em círculo, só é aberta uma vez.
         var seenFolders = Set<String>()
         var seenTracks = Set<String>()
@@ -54,16 +75,26 @@ enum DriveSongs {
             for start in stride(from: 0, to: level.count, by: 6) {
                 try Task.checkCancellation()
                 let batch = Array(level[start..<min(start + 6, level.count)])
-                let results = try await withThrowingTaskGroup(of: (Int, [DriveItem]).self) { group in
+                let results = try await withThrowingTaskGroup(of: (Int, [DriveItem]?).self) { group in
                     for (index, visit) in batch.enumerated() {
                         let folder = visit.folder
-                        group.addTask { (index, try await list(folder)) }
+                        group.addTask {
+                            do {
+                                return (index, try await list(folder))
+                            } catch where isMissingFolder(error) {
+                                return (index, nil)
+                            }
+                        }
                     }
-                    var lists = Array(repeating: [DriveItem](), count: batch.count)
+                    var lists = [[DriveItem]?](repeating: nil, count: batch.count)
                     for try await (index, items) in group { lists[index] = items }
                     return lists
                 }
-                for (visit, items) in zip(batch, results) {
+                for (visit, result) in zip(batch, results) {
+                    guard let items = result else {
+                        missing.append(visit.folder)
+                        continue
+                    }
                     for item in items where item.isFolder && seenFolders.insert(item.id).inserted {
                         next.append(Visit(
                             folder: BreadcrumbFolder(id: item.id, name: item.name),
@@ -73,9 +104,7 @@ enum DriveSongs {
                     }
                     // Dentro de uma pasta "[Stems]", só as músicas prontas para o Estúdio: os
                     // instrumentos soltos encheriam a lista com dezenas de linhas por música.
-                    let isStemsFolder = visit.path.contains {
-                        $0.range(of: StemsLibrary.tag, options: .caseInsensitive) != nil
-                    }
+                    let isStemsFolder = visit.path.contains(where: DriveSongs.isStemsFolder)
                     let tracks = items.filter {
                         !$0.isFolder && (!isStemsFolder || StemsLibrary.isStemsFile($0))
                             && seenTracks.insert($0.id).inserted
@@ -86,7 +115,7 @@ enum DriveSongs {
             level = next
         }
 
-        return found
+        let folders = found
             .sorted { a, b in
                 if a.visit.root != b.visit.root { return a.visit.root < b.visit.root }
                 let left = a.visit.path.joined(separator: " / "), right = b.visit.path.joined(separator: " / ")
@@ -97,6 +126,54 @@ enum DriveSongs {
                 let names = visit.path.count > 1 ? Array(visit.path.dropFirst()) : visit.path
                 return DriveSongFolder(id: visit.folder.id, title: names.suffix(2).joined(separator: " / "), tracks: tracks)
             }
+        return Found(folders: folders, missingFolders: missing)
+    }
+
+    /// Músicas de cada subpasta, com tudo o que há dentro dela (id da subpasta → faixas), para
+    /// mostrar "8 de 12 no iPhone" sem abrir uma por uma. `list` recebe várias pastas de uma vez,
+    /// para não virar um pedido por pasta. nil = pastas demais para contar (ex.: o Drive inteiro).
+    static func songs(
+        under folders: [BreadcrumbFolder],
+        insideStems: Bool = false,
+        limit: Int = 400,
+        list: ([BreadcrumbFolder]) async throws -> [String: [DriveItem]]
+    ) async throws -> [String: [DriveItem]]? {
+        var seenFolders = Set<String>()
+        var seenTracks = Set<String>()
+        var result: [String: [DriveItem]] = [:]
+        var level: [(folder: BreadcrumbFolder, top: String, stems: Bool)] = []
+        for folder in folders where seenFolders.insert(folder.id).inserted {
+            result[folder.id] = []
+            level.append((folder, folder.id, insideStems || isStemsFolder(folder.name)))
+        }
+
+        while !level.isEmpty {
+            guard seenFolders.count <= limit else { return nil }
+            var next: [(folder: BreadcrumbFolder, top: String, stems: Bool)] = []
+            for start in stride(from: 0, to: level.count, by: 40) {
+                try Task.checkCancellation()
+                let batch = Array(level[start..<min(start + 40, level.count)])
+                let contents = try await list(batch.map(\.folder))
+                for visit in batch {
+                    for item in contents[visit.folder.id] ?? [] {
+                        if item.isFolder {
+                            guard seenFolders.insert(item.id).inserted else { continue }
+                            next.append((BreadcrumbFolder(id: item.id, name: item.name), visit.top,
+                                         visit.stems || isStemsFolder(item.name)))
+                        } else if !visit.stems || StemsLibrary.isStemsFile(item), seenTracks.insert(item.id).inserted {
+                            result[visit.top]?.append(item)
+                        }
+                    }
+                }
+            }
+            level = next
+        }
+        return result
+    }
+
+    /// Uma pasta aberta dentro de "[Stems]" segue a mesma regra das subpastas dela.
+    static func countable(_ tracks: [DriveItem], in folder: BreadcrumbFolder) -> [DriveItem] {
+        isStemsFolder(folder.name) ? tracks.filter(StemsLibrary.isStemsFile) : tracks
     }
 }
 

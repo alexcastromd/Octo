@@ -29,6 +29,10 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   lista nativa.
 - **Faixas gêmeas**: mesmo título+artista+álbum → rótulo com o que difere (formato/canais, pasta,
   arquivo, data) nas listas e no player.
+- **Drive × biblioteca** (branch `drive-biblioteca`): cada música do Drive mostra se está no iPhone, só no
+  Drive, com versão nova ou talvez repetida. A que entrou por Wi-Fi/AirDrop é reconhecida pelo conteúdo
+  (MD5). Pastas mostram "8 de 12 no iPhone" e "Baixar as que faltam" inclui as subpastas. Downloads seguem
+  com o app em segundo plano, e o índice da biblioteca tem cópia de segurança.
 - **Pastas vinculadas do iCloud Drive / Arquivos** na aba Fontes: navegar, "N faixas novas",
   importar uma ou todas (baixa do iCloud se preciso).
 - **Abrir com Octo** (Compartilhar → Octo no Arquivos, AirDrop, anexos), um arquivo por vez, com
@@ -49,6 +53,9 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 
 - **Erro do Google Drive `invalid_client`**: Client ID do OAuth apagado no Google Cloud ou que não
   bate com o bundle `com.mixandmaster.drive71player`.
+- **Enviar músicas locais para o Drive** (aprovado como ideia, ainda não feito): só leitura do arquivo local,
+  pasta "Octo" própria no Drive (permissão `drive.file`), envio retomável direto do disco, um por vez, e
+  "Salva no Drive" só depois de conferir o MD5. Sem sincronização automática: apagar de um lado não apaga do outro.
 - **Exportação 7.1 em AAC (no pipeline de upmix)**: os M4A saem como 7.1 MPEG-B (C Lc Rc L R Ls Rs LFE).
   Se os canais 7–8 são traseiros, o iOS toca na frente. Exportar como 7.1 surround
   (ex.: `afconvert -l MPEG_7_1_C`) ou em ALAC/FLAC.

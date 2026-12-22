@@ -13,6 +13,8 @@ struct DriveSongsView: View {
     @State private var isLoading = false
     @State private var hasLoaded = false
     @State private var errorMessage: String?
+    /// Pastas fixadas (ou dentro delas) que não existem mais no Drive.
+    @State private var missingFolders: [BreadcrumbFolder] = []
 
     var body: some View {
         let visible = visibleFolders
@@ -39,8 +41,22 @@ struct DriveSongsView: View {
                 }
             }
 
+            if !missingFolders.isEmpty {
+                Section {
+                    Label(
+                        "Não encontrei no Drive: \(missingFolders.map(\.name).joined(separator: ", ")). Se você fixou, pode desafixar em Fontes.",
+                        systemImage: "folder.badge.questionmark"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
             ForEach(visible, id: \.folder.id) { entry in
                 Section {
+                    if filter != .downloaded, entry.downloaded < entry.folder.tracks.count {
+                        DriveDownloadSummaryView(tracks: entry.folder.tracks)
+                    }
                     ForEach(entry.tracks) { track in
                         DriveTrackRow(item: track, queue: entry.tracks)
                     }
@@ -80,7 +96,7 @@ struct DriveSongsView: View {
             var tracks: [DriveItem] = []
             var downloaded = 0
             for track in folder.tracks {
-                let isDownloaded = offline.isDownloaded(track)
+                let isDownloaded = offline.driveStatus(of: track).isOnPhone
                 if isDownloaded { downloaded += 1 }
                 if filter.includes(isDownloaded: isDownloaded) { tracks.append(track) }
             }
@@ -125,9 +141,11 @@ struct DriveSongsView: View {
             let found = try await DriveSongs.collect(from: roots) { folder in
                 try await drive.listItems(inFolderId: folder.id, folderName: folder.name)
             }
-            folders = found
+            folders = found.folders
+            missingFolders = found.missingFolders
             hasLoaded = true
-            DriveSongsCache.save(found, for: roots)
+            DriveSongsCache.save(found.folders, for: roots)
+            await offline.linkDriveCopies(found.folders.flatMap(\.tracks))
         } catch {
             // Sair da tela no meio da procura não é erro para mostrar.
             if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {

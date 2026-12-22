@@ -40,6 +40,11 @@ private struct DriveFolderView: View {
     @State private var searchText = ""
     /// Pasta/busca cujos itens estão em `items`.
     @State private var loadedKey = ""
+    /// Muda a cada lista carregada, para refazer a contagem das subpastas.
+    @State private var loadCount = 0
+    @State private var countedLoad = 0
+    /// Músicas de cada subpasta, com as pastas dentro dela. nil = não contadas.
+    @State private var subfolderSongs: [String: [DriveItem]]?
     @AppStorage("pinnedDriveFolders") private var pinnedData = Data()
     @State private var pinnedFolders: [BreadcrumbFolder] = Self.decodePinnedFolders(
         UserDefaults.standard.data(forKey: "pinnedDriveFolders") ?? Data()
@@ -178,18 +183,6 @@ private struct DriveFolderView: View {
                         }
                     }
                 }
-                if !audioItems.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            let drive = GoogleDriveService(auth: auth)
-                            Task {
-                                await offline.downloadAll(audioItems, auth: auth, drive: drive)
-                            }
-                        } label: {
-                            Label("Baixar pasta inteira", systemImage: "arrow.down.circle")
-                        }
-                    }
-                }
                 if !isAtRoot {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -220,6 +213,42 @@ private struct DriveFolderView: View {
                 await loadCurrentFolder()
             }
         }
+        .task(id: loadCount) { await compareWithLibrary() }
+    }
+
+    /// Contar o Drive inteiro ou tudo o que foi compartilhado levaria pedidos demais.
+    private var countsSubfolders: Bool {
+        !isAtRoot && searchText.isEmpty
+            && folder.id != BreadcrumbFolder.driveRoot.id && folder.id != GoogleDriveService.sharedWithMeId
+    }
+
+    /// Conta as subpastas e reconhece o que já está no iPhone por outro caminho.
+    private func compareWithLibrary() async {
+        guard loadCount > 0, countedLoad != loadCount else { return }
+        let load = loadCount
+        // Primeiro o que está na tela: a contagem pode demorar.
+        await offline.linkDriveCopies(audioItems)
+        var songs: [String: [DriveItem]]?
+        if countsSubfolders {
+            let subfolders = items.filter(\.isFolder).map { BreadcrumbFolder(id: $0.id, name: $0.name) }
+            let drive = GoogleDriveService(auth: auth)
+            // A contagem é um extra: se falhar, a pasta segue funcionando sem ela.
+            songs = try? await DriveSongs.songs(
+                under: subfolders, insideStems: DriveSongs.isStemsFolder(folder.name),
+                list: { try await drive.listItems(inFolders: $0) }
+            )
+        }
+        guard !Task.isCancelled, load == loadCount else { return }
+        subfolderSongs = songs
+        countedLoad = load
+        if let songs { await offline.linkDriveCopies(songs.values.flatMap { $0 }) }
+    }
+
+    /// O que "Baixar as que faltam" considera: a pasta aberta e, se contadas, as subpastas.
+    private var folderSongs: [DriveItem] {
+        // Na ordem da tela, para baixar na ordem em que aparecem.
+        DriveSongs.countable(audioItems, in: folder)
+            + items.filter(\.isFolder).flatMap { subfolderSongs?[$0.id] ?? [] }
     }
 
     private var isAtRoot: Bool { isRoot }
@@ -439,17 +468,20 @@ private struct DriveFolderView: View {
                 .listRowBackground(Color.clear)
             } else {
                 Section {
-                    if !isAtRoot, !audioItems.isEmpty {
-                        DriveFolderDownloadSummaryView(
-                            audioItems: audioItems,
-                            progressStore: offline.downloadProgressStore
-                        )
+                    if !isAtRoot, searchText.isEmpty {
+                        let songs = folderSongs
+                        if !songs.isEmpty {
+                            DriveDownloadSummaryView(
+                                tracks: songs,
+                                skipsSubfolders: subfolderSongs == nil && items.contains(where: \.isFolder)
+                            )
+                        }
                     }
                     ForEach(items) { item in
                         if item.isFolder {
                             folderRow(item)
                         } else {
-                            DriveTrackRow(item: item, queue: audioItems)
+                            DriveTrackRow(item: item, queue: audioItems, showsFolder: !searchText.isEmpty)
                         }
                     }
                 }
@@ -471,10 +503,19 @@ private struct DriveFolderView: View {
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 36)
-                Text(folder.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    if let songs = subfolderSongs?[folder.id], !songs.isEmpty {
+                        let summary = offline.driveSummary(of: songs)
+                        let isComplete = summary.onPhone == summary.total
+                        Text(isComplete ? "Tudo no iPhone (\(summary.total))" : "\(summary.onPhone) de \(summary.total) no iPhone")
+                            .font(.caption)
+                            .foregroundStyle(isComplete ? Color.green : .secondary)
+                    }
+                }
                 Spacer()
             }
             .padding(.vertical, 4)
@@ -500,6 +541,7 @@ private struct DriveFolderView: View {
         let key = requestedID + "\u{1F}" + requestedSearch
         if key != loadedKey {
             setItems([])
+            subfolderSongs = nil
             loadedKey = key
         }
         do {
@@ -511,6 +553,7 @@ private struct DriveFolderView: View {
             // Descarta resposta atrasada se o usuário já foi para outra pasta/busca.
             guard requestedID == currentFolder.id, requestedSearch == searchText else { return }
             setItems(result)
+            loadCount += 1
         } catch {
             guard requestedID == currentFolder.id, requestedSearch == searchText else { return }
             // Navegação/pull-to-refresh cancelado não é erro para mostrar.
@@ -531,10 +574,12 @@ struct DriveTrackRow: View {
     let item: DriveItem
     /// O que toca em seguida.
     let queue: [DriveItem]
+    /// Na busca, cada resultado vem de uma pasta diferente.
+    var showsFolder = false
 
     var body: some View {
         let isCurrent = player.currentTrack?.id == item.id
-        let downloaded = offline.isDownloaded(item)
+        let status = offline.driveStatus(of: item)
 
         return HStack(spacing: 12) {
             Button {
@@ -570,9 +615,22 @@ struct DriveTrackRow: View {
                             }
                             DriveTrackDownloadBadge(
                                 itemID: item.id,
-                                downloaded: downloaded,
+                                status: status,
                                 progressStore: offline.downloadProgressStore
                             )
+                        }
+
+                        if showsFolder, let folderName = item.folderName {
+                            Label(folderName, systemImage: "folder")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        if case .maybe(let track) = status {
+                            Text("Parecida com “\(track.displayTitle)”, em \(DuplicateFinder.location(of: track))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
                     }
                     Spacer()
@@ -584,12 +642,12 @@ struct DriveTrackRow: View {
 
             DriveTrackDownloadControl(
                 item: item,
-                downloaded: downloaded,
+                status: status,
                 progressStore: offline.downloadProgressStore,
                 onDownload: {
                     let drive = GoogleDriveService(auth: auth)
                     Task {
-                        await offline.download(item: item, auth: auth, drive: drive)
+                        await offline.download(item: item, auth: auth, drive: drive, replacing: status == .outdated)
                     }
                 },
                 onCancel: {
@@ -638,67 +696,137 @@ struct DriveErrorSection: View {
     }
 }
 
-/// Resumo da pasta: quantas já estão no iPhone e quantas estão sendo baixadas.
-/// Observa `DownloadProgressStore` separado para não redesenhar a lista inteira a cada 1%.
-private struct DriveFolderDownloadSummaryView: View {
-    let audioItems: [DriveItem]
+/// Resumo de uma pasta: quantas já estão no iPhone e o botão para baixar só as que faltam.
+struct DriveDownloadSummaryView: View {
+    @Environment(GoogleAuthService.self) private var auth
     @Environment(OfflineManager.self) private var offline
-    let progressStore: DownloadProgressStore
+
+    let tracks: [DriveItem]
+    /// As subpastas ficaram fora da conta (ainda contando, ou são pastas demais).
+    var skipsSubfolders = false
 
     var body: some View {
-        let total = audioItems.count
-        var done = 0, active = 0
-        for item in audioItems {
-            if offline.isDownloaded(item) {
-                done += 1
-            } else if progressStore.isDownloading(item.id) {
-                active += 1
-            }
-        }
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: done == total ? "checkmark.circle.fill" : "arrow.down.circle")
-                    .foregroundStyle(done == total ? Color.green : Color.accentColor)
-                Text(done == total ? "Todas baixadas (\(total))" : "\(done) de \(total) baixadas")
+        let summary = offline.driveSummary(of: tracks)
+        let isComplete = summary.onPhone == summary.total
+
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text(isComplete ? "Tudo no iPhone (\(summary.total))" : "\(summary.onPhone) de \(summary.total) no iPhone")
                     .font(.subheadline.weight(.semibold))
-                if active > 0 {
-                    Text("· baixando \(active)")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.accentColor)
-                }
+            } icon: {
+                Image(systemName: isComplete ? "checkmark.circle.fill" : "iphone")
+                    .foregroundStyle(isComplete ? Color.green : Color.accentColor)
             }
-            Text("As baixadas ficam no iPhone e aparecem na aba Biblioteca. Arquivos: Documents/Drive.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+
+            DriveDownloadActions(
+                tracks: tracks, summary: summary, progressStore: offline.downloadProgressStore,
+                onDownload: {
+                    let drive = GoogleDriveService(auth: auth)
+                    Task { await offline.downloadAll(summary.missing, auth: auth, drive: drive) }
+                },
+                onCancel: { offline.cancelAllDownloads() }
+            )
+
+            ForEach(notes(summary), id: \.self) { note in
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 4)
-        .listRowBackground(Color.clear)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func notes(_ summary: DriveDownloadSummary) -> [String] {
+        var notes: [String] = []
+        if summary.maybe > 0 {
+            notes.append(summary.maybe == 1
+                ? "1 talvez você já tenha. Ela não entra no botão: confira na lista."
+                : "\(summary.maybe) talvez você já tenha. Elas não entram no botão: confira na lista.")
+        }
+        if summary.outdated > 0 {
+            notes.append(summary.outdated == 1
+                ? "1 tem versão nova no Drive. Toque na seta dela para trocar."
+                : "\(summary.outdated) têm versão nova no Drive. Toque na seta de cada uma para trocar.")
+        }
+        if skipsSubfolders { notes.append("Sem contar as subpastas.") }
+        return notes
     }
 }
 
-/// Rótulo de status de download na linha da faixa ("Baixada" / "Baixando…").
+/// Botão de baixar ou de cancelar. Observa o progresso separado do resto, para o resumo da
+/// pasta não ser refeito a cada 1% baixado.
+private struct DriveDownloadActions: View {
+    let tracks: [DriveItem]
+    let summary: DriveDownloadSummary
+    let progressStore: DownloadProgressStore
+    let onDownload: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        let active = tracks.reduce(0) { $0 + (progressStore.isDownloading($1.id) ? 1 : 0) }
+        if active > 0 {
+            HStack {
+                Text("Baixando \(active)…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancelar downloads", action: onCancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        } else if !summary.missing.isEmpty {
+            Button(action: onDownload) {
+                Label(title, systemImage: "arrow.down.circle")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private var title: String {
+        let count = summary.missing.count
+        let title = count == 1 ? "Baixar a que falta" : "Baixar as \(count) que faltam"
+        guard summary.missingBytes > 0 else { return title }
+        let size = ByteCountFormatter.string(fromByteCount: summary.missingBytes, countStyle: .file)
+        return title + " · " + (summary.hasUnknownSize ? "mais de \(size)" : size)
+    }
+}
+
+/// Onde está a música: no iPhone, só no Drive, com versão nova ou talvez repetida.
 private struct DriveTrackDownloadBadge: View {
     let itemID: String
-    let downloaded: Bool
+    let status: DriveTrackStatus
     let progressStore: DownloadProgressStore
 
     var body: some View {
-        if downloaded {
-            Label("Baixada", systemImage: "checkmark")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.green)
-        } else if progressStore.isDownloading(itemID) {
-            Text("Baixando…")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+        if progressStore.isDownloading(itemID) {
+            label("Baixando…", color: .accentColor)
+        } else {
+            switch status {
+            case .onPhone: label("No iPhone", systemImage: "checkmark", color: .green)
+            case .outdated: label("Versão nova no Drive", systemImage: "arrow.triangle.2.circlepath", color: .orange)
+            case .maybe: label("Talvez você já tenha", systemImage: "questionmark.circle", color: .orange)
+            case .missing: label("Só no Drive", systemImage: "icloud", color: .secondary)
+            }
         }
+    }
+
+    private func label(_ text: String, systemImage: String? = nil, color: Color) -> some View {
+        HStack(spacing: 3) {
+            if let systemImage { Image(systemName: systemImage) }
+            Text(text)
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(color)
+        .lineLimit(1)
     }
 }
 
 /// Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar.
 private struct DriveTrackDownloadControl: View {
     let item: DriveItem
-    let downloaded: Bool
+    let status: DriveTrackStatus
     let progressStore: DownloadProgressStore
     let onDownload: () -> Void
     let onCancel: () -> Void
@@ -721,17 +849,19 @@ private struct DriveTrackDownloadControl: View {
                 }
             }
             .buttonStyle(.plain)
-        } else if downloaded {
+            .accessibilityLabel("Cancelar download")
+        } else if status == .onPhone {
             Image(systemName: "checkmark.circle.fill")
                 .font(.title3)
                 .foregroundStyle(.green)
         } else {
             Button(action: onDownload) {
-                Image(systemName: "arrow.down.circle")
+                Image(systemName: status == .outdated ? "arrow.down.circle.fill" : "arrow.down.circle")
                     .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(status == .outdated ? Color.orange : .secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(status == .outdated ? "Trocar pela versão nova" : "Baixar")
         }
     }
 }
