@@ -483,8 +483,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     // MARK: - Mistura (mesmos gestos do Palco: toque tira, segurar deixa só ele)
 
     func isGroupOn(_ group: StemsManifest.Group) -> Bool {
-        if let solo = mix.solo { return solo == group.nome }
-        return !mix.muted.contains(group.nome)
+        mix.isGroupOn(group)
     }
 
     func toggleGroup(_ group: StemsManifest.Group) {
@@ -512,10 +511,6 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         mixChanged()
     }
 
-    func stemGain(_ stem: StemsManifest.Stem) -> Float {
-        mix.stemGains[stem.id] ?? 1
-    }
-
     func toggleStem(_ stem: StemsManifest.Stem, in group: StemsManifest.Group) {
         guard case .ready = loadState else { return }
         mix.toggleStem(stem, in: group)
@@ -528,11 +523,13 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         mixChanged()
     }
 
-    /// Volta os níveis de um grupo (o próprio e os dos stems) para 100%.
-    func resetLevels(of group: StemsManifest.Group) {
-        guard case .ready = loadState else { return }
-        mix.resetLevels(of: group)
-        mixChanged()
+    /// Só o som, enquanto o dedo desliza: não grava nem muda `mix`, então nada mais na tela é
+    /// redesenhado. Ao soltar, `setStemGain` vale de verdade.
+    func previewStemGain(_ value: Float, for stem: StemsManifest.Stem, in group: StemsManifest.Group) {
+        guard case .ready(let loaded) = loadState else { return }
+        var preview = mix
+        preview.setStemGain(max(0, min(1, value)), for: stem, in: group)
+        applyMix(preview, to: loaded)
     }
 
     func resetMix() {
@@ -545,12 +542,11 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
 
     private func mixChanged() {
         guard case .ready(let loaded) = loadState else { return }
-        applyMix(to: loaded)
+        applyMix(mix, to: loaded)
         StemsMixStore.save(mix, for: loaded.track.id)
     }
 
-    /// Volume final de cada faixa: grupo ligado × nível do grupo × nível do stem.
-    private func applyMix(to loaded: LoadedStems) {
+    private func applyMix(_ mix: StemsMix, to loaded: LoadedStems) {
         let audioMix = AVMutableAudioMix()
         var params: [AVMutableAudioMixInputParameters] = []
         var assignedTrackIDs = Set<CMPersistentTrackID>()
@@ -558,12 +554,11 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         assignedTrackIDs.reserveCapacity(loaded.compositionTracks.count)
 
         for group in loaded.manifest.grupos {
-            let groupVolume: Float = isGroupOn(group) ? groupGain(group) : 0
             for stem in group.stems {
                 guard let track = loaded.compositionTracks[stem.faixa],
                       assignedTrackIDs.insert(track.trackID).inserted else { continue }
                 let p = AVMutableAudioMixInputParameters(track: track)
-                p.setVolume(groupVolume * stemGain(stem), at: .zero)
+                p.setVolume(mix.volume(of: stem, in: group), at: .zero)
                 params.append(p)
             }
         }
@@ -778,7 +773,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         loadState = .ready(loaded)
         player.replaceCurrentItem(with: loaded.item)
         observeEnd(of: loaded.item)
-        applyMix(to: loaded)
+        applyMix(mix, to: loaded)
         attachTimeObserver()
         loadTask = nil
 

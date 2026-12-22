@@ -25,6 +25,24 @@ struct StemsMix: Codable, Equatable {
         }
     }
 
+    func isGroupOn(_ group: StemsManifest.Group) -> Bool {
+        if let solo { return solo == group.nome }
+        return !muted.contains(group.nome)
+    }
+
+    /// Volume final de um stem: grupo ligado × volume do grupo × volume do stem.
+    func volume(of stem: StemsManifest.Stem, in group: StemsManifest.Group) -> Float {
+        isGroupOn(group) ? (groupGains[group.nome] ?? 1) * (stemGains[stem.id] ?? 1) : 0
+    }
+
+    /// Volume mostrado na linha de um stem (0 = desligado). Num grupo de um stem só não há outro
+    /// lugar para ver o volume do grupo (de misturas salvas por versões anteriores): entra na conta.
+    func level(of stem: StemsManifest.Stem, in group: StemsManifest.Group) -> Float {
+        guard isStemOn(stem, in: group) else { return 0 }
+        let groupGain = group.stems.count == 1 ? groupGains[group.nome] ?? 1 : 1
+        return groupGain * (stemGains[stem.id] ?? 1)
+    }
+
     /// Um stem está ligado quando o grupo não foi desligado e o volume dele não é zero.
     func isStemOn(_ stem: StemsManifest.Stem, in group: StemsManifest.Group) -> Bool {
         !muted.contains(group.nome) && (stemGains[stem.id] ?? 1) > 0
@@ -57,17 +75,11 @@ struct StemsMix: Codable, Equatable {
             stemGains[stem.id] = nil
             toggleStem(stem, in: group)
         } else {
+            // Mudo porque outro grupo está em "só ele": sai do modo, senão o volume mudaria sem som.
+            if solo != group.nome { solo = nil }
+            if group.stems.count == 1 { groupGains[group.nome] = nil }
             if !isOn { toggleStem(stem, in: group) }
             stemGains[stem.id] = value >= 0.995 ? nil : value
-        }
-    }
-
-    /// Volta o volume do grupo e dos stems dele para 100%.
-    mutating func resetLevels(of group: StemsManifest.Group) {
-        groupGains[group.nome] = nil
-        for stem in group.stems {
-            stemGains[stem.id] = nil
-            forgetOffGain(stem)
         }
     }
 
@@ -105,7 +117,9 @@ struct StemsMix: Codable, Equatable {
         }
         let lowered = zip(group.stems, gains).filter { $0.1 > 0 && $0.1 < 0.995 }
         if lowered.count == 1, let (stem, gain) = lowered.first {
-            parts.append("\(stem.nome) \(Int((gain * 100).rounded()))%")
+            let percent = "\(Int((gain * 100).rounded()))%"
+            // Grupo de um stem só: o nome já está no título da linha.
+            parts.append(group.stems.count == 1 ? percent : "\(stem.nome) \(percent)")
         } else if lowered.count > 1 {
             parts.append("Volume alterado")
         }

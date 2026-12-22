@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Player
 
@@ -105,9 +106,11 @@ struct StemsPlayerView: View {
     }
 }
 
-/// Lista dos grupos num cartão translúcido. Tocar tira/coloca o grupo; segurar deixa só ele
-/// (os mesmos gestos das caixas do Palco); o ícone de controles abre a janela com os stems do grupo.
-/// Uma superfície só, com divisórias como nas listas do iOS (sem um cartão por linha).
+/// Lista dos grupos num cartão translúcido, que ocupa a altura toda do quadrado: com poucos grupos as
+/// linhas crescem, em vez de sobrar espaço embaixo. Linha clara = ligada.
+///
+/// Tocar tira/coloca o grupo; segurar deixa só ele (os mesmos gestos das caixas do Palco). Grupo de um
+/// instrumento só: deslizar na linha muda o volume. Com mais de um, o ícone abre a janela com eles.
 private struct StemsGroupList: View {
     @Environment(StemsPlayer.self) private var player
 
@@ -135,6 +138,7 @@ private struct StemsGroupList: View {
         VStack(spacing: 0) {
             ForEach(groups) { group in
                 StemsGroupRow(group: group)
+                    .frame(minHeight: 50, maxHeight: 80)
                     .overlay(alignment: .top) {
                         if group.id != groups.first?.id {
                             Divider().padding(.leading, 50) // alinhada ao nome, depois do ícone
@@ -151,60 +155,77 @@ private struct StemsGroupRow: View {
 
     var body: some View {
         let isOn = player.isGroupOn(group)
-        let isSolo = player.mix.solo == group.nome
-        let summary = player.mix.summary(for: group)
-        HStack(spacing: 4) {
-            HStack(spacing: 12) {
-                Image(systemName: StemsGroupRow.symbol(for: group.nome))
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: 24)
-                    .opacity(isOn ? 1 : 0.35)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(group.nome)
-                        .font(.body.weight(isSolo ? .bold : .semibold))
-                        .foregroundStyle(isOn ? Color.primary : Color.secondary.opacity(0.7))
-                        .lineLimit(1)
-                    // Só quando algo dentro do grupo foi mexido.
-                    if let summary {
-                        Text(summary)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        let fill = Color.white.opacity(player.mix.solo == group.nome ? 0.3 : 0.1)
+        Group {
+            if group.stems.count == 1, let stem = group.stems.first {
+                StemVolumeSurface(stem: stem, group: group, isMuted: !isOn, fill: fill) { percent in
+                    name(isOn: percent > 0, value: percent > 0 && percent < 100 ? "\(percent)%" : nil)
                 }
-                Spacer(minLength: 4)
+            } else {
+                HStack(spacing: 4) {
+                    // Só quando algo dentro do grupo foi mexido.
+                    name(isOn: isOn, summary: player.mix.summary(for: group))
+                    StemsGroupButton(group: group)
+                }
+                .background(isOn ? fill : .clear)
             }
-            .padding(.leading, 14)
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .contentShape(Rectangle())
-            .gesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .exclusively(before: TapGesture())
-                    .onEnded { value in
-                        guard player.isReady else { return }
-                        switch value {
-                        case .first:
-                            withAnimation(.snappy) { player.solo(group) }
-                        case .second:
-                            withAnimation(.snappy) { player.toggleGroup(group) }
-                        }
-                    }
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(group.nome)
-            .accessibilityValue([isSolo ? "Só ele" : (isOn ? "Ligado" : "Desligado"), summary]
-                .compactMap { $0 }.joined(separator: ", "))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Toque para tirar ou colocar. Segure para ouvir só ele.")
-            .accessibilityAction(named: "Ouvir só ele") {
-                guard player.isReady else { return }
-                player.solo(group)
-            }
-
-            StemsGroupButton(group: group)
         }
         .disabled(!player.isReady)
-        .background(isSolo ? Color.white.opacity(0.22) : Color.clear)
+    }
+
+    private func name(isOn: Bool, value: String? = nil, summary: String? = nil) -> some View {
+        let isSolo = player.mix.solo == group.nome
+        return HStack(spacing: 12) {
+            Image(systemName: Self.symbol(for: group.nome))
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 24)
+                .opacity(isOn ? 1 : 0.35)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(group.nome)
+                    .font(.body.weight(isSolo ? .bold : .semibold))
+                    .foregroundStyle(isOn ? Color.primary : Color.secondary.opacity(0.7))
+                    .lineLimit(1)
+                if let summary {
+                    Text(summary)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if let value {
+                Text(value)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 14)
+            }
+        }
+        .padding(.leading, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .gesture(
+            LongPressGesture(minimumDuration: 0.4)
+                .exclusively(before: TapGesture())
+                .onEnded { value in
+                    guard player.isReady else { return }
+                    switch value {
+                    case .first:
+                        withAnimation(.snappy) { player.solo(group) }
+                    case .second:
+                        withAnimation(.snappy) { player.toggleGroup(group) }
+                    }
+                }
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(group.nome)
+        .accessibilityValue([isSolo ? "Só ele" : (isOn ? "Ligado" : "Desligado"), value ?? summary]
+            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Toque para tirar ou colocar. Segure para ouvir só ele.")
+        .accessibilityAction(named: "Ouvir só ele") {
+            guard player.isReady else { return }
+            player.solo(group)
+        }
     }
 
     /// Ícone de cada grupo (monocromático, como o Palco: a cor fica com a capa).
@@ -239,7 +260,8 @@ private struct StemsGroupButton: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 44, height: 50)
+                .frame(width: 44)
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -257,129 +279,157 @@ private struct StemsGroupButton: View {
 }
 
 private struct StemsGroupPopover: View {
-    @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
 
     var body: some View {
+        // Do tamanho exato dos instrumentos. Restaurar fica só na barra de baixo do player: um botão
+        // aqui, escondido até algo mudar, deixava um vão embaixo da lista.
         // Sem rolagem quando cabe, para ela não disputar o dedo com o volume.
         ViewThatFits(in: .vertical) {
             content
             ScrollView { content }
         }
-        .frame(width: StemVolumeRow.width + 24)
+        .frame(width: 274)
     }
 
     private var content: some View {
-        let hasChanges = player.mix.summary(for: group) != nil
-        return VStack(spacing: 6) {
+        VStack(spacing: 6) {
             ForEach(group.stems) { stem in
                 StemVolumeRow(stem: stem, group: group)
             }
-            // Invisível (e não ausente) sem mudanças: a janela não muda de tamanho sob o dedo.
-            Button("Restaurar", systemImage: "arrow.counterclockwise") {
-                player.resetLevels(of: group)
-            }
-            .font(.subheadline)
-            .buttonStyle(.plain)
-            .frame(minHeight: 36)
-            .opacity(hasChanges ? 1 : 0)
-            .disabled(!hasChanges)
-            .accessibilityHidden(!hasChanges)
         }
         .padding(12)
     }
 }
 
-/// Um stem: tocar liga ou desliga; deslizar para os lados muda o volume, e a própria linha enche
-/// (como o brilho na Central de Controle, que o iOS não oferece pronto para os apps).
+/// Um stem dentro da janela: tocar liga ou desliga; deslizar para os lados muda o volume.
 private struct StemVolumeRow: View {
-    static let width: CGFloat = 250
-
     @Environment(StemsPlayer.self) private var player
     let stem: StemsManifest.Stem
     let group: StemsManifest.Group
 
-    /// Volta a falso também quando o sistema cancela o gesto (onEnded não avisaria).
-    @GestureState private var isDragging = false
-    @State private var dragStart: Double?
-    /// Volume mostrado durante o arraste: a linha segue o dedo sem esperar o áudio.
-    @State private var draft: Double?
-    @State private var lastApplied = Date.distantPast
+    var body: some View {
+        StemVolumeSurface(stem: stem, group: group, fill: .white.opacity(0.35)) { percent in
+            HStack {
+                Text(stem.nome)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(percent == 0 ? "Desligado" : (percent < 100 ? "\(percent)%" : ""))
+                    .font(.footnote.monospacedDigit())
+            }
+            .foregroundStyle(percent > 0 ? .primary : .secondary)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .contentShape(Rectangle())
+            .onTapGesture { player.toggleStem(stem, in: group) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stem.nome)
+            .accessibilityValue(percent > 0 ? "\(percent)%" : "Desligado")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Toque para ligar ou desligar.")
+            .accessibilityAction { player.toggleStem(stem, in: group) }
+        }
+        .background(.black.opacity(0.18))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// Volume de um stem na própria linha: deslizar para os lados enche ou esvazia o fundo (como o brilho
+/// na Central de Controle, que o iOS não oferece pronto para os apps).
+private struct StemVolumeSurface<Content: View>: View {
+    @Environment(StemsPlayer.self) private var player
+    let stem: StemsManifest.Stem
+    let group: StemsManifest.Group
+    /// Sem som agora por causa do grupo (desligado, ou outro em "só ele"): a linha aparece vazia.
+    var isMuted = false
+    let fill: Color
+    /// Recebe a porcentagem do momento, inclusive durante o arraste.
+    @ViewBuilder let content: (Int) -> Content
+
+    /// Quanto o dedo andou (nil = parado).
+    @State private var dragged: CGFloat?
+    @State private var width: CGFloat = 300
 
     private var saved: Double {
-        player.mix.isStemOn(stem, in: group) ? Double(player.stemGain(stem)) : 0
+        isMuted ? 0 : Double(player.mix.level(of: stem, in: group))
+    }
+
+    /// Durante o arraste a linha segue o dedo ponto a ponto; `saved` só muda ao soltar.
+    private func value(dragged: CGFloat?) -> Double {
+        min(1, max(0, saved + Double((dragged ?? 0) / max(width, 1))))
     }
 
     var body: some View {
-        let value = draft ?? saved
-        let isOn = value > 0
-        let percent = Int((value * 100).rounded())
-        HStack {
-            Text(stem.nome)
-                .font(.body.weight(.medium))
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Text(isOn ? (percent < 100 ? "\(percent)%" : "") : "Desligado")
-                .font(.footnote.monospacedDigit())
-        }
-        .foregroundStyle(isOn ? .primary : .secondary)
-        .padding(.horizontal, 14)
-        .frame(width: Self.width)
-        .frame(minHeight: 46)
-        .background(alignment: .leading) {
-            Rectangle()
-                .fill(.primary.opacity(0.25))
-                .frame(width: Self.width * value)
-        }
-        .background(.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { player.toggleStem(stem, in: group) }
-        .gesture(drag)
-        .onChange(of: isDragging) { _, dragging in
-            guard !dragging else { return }
-            if let draft { apply(draft) }
-            draft = nil
-            dragStart = nil
-        }
-        // Mudar o volume refaz a mistura de todas as faixas: no máximo 10 vezes por segundo.
-        .task(id: draft) {
-            guard let draft else { return }
-            let wait = 0.1 - Date.now.timeIntervalSince(lastApplied)
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-            guard !Task.isCancelled else { return }
-            apply(draft)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stem.nome)
-        .accessibilityValue(isOn ? "\(percent)%" : "Desligado")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Toque para ligar ou desligar.")
-        .accessibilityAction { player.toggleStem(stem, in: group) }
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: apply(min(1, saved + 0.1))
-            case .decrement: apply(max(0, saved - 0.1))
-            @unknown default: break
+        let value = value(dragged: dragged)
+        content(Int((value * 100).rounded()))
+            .background(alignment: .leading) {
+                Rectangle()
+                    .fill(fill)
+                    .frame(width: width * value)
             }
-        }
-    }
-
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .updating($isDragging) { _, state, _ in state = true }
-            .onChanged { gesture in
-                let start = dragStart ?? saved
-                dragStart = start
-                let raw = start + gesture.translation.width / Self.width
-                // De 5 em 5%: suave para o dedo e sem recalcular a cada ponto da tela.
-                draft = min(1, max(0, (raw * 20).rounded() / 20))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .gesture(HorizontalPan(onChanged: { drag(to: $0) }, onEnded: { endDrag() }))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: player.setStemGain(Float(min(1, saved + 0.1)), for: stem, in: group)
+                case .decrement: player.setStemGain(Float(max(0, saved - 0.1)), for: stem, in: group)
+                @unknown default: break
+                }
             }
     }
 
-    private func apply(_ value: Double) {
-        lastApplied = .now
-        guard abs(value - saved) > 0.001 else { return }
-        player.setStemGain(Float(value), for: stem, in: group)
+    private func drag(to translation: CGFloat) {
+        guard player.isReady else { return }
+        // O som acompanha de 5 em 5%; mais que isso não se ouve e só gastaria bateria.
+        let step = (value(dragged: translation) * 20).rounded() / 20
+        if step != (value(dragged: dragged) * 20).rounded() / 20 {
+            player.previewStemGain(Float(step), for: stem, in: group)
+        }
+        dragged = translation
+    }
+
+    private func endDrag() {
+        guard let last = dragged else { return }
+        dragged = nil
+        // Porcentagem inteira, igual à mostrada: perto de zero é desligado, não "0%".
+        player.setStemGain(Float((value(dragged: last) * 100).rounded() / 100), for: stem, in: group)
+    }
+}
+
+/// Deslizar para os lados. Gesto do UIKit, como o de fechar o player (`PlayerDismissPan`): só começa
+/// quando o dedo vai mais para o lado, então puxar para baixo em cima da lista continua fechando.
+private struct HorizontalPan: UIGestureRecognizerRepresentable {
+    let onChanged: (CGFloat) -> Void
+    let onEnded: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed:
+            onChanged(recognizer.translation(in: recognizer.view).x)
+        case .ended, .cancelled, .failed:
+            onEnded()
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
+        }
     }
 }

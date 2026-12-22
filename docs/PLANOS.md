@@ -78,8 +78,8 @@ Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arqui
   `AVAudioMix` com o volume de cada uma; pausa os outros players (`.stemsWillPlay`), tela bloqueada,
   mini player e mistura lembrada por música (`StemsMixStore`).
 - `StemsPlayerView`: mesma cara do Tocando agora, com **Capa | Stems** na barra de baixo. Lista dos
-  grupos: tocar tira/coloca, segurar deixa só ele; o ícone de controles abre a folha com o volume do
-  grupo e de cada stem.
+  grupos: tocar tira/coloca, segurar deixa só ele. Grupo de um stem só: deslizar na linha muda o
+  volume. Com mais de um, o ícone de controles abre uma janela com eles (mesmos gestos).
 - Falta: medidor de nível real por grupo (hoje o ícone só anima enquanto toca); se a troca de volume
   tiver atraso ou estalo, passar para `AVAudioEngine` com um `AVAudioPlayerNode` por faixa.
 
@@ -103,6 +103,30 @@ Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arqui
 - **Volume igual entre faixas** (ReplayGain / medição ao baixar).
 - **Exportar binaural** de uma faixa 7.1 para compartilhar.
 - **Mixer salvo por faixa individual** (hoje pode ser mantido entre faixas pelo nome do canal).
+
+### Compartilhar mais código entre os players (anotado em 21/12/2026, sem data para fazer)
+**Por que há três players:** cada um abre um tipo de arquivo. Biblioteca (`AudioPlayerManager`): um
+arquivo com todos os canais. 7.1.4 (`Surround714Player`): dois FLACs (base de 8 canais + alturas de 4),
+porque FLAC aceita no máximo 8 canais. Stems (`StemsPlayer`): um `.m4a` com uma faixa por stem. Para
+quem usa, biblioteca e 7.1.4 são quase iguais (canais, Palco, mudo, solo, volume, predefinições).
+
+**Já compartilhado:** `FullPlayerLayout`, `PlaybackClock`, `NowPlayingCenterHelper` e `PlaybackRouter`
+(os três); `LiveChannelStage`, `ChannelPresetButton` e `ChannelMeter` (biblioteca e 7.1.4).
+
+**Daria para unir, do melhor custo-benefício para o pior:**
+1. **Regras do mixer** (biblioteca + 7.1.4): o `Surround714Player` reescreve mudo, solo, volume,
+   predefinição e restaurar; usar o `ChannelMix`, já testado. Abre caminho para o 7.1.4 lembrar o mixer.
+2. **Ligações, fone desconectado e reinício do áudio** (os três): o `Surround714Player` ainda escuta o
+   iOS sozinho em `observe()`; passar para `AudioSessionLifecycleParticipant`, como os outros.
+3. **Fila** (os três): só a biblioteca usa `PlaybackQueue`, que só aceita `DriveItem`. Se aceitasse
+   qualquer tipo de faixa, 7.1.4 e Stems poderiam ganhar aleatório e repetir. Só vale se fizer falta.
+
+**Manter separado:** o motor de som e o carregamento de cada um, e o mixer dos Stems (controla
+instrumentos e grupos, não caixas de som).
+
+**Ideia maior, não pedida por enquanto:** o par 7.1.4 virar uma música normal na biblioteca, com a
+mesma tela e uma fila só, mantendo os dois motores por baixo. Pode haver uma pequena pausa na troca
+entre uma faixa comum e uma 7.1.4.
 
 ### Importação e biblioteca
 - **Extensão de compartilhamento** para mandar várias músicas de uma vez (pode não instalar com conta grátis).

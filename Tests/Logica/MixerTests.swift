@@ -204,8 +204,20 @@ final class MixerTests: XCTestCase {
         mix.toggleStem(drums.stems[0], in: drums)
         mix.setStemGain(0.3, for: drums.stems[2], in: drums)
         mix.toggleStem(drums.stems[2], in: drums)
-        mix.resetLevels(of: drums)
-        XCTAssertEqual(mix, StemsMix(), "restaurar também esquece os volumes guardados")
+        mix.toggleStem(drums.stems[2], in: drums)
+        XCTAssertEqual(mix.level(of: drums.stems[2], in: drums), 0.3)
+
+        let voice = StemsManifest.Group(nome: "Voz", stems: [stem("Voz", 3)])
+        mix = StemsMix(solo: "Voz", groupGains: ["Voz": 0.5], stemGains: ["Voz": 0.5])
+        XCTAssertEqual(mix.volume(of: voice.stems[0], in: voice), 0.25)
+        XCTAssertEqual(mix.volume(of: drums.stems[0], in: drums), 0, "em solo, os outros grupos ficam mudos")
+        mix.groupGains = [:]
+        XCTAssertEqual(mix.summary(for: voice), "50%", "grupo de um stem só não repete o nome")
+
+        mix = StemsMix(solo: "Bateria", groupGains: ["Voz": 0.5], stemGains: ["Voz": 0.5])
+        XCTAssertEqual(mix.level(of: voice.stems[0], in: voice), 0.25, "volume antigo do grupo aparece na linha")
+        mix.setStemGain(0.8, for: voice.stems[0], in: voice)
+        XCTAssertEqual(mix, StemsMix(stemGains: ["Voz": 0.8]), "dar volume a um grupo mudo sai do 'só ele'")
 
         let old = Data(#"{"muted":["Baixo"],"groupGains":{},"stemGains":{"Bumbo":0.5}}"#.utf8)
         XCTAssertEqual(try? JSONDecoder().decode(StemsMix.self, from: old),
