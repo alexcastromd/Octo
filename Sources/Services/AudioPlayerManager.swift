@@ -365,7 +365,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
               let again = expectedNextIndex(), queue[again].id == track.id else { return }
 
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 12
         // A próxima começa com o Espacial (o "Estéreo" vale só para a faixa em que foi escolhido).
         item.allowedAudioSpatializationFormats = .monoStereoAndMultichannel
         // O tap da próxima é preparado com a atual ainda tocando: começar já nos valores atuais
@@ -1411,7 +1410,8 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             guard !Task.isCancelled, generation == loadGeneration else { return }
 
             let playerItem = AVPlayerItem(asset: asset)
-            playerItem.preferredForwardBufferDuration = 12
+            // Sem reserva fixa: com só 12 s o streaming tende a baixar aos poucos e manter o
+            // Wi-Fi/4G acordado. O iOS escolhe a reserva conforme a rede e deixa o rádio descansar.
             applySpatialSetting(to: playerItem)
 
             let avPlayer = AVQueuePlayer(items: [playerItem])
@@ -1928,7 +1928,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
               generation == loadGeneration, self.player === player else { return false }
         streamTokenExpiry = authService.accessTokenExpiry
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 12
         applySpatialSetting(to: item)
         cancelSpatialSwitchTask()
         cancelGaplessNext()

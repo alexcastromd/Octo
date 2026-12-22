@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-22T19:51:05+00:00`
+- **Gerado em:** `2026-12-22T19:51:53+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -157,8 +157,8 @@ Total de padrões de fonte distintos: **54**. SF Symbols únicos encontrados: **
 | `ChannelStageView` | View | `Sources/Views/OctoStyle.swift:53` | — |
 | `ChannelStageBackdropView` | View | `Sources/Views/OctoStyle.swift:205` | Fundo estático do palco (anéis de referência e marcador do ouvinte). |
 | `ChannelStageNodesView` | View | `Sources/Views/OctoStyle.swift:246` | Camada de nós do palco com layout pré-calculado, animações, gestos e acessibilidade. |
-| `LiveChannelStageNodesView` | View | `Sources/Views/OctoStyle.swift:326` | Subview isolada que observa `meter.levels` (15x/s), mantendo o fundo estático e o |
-| `LiveChannelStage` | View | `Sources/Views/OctoStyle.swift:352` | Palco ligado ao medidor. Só a subview de nós observa os níveis (15x/s); |
+| `LiveChannelStageNodesView` | View | `Sources/Views/OctoStyle.swift:327` | Subview isolada que observa `meter.levels` (15x/s), mantendo o fundo estático e o |
+| `LiveChannelStage` | View | `Sources/Views/OctoStyle.swift:353` | Palco ligado ao medidor. Só a subview de nós observa os níveis (15x/s); |
 | `OfflineLibraryView` | View | `Sources/Views/OfflineLibraryView.swift:4` | — |
 | `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:919` | — |
 | `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1288` | — |

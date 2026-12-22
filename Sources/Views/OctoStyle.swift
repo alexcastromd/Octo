@@ -296,7 +296,8 @@ private struct ChannelStageNodesView: View {
         }
         .frame(width: 48, height: 48)
         .scaleEffect(isMuted ? 0.86 : 1)
-        .animation(.linear(duration: 0.1), value: level)
+        // O brilho não é animado: o medidor já manda 15 níveis por segundo, e uma animação de 0,1 s
+        // começava antes de a anterior acabar, redesenhando as caixas na taxa máxima da tela sem parar.
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isMuted)
         .contentShape(shape)
         .onTapGesture {

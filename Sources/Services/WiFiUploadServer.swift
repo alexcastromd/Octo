@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Network
 import Observation
+import os
 import UIKit
 
 @MainActor
@@ -19,6 +20,11 @@ final class WiFiUploadServer {
     @ObservationIgnored private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.mixandmaster.wifi-upload", qos: .userInitiated)
     @ObservationIgnored private weak var offlineManager: OfflineManager?
+    /// Ligado, o servidor não deixa a tela apagar: esquecido, esquentava e gastava bateria até alguém
+    /// bloquear o iPhone. Sem nenhum navegador usando por este tempo, desliga sozinho.
+    private static let idleLimit: TimeInterval = 10 * 60
+    @ObservationIgnored private var idleTask: Task<Void, Never>?
+    private let activity = UploadActivity()
 
     func start(offlineManager: OfflineManager) {
         // isRunning só vira true quando o listener fica pronto; checar o listener evita
@@ -48,6 +54,7 @@ final class WiFiUploadServer {
                         let ip = Self.localWiFiIPAddress() ?? "localhost"
                         self.serverURL = "http://\(ip):8080"
                     case .failed(let error):
+                        self.idleTask?.cancel()
                         self.listener?.cancel()
                         self.listener = nil
                         self.isRunning = false
@@ -66,11 +73,13 @@ final class WiFiUploadServer {
 
             let docsDir = offlineManager.documentsDir
             let gate = pinGate
+            let activity = self.activity
             listener.newConnectionHandler = { [weak self] connection in
                 let handler = HTTPConnectionHandler(
                     connection: connection,
                     documentsDir: docsDir,
                     pinGate: gate,
+                    activity: activity,
                     onFileSaved: { [weak self] filename in
                         Task { @MainActor in
                             guard let self else { return }
@@ -85,12 +94,32 @@ final class WiFiUploadServer {
 
             listener.start(queue: queue)
             self.listener = listener
+            stopWhenIdle()
         } catch {
             errorMessage = "Não foi possível abrir a porta 8080: \(error.localizedDescription)"
         }
     }
 
+    /// Dorme até a hora em que o limite venceria; se houve envio nesse meio tempo, espera o que falta.
+    private func stopWhenIdle() {
+        activity.touch()
+        idleTask?.cancel()
+        idleTask = Task { [weak self, activity] in
+            while !Task.isCancelled {
+                let remaining = Self.idleLimit - activity.idleTime
+                guard remaining > 0 else {
+                    self?.stop()
+                    self?.errorMessage = "Servidor desligado após 10 minutos sem envios, para poupar bateria."
+                    return
+                }
+                try? await Task.sleep(for: .seconds(remaining))
+            }
+        }
+    }
+
     func stop() {
+        idleTask?.cancel()
+        idleTask = nil
         listener?.cancel()
         listener = nil
         isRunning = false
@@ -135,6 +164,7 @@ private final class HTTPConnectionHandler {
     private let connection: NWConnection
     private let documentsDir: URL
     private let pinGate: UploadPinGate
+    private let activity: UploadActivity
     private let onFileSaved: (String) -> Void
 
     private var headerBuffer = Data()
@@ -151,10 +181,11 @@ private final class HTTPConnectionHandler {
     private var writeFailed = false
     private static let maxHeaderBytes = 64 * 1024
 
-    init(connection: NWConnection, documentsDir: URL, pinGate: UploadPinGate, onFileSaved: @escaping (String) -> Void) {
+    init(connection: NWConnection, documentsDir: URL, pinGate: UploadPinGate, activity: UploadActivity, onFileSaved: @escaping (String) -> Void) {
         self.connection = connection
         self.documentsDir = documentsDir
         self.pinGate = pinGate
+        self.activity = activity
         self.onFileSaved = onFileSaved
     }
 
@@ -169,6 +200,7 @@ private final class HTTPConnectionHandler {
         // ficava muda (a página nunca abria). O ciclo termina em connection.cancel().
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
             if let data, !data.isEmpty {
+                self.activity.touch()
                 self.handleChunk(data)
             }
             if self.closed { return }
@@ -547,4 +579,12 @@ final class UploadPinGate {
         }
         return false
     }
+}
+
+/// Última vez que algum navegador mandou dados. Escrito na fila da rede e lido na thread da tela.
+private final class UploadActivity: Sendable {
+    private let last = OSAllocatedUnfairLock(initialState: Date())
+
+    func touch() { last.withLock { $0 = Date() } }
+    var idleTime: TimeInterval { last.withLock { Date().timeIntervalSince($0) } }
 }
