@@ -224,6 +224,9 @@ lendo `muteState.readLevels`, que para sozinho quando a view sai da tela e em se
 - **Feito — divisão do `AudioPlayerManager` (1)**: `PlaybackQueue` (fila, aleatório, repetir),
   `ChannelMix` (mudo, solo, volume, predefinições), `PlaybackSessionStore` (sessão salva) e
   `DriveStreamSource` (streaming do Drive). Falta: recuperação de streaming (watchdog, token, recarga).
+- **Feito — sessão salva fora do `UserDefaults` (6)**: a fila vai para `Application Support/PlaybackQueue.json`,
+  só quando muda e fora da thread da tela; no `UserDefaults` fica só a posição. Falta: presets, versões
+  manuais e faixas ocultas.
 - **Feito — chefe de reprodução (2) e tela bloqueada (10)**: `PlaybackRouter` decide qual player tem a
   vez; as notificações `.mainPlayerWillPlay`/`.surround714WillPlay`/`.stemsWillPlay` saíram. Comandos
   registrados uma vez só; próxima fica cinza sem próxima faixa; aleatório e repetir na tela bloqueada;

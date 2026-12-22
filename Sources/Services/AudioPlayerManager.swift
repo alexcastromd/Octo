@@ -575,17 +575,11 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     func saveSession() {
         guard remoteOverride == nil, let current = currentTrack, queue.indices.contains(currentIndex) else { return }
         // Sem polling periódico em segundo plano, lê a posição real do AVQueuePlayer antes de salvar.
-        let savedTime = livePlaybackTime()
-        // Filas enormes (biblioteca inteira): guarda só um trecho em volta da faixa atual.
-        let snapshot = playback.sessionSnapshot(currentID: current.id)
-        sessionStore.save(PlaybackSession(
-            queue: snapshot.items,
-            originalQueue: snapshot.original,
-            index: snapshot.index,
-            time: savedTime,
-            shuffled: isShuffled
-        ))
+        sessionStore.save(playback, current: current, time: livePlaybackTime())
     }
+
+    /// Espera a fila salva chegar ao disco, antes de o iOS poder suspender o app.
+    func flushSession() { sessionStore.flush() }
 
     /// Mostra a última faixa no mini player, pausada. Não abre o áudio aqui: ativar a sessão
     /// ao abrir o app pausaria o que estiver tocando em outro app. O play carrega e pula
@@ -608,15 +602,17 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         scheduleRestoredQueueValidation(expectedGeneration: loadGeneration)
     }
 
-    /// Aplica capa já presente no cache em memória e carrega em segundo plano se faltar,
-    /// sem bloquear o primeiro frame.
-    private func applyRestoredArtwork(for track: DriveItem) {
+    /// Aplica capa já presente no cache em memória e carrega em segundo plano se faltar, sem
+    /// bloquear a tela: abrir uma capa de 3000 px leva de dezenas a centenas de ms, e ao tocar a
+    /// primeira música de um álbum isso travava a animação do player.
+    /// - Parameter publishes: atualiza a tela bloqueada quando a capa chegar.
+    private func applyRestoredArtwork(for track: DriveItem, publishes: Bool = false) {
         restoredArtworkTask?.cancel()
         restoredArtworkTask = nil
 
         let filename = track.artworkFilename
         let cachedImage = offlineManager?.cachedArtworkImage(for: filename, size: .full)
-        currentArtwork = cachedImage
+        currentArtwork = cachedImage ?? offlineManager?.cachedArtworkPreview(for: filename)
 
         guard let filename, !filename.isEmpty, let offline = offlineManager else { return }
         guard cachedImage == nil else { return }
@@ -624,12 +620,15 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         let expectedTrackID = track.id
         restoredArtworkTask = Task { @MainActor [weak self] in
             let image = await offline.loadArtworkImage(for: filename, size: .full)
+            // O fundo desfocado do player também fica pronto aqui, fora da thread da tela.
+            if let image { await ArtworkBackdrop.prepare(image) }
             guard let self, !Task.isCancelled,
                   self.currentTrack?.id == expectedTrackID,
                   self.currentTrack?.artworkFilename == filename else { return }
 
-            if self.currentArtwork !== image {
+            if let image, self.currentArtwork !== image {
                 self.currentArtwork = image
+                if publishes { self.updateNowPlayingInfo() }
             }
             self.restoredArtworkTask = nil
         }
@@ -1142,7 +1141,9 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         }
         // Se a próxima já está preparada na fila do AVQueuePlayer, avança direto sem
         // recriar o player (troca instantânea, sem atraso no botão de play).
-        if let next = gaplessNext, next.trackID == queue[nextIdx].id,
+        // `gaplessAllowed` de novo aqui: mutar um canal e avançar em seguida chegava antes da
+        // conferência da preparada, e a faixa nova entrava com o canal mudo soando.
+        if gaplessAllowed, let next = gaplessNext, next.trackID == queue[nextIdx].id,
            next.item.status != .failed,
            let player, player.items().contains(next.item) {
             takeOverPlayback()
@@ -1353,7 +1354,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         muteState.resetLevels()
         muteState.resetGains()
         meter.reset()
-        currentArtwork = offlineManager?.artworkImage(for: track.artworkFilename)
+        applyRestoredArtwork(for: track, publishes: true)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
         currentTime = 0
         duration = track.durationSeconds ?? 0
@@ -2127,6 +2128,9 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
                 await self?.detectAtmosFromFileIfNeeded(asset: asset, trackID: trackID, generation: generation)
             }
 
+            guard isCurrent() else { return }
+            // A capa do arquivo só entra se a da biblioteca, lida em segundo plano, não existir.
+            await restoredArtworkTask?.value
             guard isCurrent() else { return }
             if currentArtwork == nil, let common = try? await asset.load(.commonMetadata) {
                 guard isCurrent() else { return }

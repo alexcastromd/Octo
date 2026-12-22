@@ -44,6 +44,8 @@ struct ArtworkView: View {
         if let staticImage { return staticImage }
         if let cached = offline?.cachedArtworkImage(for: filename, size: size) { return cached }
         if let requestKey, loadedKey == requestKey { return loadedImage }
+        // Capa grande ainda sendo lida: mostra a da grade em vez do quadrado cinza.
+        if requestKey != nil, size == .full { return offline?.cachedArtworkPreview(for: filename) }
         return nil
     }
 

@@ -142,6 +142,7 @@ struct CompareView: View {
                 } label: {
                     Label("Trocar para \(compare.selected == 0 ? "B" : "A")", systemImage: "arrow.left.arrow.right")
                         .font(.headline)
+                        .foregroundStyle(Color(.systemBackground))
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
                 }

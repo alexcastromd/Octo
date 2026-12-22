@@ -205,16 +205,20 @@ struct PlaybackQueue: Equatable {
 
     // MARK: - Sessão salva
 
+    /// Máximo de faixas guardadas na sessão.
+    static let sessionLimit = 1000
+
     /// Trecho da fila que vale guardar: filas enormes (biblioteca inteira) guardam só
     /// 200 faixas antes e 800 depois da atual.
-    func sessionSnapshot(currentID: String) -> (items: [DriveItem], original: [DriveItem], index: Int) {
-        let lower = max(0, currentIndex - 200)
-        let upper = min(items.count, currentIndex + 800)
-        let slice = Array(items[lower..<upper])
-        return (
-            slice,
-            original.count <= 1000 ? original : slice,
-            slice.firstIndex(where: { $0.id == currentID }) ?? 0
-        )
+    var sessionWindow: Range<Int> {
+        guard items.count > Self.sessionLimit else { return items.indices }
+        return max(0, currentIndex - 200)..<min(items.count, currentIndex + 800)
+    }
+
+    /// O trecho já guardado ainda serve? Sim enquanto a atual está nele com folga para a frente:
+    /// assim uma fila enorme é regravada a cada centenas de músicas, e não a cada troca.
+    func sessionWindowStillFits(_ window: Range<Int>) -> Bool {
+        window.contains(currentIndex)
+            && (window.upperBound == items.count || window.upperBound - currentIndex >= 200)
     }
 }

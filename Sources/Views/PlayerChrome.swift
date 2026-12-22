@@ -36,7 +36,7 @@ struct PlayerProgressSection: View {
                 Text("-\(DurationFormatter.clock(max(duration - displayedTime, 0)))")
             }
             .font(.caption2.monospacedDigit().weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.white.opacity(0.75))
         }
     }
 }
@@ -127,6 +127,7 @@ struct StudioPanelBar<Trailing: View>: View {
     private let trailing: Trailing
 
     @Namespace private var selectionNS
+    @Environment(\.playerIsMorphing) private var isMorphing
 
     init(
         titles: [String],
@@ -153,7 +154,7 @@ struct StudioPanelBar<Trailing: View>: View {
                     } label: {
                         Text(title)
                             .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .foregroundStyle(Color.white.opacity(isSelected ? 1 : 0.75))
                             .frame(maxWidth: .infinity)
                             .frame(height: 38)
                             .contentShape(Capsule())
@@ -181,7 +182,10 @@ struct StudioPanelBar<Trailing: View>: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 3)
-        .octoGlass(in: Capsule(), interactive: true)
+        // Enquanto o cartão é de vidro, a barra usa um preenchimento simples: vidro dentro de vidro
+        // não renderiza direito.
+        .background(Color.white.opacity(isMorphing ? 0.12 : 0), in: Capsule())
+        .octoGlass(in: Capsule(), isActive: !isMorphing, interactive: true)
     }
 }
 
@@ -259,6 +263,11 @@ struct FullPlayerLayout<
     @ViewBuilder let secondaryControls: () -> SecondaryControls
     @ViewBuilder let barTrailing: () -> BarTrailing
 
+    @Environment(\.playerArtworkInFlight) private var artworkInFlight
+
+    private let artworkRadius: CGFloat = 14
+    private var artworkScale: CGFloat { isPlaying ? 1.0 : 0.9 }
+
     private static var paneTransition: AnyTransition {
         .asymmetric(
             insertion: .scale(scale: 0.92).combined(with: .opacity)
@@ -283,21 +292,32 @@ struct FullPlayerLayout<
                             alternatePanel()
                                 .transition(Self.paneTransition)
                         } else {
-                            ArtworkView(image: artwork, cornerRadius: 14)
+                            ArtworkView(image: artwork, cornerRadius: artworkRadius)
                                 .aspectRatio(1, contentMode: .fit)
-                                .scaleEffect(isPlaying ? 1.0 : 0.9)
+                                .scaleEffect(artworkScale)
                                 .shadow(
                                     color: Color.black.opacity(isPlaying ? 0.45 : 0.22),
                                     radius: isPlaying ? 32 : 12,
                                     y: isPlaying ? 16 : 6
                                 )
                                 .animation(.spring(response: 0.4, dampingFraction: 0.85), value: isPlaying)
+                                .opacity(artworkInFlight ? 0 : 1)
                                 .transition(Self.paneTransition)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showAlternatePanel)
+                // Destino da capa que voa do mini player (ver `PlayerMorph.swift`).
+                .anchorPreference(key: PlayerArtworkSlotKey.self, value: .bounds) { bounds in
+                    PlayerArtworkSlot(
+                        bounds: bounds,
+                        image: artwork,
+                        scale: artworkScale,
+                        radius: artworkRadius,
+                        showsArtwork: !showAlternatePanel
+                    )
+                }
 
             underStage()
 
@@ -311,7 +331,7 @@ struct FullPlayerLayout<
 
                 Text(subtitle)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.78))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -360,8 +380,10 @@ struct FullPlayerLayout<
         }
         .padding(.horizontal, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(PlayerLayerFade(layer: \.controls))
         .background {
             ArtworkBlurBackground(artwork: artwork)
+                .modifier(PlayerLayerFade(layer: \.background))
         }
         .tint(.white)
     }

@@ -8,12 +8,24 @@ struct ContentView: View {
     @Environment(OfflineManager.self) private var offline
     /// Player de tela cheia aberto (nil = só o mini player). Ver `PlayerPresentation.swift`.
     @State private var openPlayer: FullPlayerKind?
-    /// 0 = do tamanho do mini player, 1 = tela cheia. Animado pela mola e seguido pelo dedo.
+    /// 0 = do tamanho do mini player, 1 = tela cheia. Só a mola mexe nele.
     @State private var playerProgress: CGFloat = 0
-    /// Aberto e parado: só aí as abas por baixo saem do VoiceOver e a barra de status fica clara.
+    /// Quanto o dedo puxou o player para baixo, em pontos.
+    @State private var playerDrag: CGFloat = 0
+    @State private var playerClosing = false
+    /// Do começo do abrir (ou do fechar) até parar; o arrasto com o dedo não conta.
+    @State private var playerMorphing = false
+    /// Identifica a última animação: o fim de uma que foi interrompida é ignorado.
+    @State private var playerMotionID = 0
+    /// Aberto e parado: só aí as abas por baixo saem do VoiceOver.
     @State private var playerSettled = false
     /// Onde o mini player está: o player cresce direto dele e encolhe de volta para ele.
     @State private var miniFrame: CGRect = .zero
+    /// Mini player recolhido ao lado da barra de abas (ao rolar a lista).
+    @State private var miniIsCompact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var statusBar = PlayerStatusBar()
     @State private var selectedTab = 0
     /// Aba pedida por um atalho ("Abrir o Estúdio"), lida ao abrir e quando muda.
     @AppStorage(PendingTab.key) private var pendingTab = -1
@@ -30,9 +42,6 @@ struct ContentView: View {
                     onOpenStemsPlayer: { presentPlayer(.stems) }
                 )
             }
-            Tab("Ajustes", systemImage: "gearshape", value: 2) {
-                SettingsView()
-            }
             // Fontes ao lado da Busca: as duas servem para achar música.
             Tab("Fontes", systemImage: "icloud", value: 1) {
                 DriveBrowserView()
@@ -45,43 +54,74 @@ struct ContentView: View {
         // recolhe junto com a barra ao rolar e some quando não há nada tocando.
         .modifier(PlayerTabAccessoryModifier(isEnabled: hasActiveTrack) { accessory })
         .tabBarMinimizeBehavior(.onScrollDown)
-        // A aba Estúdio é sempre escura (como entrar numa sala de mixagem); as outras seguem o sistema.
-        // Quando o player está aberto e parado (cobrindo 100% da tela), força modo escuro para a barra
-        // de status ficar branca sem alterar a aparência das abas durante a animação.
-        .preferredColorScheme(selectedTab == 3 || playerSettled ? .dark : nil)
         .accessibilityHidden(playerSettled)
     }
 
     private func presentPlayer(_ kind: FullPlayerKind) {
         guard openPlayer == nil else {
             openPlayer = kind
+            // Tocou de novo enquanto ainda fechava: volta a abrir de onde está.
+            if playerClosing { expandPlayer() }
             return
         }
         playerSettled = false
         playerProgress = 0
+        playerDrag = 0
+        playerClosing = false
+        playerMorphing = true
         openPlayer = kind
         // Um ciclo depois: a camada entra no tamanho exato do mini player e só então a mola expande.
         Task { @MainActor in
-            animatePlayer(to: 1)
+            expandPlayer()
         }
     }
 
-    private func closePlayer() {
-        animatePlayer(to: 0)
+    private func expandPlayer() {
+        playerSettled = false
+        playerMotionID += 1
+        let id = playerMotionID
+        // Hora e bateria ficam brancas quando o cartão chega ao topo da tela.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard id == playerMotionID, openPlayer != nil, !playerClosing else { return }
+            statusBar.setLight(true)
+        }
+        // `.removed`: só quando o cartão para de verdade. O fim "lógico" da mola chega com ele ainda
+        // andando, e trocar a capa e o vidro nessa hora aparecia como um engasgo.
+        withAnimation(
+            reduceMotion ? PlayerExpandMotion.reduced : PlayerExpandMotion.settle,
+            completionCriteria: .removed
+        ) {
+            playerProgress = 1
+            playerDrag = 0
+            playerClosing = false
+        } completion: {
+            guard id == playerMotionID else { return }
+            playerSettled = true
+            playerMorphing = false
+        }
     }
 
-    private func animatePlayer(to target: CGFloat) {
+    private func closePlayer(velocity: CGFloat = 0) {
         playerSettled = false
-        withAnimation(PlayerExpandMotion.spring) {
-            playerProgress = target
+        playerMorphing = true
+        statusBar.setLight(false)
+        playerMotionID += 1
+        let id = playerMotionID
+        // `playerDrag` fica parado: é o ponto de onde o cartão começa a encolher.
+        // `.removed` espera também o leve ressalto do fim, para o cartão não sumir antes.
+        withAnimation(
+            reduceMotion ? PlayerExpandMotion.reduced : PlayerExpandMotion.close(velocity: velocity),
+            completionCriteria: .removed
+        ) {
+            playerProgress = 0
+            playerClosing = true
         } completion: {
-            // Outro toque ou arrasto pode ter mudado o destino no meio do caminho.
-            guard playerProgress == target else { return }
-            if target == 0 {
-                openPlayer = nil
-            } else {
-                playerSettled = true
-            }
+            guard id == playerMotionID else { return }
+            openPlayer = nil
+            playerDrag = 0
+            playerClosing = false
+            playerMorphing = false
         }
     }
 
@@ -103,8 +143,16 @@ struct ContentView: View {
             || player.currentTrack != nil
     }
 
-    @ViewBuilder
     private var accessory: some View {
+        miniBar
+            // Com o player aberto quem aparece é a cópia que viaja no cartão.
+            .opacity(openPlayer == nil ? 1 : 0)
+            .modifier(MiniPlayerPlacementReader { miniIsCompact = $0 })
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { miniFrame = $0 }
+    }
+
+    /// Conteúdo do mini player, usado na barra de abas e no topo do cartão durante a transição.
+    private var miniBar: some View {
         ZStack {
             if surround714.isFrontmost, let pair = surround714.current {
                 Surround714MiniBar(pair: pair) { presentPlayer(.surround714) }
@@ -115,7 +163,6 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { miniFrame = $0 }
     }
 
     private func openPendingTab() {
@@ -133,19 +180,38 @@ struct ContentView: View {
                 if let kind = openPlayer {
                     ExpandingPlayerOverlay(
                         progress: playerProgress,
+                        drag: playerDrag,
+                        isClosing: playerClosing,
+                        isResting: playerSettled,
+                        isOpening: playerMorphing && !playerClosing,
+                        backdropScheme: colorScheme,
                         miniFrame: miniFrame,
-                        onDragBegan: { playerSettled = false },
+                        onDragBegan: {
+                            guard !playerClosing else { return }
+                            // O dedo assume: o fim da abertura interrompida não conta mais.
+                            playerMotionID += 1
+                            playerMorphing = false
+                            playerSettled = false
+                        },
                         onDrag: { value in
-                            // Segue o dedo sem mola; pega o player até no meio da animação.
+                            guard !playerClosing else { return }
+                            // Segue o dedo sem mola.
                             var instant = Transaction()
                             instant.disablesAnimations = true
-                            withTransaction(instant) { playerProgress = min(max(value, 0), 1) }
+                            withTransaction(instant) { playerDrag = value }
                         },
-                        onDragEnded: { close in animatePlayer(to: close ? 0 : 1) }
+                        onDragEnded: { close, velocity in
+                            guard !playerClosing else { return }
+                            if close { closePlayer(velocity: velocity) } else { expandPlayer() }
+                        }
                     ) {
+                        miniBar.environment(\.flyingMiniIsCompact, miniIsCompact)
+                    } content: {
                         fullPlayer(kind)
                             .environment(\.colorScheme, .dark)
-                            .environment(\.closeFullPlayer, closePlayer)
+                            .environment(\.closeFullPlayer, { closePlayer() })
+                            .environment(\.playerArtworkInFlight, !playerSettled)
+                            .environment(\.playerIsMorphing, playerMorphing)
                     }
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { closePlayer() }
@@ -156,10 +222,21 @@ struct ContentView: View {
     }
 }
 
+/// Avisa se o mini player está recolhido. Só views dentro do acessório recebem essa informação.
+private struct MiniPlayerPlacementReader: ViewModifier {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    let onChange: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: placement == .inline, initial: true) { _, isCompact in onChange(isCompact) }
+    }
+}
+
 /// Layout compartilhado dos três mini players no acessório da barra de abas do iOS 26.
 /// Recolhido (`.inline`, ao rolar), esconde subtítulo e avançar para o título não truncar.
 private struct PlayerAccessoryBar<Subtitle: View>: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.flyingMiniIsCompact) private var flyingIsCompact
     let artwork: UIImage?
     let title: String
     let isPlaying: Bool
@@ -170,14 +247,16 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
     let onNext: () -> Void
     @ViewBuilder let subtitle: () -> Subtitle
 
-    private var isCompact: Bool { placement == .inline }
+    private var isCompact: Bool { flyingIsCompact ?? (placement == .inline) }
 
     var body: some View {
         HStack(spacing: isCompact ? 8 : 12) {
             Button(action: onTap) {
                 HStack(spacing: isCompact ? 8 : 12) {
-                    ArtworkView(image: artwork, cornerRadius: 7)
-                        .frame(width: 32, height: 32)
+                    ArtworkView(image: artwork, cornerRadius: MiniPlayerMetrics.artworkRadius)
+                        .frame(width: MiniPlayerMetrics.artworkSize, height: MiniPlayerMetrics.artworkSize)
+                        // Na cópia em movimento a capa é desenhada pela transição.
+                        .opacity(flyingIsCompact == nil ? 1 : 0)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
@@ -231,7 +310,7 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
                 .accessibilityLabel("Próxima faixa")
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, MiniPlayerMetrics.horizontalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Capsule())
     }
@@ -240,13 +319,12 @@ private struct PlayerAccessoryBar<Subtitle: View>: View {
 /// Mini player da área 7.1.4 (mesmo visual do principal).
 private struct Surround714MiniBar: View {
     @Environment(Surround714Player.self) private var player
-    @Environment(OfflineManager.self) private var offline
     let pair: Surround714Pair
     let onTap: () -> Void
 
     var body: some View {
         PlayerAccessoryBar(
-            artwork: offline.artworkImage(for: pair.base.artworkFilename, size: .thumb),
+            artwork: player.artwork,
             title: pair.title,
             isPlaying: player.isPlaying,
             onTap: onTap,
@@ -256,7 +334,6 @@ private struct Surround714MiniBar: View {
             HStack(spacing: 5) {
                 if !pair.artist.isEmpty { Text(pair.artist).lineLimit(1) }
                 Text(pair.artist.isEmpty ? "7.1.4" : "• 7.1.4")
-                    .foregroundStyle(StudioTheme.surroundAccent)
                     .fontWeight(.semibold)
             }
         }
@@ -266,13 +343,12 @@ private struct Surround714MiniBar: View {
 /// Mini player das músicas em stems (mesmo visual do principal).
 private struct StemsMiniBar: View {
     @Environment(StemsPlayer.self) private var player
-    @Environment(OfflineManager.self) private var offline
     let track: StemsTrack
     let onTap: () -> Void
 
     var body: some View {
         PlayerAccessoryBar(
-            artwork: offline.artworkImage(for: track.item.artworkFilename, size: .thumb),
+            artwork: player.artwork,
             title: track.title,
             isPlaying: player.isPlaying,
             isLoading: player.isLoading,
@@ -284,7 +360,6 @@ private struct StemsMiniBar: View {
             HStack(spacing: 5) {
                 if !track.artist.isEmpty { Text(track.artist).lineLimit(1) }
                 Text(track.artist.isEmpty ? "Stems" : "• Stems")
-                    .foregroundStyle(StudioTheme.stemsAccent)
                     .fontWeight(.semibold)
             }
         }
@@ -318,7 +393,6 @@ private struct MiniPlayerBar: View {
                 }
                 if showsBadge {
                     Text(track.metaArtist != nil ? "• \(player.streamInfo.shortChannelBadge)" : player.streamInfo.shortChannelBadge)
-                        .foregroundStyle(Color.accentColor)
                         .fontWeight(.semibold)
                 }
             }

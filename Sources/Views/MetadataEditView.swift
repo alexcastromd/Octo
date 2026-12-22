@@ -603,7 +603,7 @@ private struct EditorHeader: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Color.accentColor, in: Capsule())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color(.systemBackground))
                             .offset(x: 8, y: -8)
                     }
                 }

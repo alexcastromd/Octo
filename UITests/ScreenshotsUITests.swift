@@ -23,8 +23,7 @@ final class ScreenshotsUITests: XCTestCase {
         tapTab("Estúdio", in: app)
         capture("03-estudio", in: app)
 
-        tapTab("Ajustes", in: app)
-        capture("04-ajustes", in: app)
+        captureSettings("04-ajustes", in: app)
 
         tapTab("Buscar", in: app)
         capture("05-buscar", in: app)
@@ -86,8 +85,10 @@ final class ScreenshotsUITests: XCTestCase {
         tapTab("Fontes", in: app)
         capture("dark-02-fontes", in: app)
 
-        tapTab("Ajustes", in: app)
-        capture("dark-04-ajustes", in: app)
+        tapTab("Estúdio", in: app)
+        capture("dark-03-estudio", in: app)
+
+        captureSettings("dark-04-ajustes", in: app)
 
         tapTab("Buscar", in: app)
         capture("dark-05-buscar", in: app)
@@ -99,6 +100,21 @@ final class ScreenshotsUITests: XCTestCase {
         app.launchArguments = ["-uiTestSampleTrack", "-uiTestDemoLibrary"]
         app.launch()
         return app
+    }
+
+    /// Os Ajustes abrem pela engrenagem no topo da Biblioteca.
+    private func captureSettings(_ name: String, in app: XCUIApplication) {
+        tapTab("Biblioteca", in: app)
+        let gear = app.buttons["Ajustes"].firstMatch
+        guard gear.waitForExistence(timeout: 3) else {
+            XCTFail("Botão Ajustes não encontrado na Biblioteca")
+            return
+        }
+        gear.tap()
+        sleep(1)
+        capture(name, in: app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        sleep(1)
     }
 
     private func tapTab(_ label: String, in app: XCUIApplication) {

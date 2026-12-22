@@ -118,7 +118,9 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
 
     @ObservationIgnored private var queue: [StemsTrack] = []
     @ObservationIgnored private var index = 0
-    @ObservationIgnored private var artwork: UIImage?
+    /// Capa da faixa aberta: a mesma na tela cheia, no mini player e na tela bloqueada.
+    var artwork: UIImage? { cover.image }
+    @ObservationIgnored private let cover = StudioArtwork()
     @ObservationIgnored nonisolated(unsafe) private var player: AVPlayer
     @ObservationIgnored private let sessionCoordinator: AudioSessionCoordinator
     @ObservationIgnored nonisolated(unsafe) private var loadTask: Task<Void, Never>?
@@ -466,7 +468,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
             cancelLoad()
             clearLoadedPlayback()
             loadState = .idle
-            artwork = nil
+            cover.clear()
             isFrontmost = false
             clearNowPlayingIfOwned()
             sessionCoordinator.relinquishOwnership(for: self)
@@ -484,7 +486,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         } else {
             clearLoadedPlayback()
             loadState = .idle
-            artwork = nil
+            cover.clear()
             isFrontmost = false
         }
         queue.removeAll()
@@ -749,7 +751,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         if let resumeAt, resumeAt > 0 {
             clock.update(resumeAt)
         }
-        artwork = offline?.artworkImage(for: track.item.artworkFilename)
+        cover.load(track.item.artworkFilename, from: offline) { [weak self] in self?.updateNowPlaying() }
         loadState = .loading(track)
         loadTask = Task { [weak self] in
             await self?.performLoad(track, autoplay: autoplay, resumeAt: resumeAt)
@@ -986,7 +988,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         if wasLoading {
             clearLoadedPlayback()
             loadState = .idle
-            artwork = nil
+            cover.clear()
         } else if isPlaying {
             pause()
         }
@@ -1130,6 +1132,22 @@ struct StemsMix: Codable, Equatable {
     var stemGains: [String: Float] = [:]
 
     var isEmpty: Bool { muted.isEmpty && solo == nil && groupGains.isEmpty && stemGains.isEmpty }
+
+    /// O que mudou, em até duas palavras, para a lista do Estúdio (nil = como veio).
+    var shortSummary: String? {
+        if let solo { return "Só \(Self.shortName(solo))" }
+        if muted.count == 1, let group = muted.first { return "Sem \(Self.shortName(group))" }
+        return isEmpty ? nil : "Editada"
+    }
+
+    private static func shortName(_ group: String) -> String {
+        switch group {
+        case "Voz principal": return "voz"
+        case "Teclados e synth": return "teclados"
+        case "Cordas e sopros": return "cordas"
+        default: return group.lowercased()
+        }
+    }
 
     /// Remove referências a grupos ausentes no manifesto atual para que um solo órfão
     /// não silencie a música inteira ao carregar.
