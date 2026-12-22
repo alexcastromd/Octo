@@ -96,6 +96,58 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(tags.picture, Data(front))
     }
 
+    // MARK: - Músicas do Drive
+
+    private func driveItem(_ id: String, _ name: String, folder: Bool = false) -> DriveItem {
+        DriveItem(id: id, name: name, mimeType: folder ? "application/vnd.google-apps.folder" : "audio/flac", size: nil, folderName: nil)
+    }
+
+    func testDriveSongsWalksSubfoldersOnce() async throws {
+        let tree: [String: [DriveItem]] = [
+            "musicas": [driveItem("artista", "Artista", folder: true), driveItem("solta", "Solta.flac")],
+            "artista": [driveItem("cd", "Álbum", folder: true)],
+            // Atalho de volta para a raiz: não pode rodar para sempre.
+            "cd": [driveItem("a", "A.flac"), driveItem("musicas", "Atalho", folder: true)],
+            "stems": [driveItem("pronta", "01 Música [stems].m4a"), driveItem("crus", "01 Música", folder: true)],
+            "crus": [driveItem("bumbo", "kick.flac"), driveItem("caixa", "snare.flac")]
+        ]
+        let roots = [
+            BreadcrumbFolder(id: "musicas", name: "Músicas"),
+            BreadcrumbFolder(id: "stems", name: "Octo [Stems]"),
+            BreadcrumbFolder(id: "cd", name: "Álbum")
+        ]
+        let found = try await DriveSongs.collect(from: roots) { tree[$0.id] ?? [] }
+
+        XCTAssertEqual(found.flatMap(\.tracks).map(\.id).sorted(), ["a", "pronta", "solta"])
+        XCTAssertEqual(found.map(\.title), ["Músicas", "Octo [Stems]", "Álbum"])
+    }
+
+    func testDriveSongsTitleAndFailure() async throws {
+        let tree: [String: [DriveItem]] = [
+            "musicas": [driveItem("artista", "Artista", folder: true)],
+            "artista": [driveItem("cd", "Álbum", folder: true)],
+            "cd": [driveItem("a", "A.flac")]
+        ]
+        let roots = [BreadcrumbFolder(id: "musicas", name: "Músicas")]
+        let found = try await DriveSongs.collect(from: roots) { tree[$0.id] ?? [] }
+        XCTAssertEqual(found.map(\.title), ["Artista / Álbum"])
+
+        // Uma subpasta que falha não pode virar uma lista incompleta sem aviso.
+        struct Offline: Error {}
+        do {
+            _ = try await DriveSongs.collect(from: roots) { folder in
+                if folder.id == "cd" { throw Offline() }
+                return tree[folder.id] ?? []
+            }
+            XCTFail("devia falhar")
+        } catch is Offline {}
+    }
+
+    func testDriveSongFilter() {
+        XCTAssertEqual(DriveSongFilter.allCases.map { $0.includes(isDownloaded: true) }, [true, true, false])
+        XCTAssertEqual(DriveSongFilter.allCases.map { $0.includes(isDownloaded: false) }, [true, false, true])
+    }
+
     // MARK: - Importação
 
     /// Falhar no meio da cópia não pode apagar a música que já estava no aparelho.

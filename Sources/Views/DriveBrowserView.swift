@@ -22,11 +22,10 @@ extension BreadcrumbFolder {
     static let driveRoot = BreadcrumbFolder(id: "root", name: "Meu Drive")
 }
 
-/// Uma pasta do Drive (ou a raiz da aba, com as fontes no topo).
+/// Uma pasta do Drive, ou a raiz da aba: as fontes e os atalhos para o Drive.
 private struct DriveFolderView: View {
     @Environment(GoogleAuthService.self) private var auth
     @Environment(OfflineManager.self) private var offline
-    @Environment(AudioPlayerManager.self) private var player
     @Environment(WiFiUploadServer.self) private var wifiServer
 
     let folder: BreadcrumbFolder
@@ -83,6 +82,11 @@ private struct DriveFolderView: View {
     private var pinnedSection: some View {
         if isAtRoot && searchText.isEmpty && auth.isSignedIn {
             Section {
+                NavigationLink {
+                    DriveSongsView(roots: pinnedFolders)
+                } label: {
+                    driveLinkLabel("Músicas do Drive", systemImage: "music.note.list")
+                }
                 ForEach(pinnedFolders) { folder in
                     Button { open(pinned: folder) } label: {
                         HStack(spacing: 12) {
@@ -127,13 +131,31 @@ private struct DriveFolderView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                // As pastas do Drive inteiro ficam atrás desta linha: abertas aqui, as de
+                // música se perdiam no meio de todas as outras.
+                NavigationLink(value: BreadcrumbFolder.driveRoot) {
+                    driveLinkLabel("Todas as pastas", systemImage: "folder.fill")
+                }
             } header: {
-                Text("Fixadas")
+                Text("Google Drive")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.primary)
                     .textCase(nil)
             }
         }
+    }
+
+    private func driveLinkLabel(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 36)
+            Text(title)
+                .font(.body.weight(.medium))
+                .foregroundStyle(.primary)
+        }
+        .padding(.vertical, 4)
     }
 
     private var currentFolder: BreadcrumbFolder { folder }
@@ -146,7 +168,7 @@ private struct DriveFolderView: View {
             // Sem botão próprio de voltar: o do sistema aparece sozinho nas pastas.
             // Itens separados: o iOS 26 aplica o agrupamento Liquid Glass automaticamente.
             if auth.isSignedIn {
-                if !isAtRoot {
+                if !isAtRoot, currentFolder.id != BreadcrumbFolder.driveRoot.id {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { togglePin() } label: {
                             Label(
@@ -168,11 +190,13 @@ private struct DriveFolderView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await loadCurrentFolder() }
-                    } label: {
-                        Label("Atualizar", systemImage: "arrow.clockwise")
+                if !isAtRoot {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Task { await loadCurrentFolder() }
+                        } label: {
+                            Label("Atualizar", systemImage: "arrow.clockwise")
+                        }
                     }
                 }
             }
@@ -383,33 +407,7 @@ private struct DriveFolderView: View {
 
             if auth.isSignedIn {
             if let errorMessage {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(
-                            errorMessage.contains("invalid_client")
-                                ? "Sessão do Google Drive precisa ser reconectada."
-                                : errorMessage,
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .foregroundStyle(.orange)
-                        .font(.footnote)
-
-                        if errorMessage.contains("invalid_client") || errorMessage.contains("OAuth")
-                            || errorMessage.contains("Entre de novo") {
-                            Button("Reconectar Google Drive") {
-                                Task {
-                                    await auth.signIn()
-                                    if auth.isSignedIn {
-                                        await loadCurrentFolder()
-                                    }
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+                DriveErrorSection(message: errorMessage) { await loadCurrentFolder() }
             }
 
             if let downloadError = offline.errorMessage {
@@ -422,7 +420,10 @@ private struct DriveFolderView: View {
 
             pinnedSection
 
-            if isLoading && items.isEmpty {
+            if isAtRoot && loadedKey.isEmpty {
+                // A aba só lista arquivos depois de uma busca; as pastas têm tela própria.
+                EmptyView()
+            } else if isLoading && items.isEmpty {
                 HStack {
                     Spacer()
                     ProgressView("Carregando pastas...")
@@ -448,15 +449,8 @@ private struct DriveFolderView: View {
                         if item.isFolder {
                             folderRow(item)
                         } else {
-                            trackRow(item)
+                            DriveTrackRow(item: item, queue: audioItems)
                         }
-                    }
-                } header: {
-                    if isAtRoot && searchText.isEmpty {
-                        Text("Meu Drive")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
                     }
                 }
             }
@@ -487,13 +481,64 @@ private struct DriveFolderView: View {
         }
     }
 
-    private func trackRow(_ item: DriveItem) -> some View {
+    private func loadCurrentFolder() async {
+        // Na raiz da aba não há pasta para carregar, só resultado de busca.
+        if isAtRoot && searchText.isEmpty {
+            setItems([])
+            loadedKey = ""
+            errorMessage = nil
+            isLoading = false
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        let drive = GoogleDriveService(auth: auth)
+        let requestedID = currentFolder.id
+        let requestedSearch = searchText
+        // Trocou de pasta/busca: some com a lista anterior (antes ela ficava na tela durante
+        // o carregamento e tocar uma faixa montava a fila com a pasta errada).
+        let key = requestedID + "\u{1F}" + requestedSearch
+        if key != loadedKey {
+            setItems([])
+            loadedKey = key
+        }
+        do {
+            let result = try await drive.listItems(
+                inFolderId: requestedID,
+                folderName: currentFolder.name,
+                searchQuery: requestedSearch.isEmpty ? nil : requestedSearch
+            )
+            // Descarta resposta atrasada se o usuário já foi para outra pasta/busca.
+            guard requestedID == currentFolder.id, requestedSearch == searchText else { return }
+            setItems(result)
+        } catch {
+            guard requestedID == currentFolder.id, requestedSearch == searchText else { return }
+            // Navegação/pull-to-refresh cancelado não é erro para mostrar.
+            if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {
+                errorMessage = error.localizedDescription
+            }
+        }
+        isLoading = false
+    }
+}
+
+/// Linha de uma faixa do Drive: toca ao tocar, com o estado do download e o botão de baixar.
+struct DriveTrackRow: View {
+    @Environment(GoogleAuthService.self) private var auth
+    @Environment(OfflineManager.self) private var offline
+    @Environment(AudioPlayerManager.self) private var player
+
+    let item: DriveItem
+    /// O que toca em seguida.
+    let queue: [DriveItem]
+
+    var body: some View {
         let isCurrent = player.currentTrack?.id == item.id
         let downloaded = offline.isDownloaded(item)
 
         return HStack(spacing: 12) {
             Button {
-                Task { await player.play(track: item, in: audioItems) }
+                Task { await player.play(track: item, in: queue) }
             } label: {
                 HStack(spacing: 12) {
                     ZStack {
@@ -554,37 +599,42 @@ private struct DriveFolderView: View {
         }
         .padding(.vertical, 2)
     }
+}
 
-    private func loadCurrentFolder() async {
-        isLoading = true
-        errorMessage = nil
-        let drive = GoogleDriveService(auth: auth)
-        let requestedID = currentFolder.id
-        let requestedSearch = searchText
-        // Trocou de pasta/busca: some com a lista anterior (antes ela ficava na tela durante
-        // o carregamento e tocar uma faixa montava a fila com a pasta errada).
-        let key = requestedID + "\u{1F}" + requestedSearch
-        if key != loadedKey {
-            setItems([])
-            loadedKey = key
-        }
-        do {
-            let result = try await drive.listItems(
-                inFolderId: requestedID,
-                folderName: currentFolder.name,
-                searchQuery: requestedSearch.isEmpty ? nil : requestedSearch
-            )
-            // Descarta resposta atrasada se o usuário já foi para outra pasta/busca.
-            guard requestedID == currentFolder.id, requestedSearch == searchText else { return }
-            setItems(result)
-        } catch {
-            guard requestedID == currentFolder.id, requestedSearch == searchText else { return }
-            // Navegação/pull-to-refresh cancelado não é erro para mostrar.
-            if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {
-                errorMessage = error.localizedDescription
+/// Aviso de falha ao ler o Drive, com o botão de reconectar quando o problema é a sessão.
+struct DriveErrorSection: View {
+    @Environment(GoogleAuthService.self) private var auth
+
+    let message: String
+    let onReconnect: () async -> Void
+
+    private var needsReconnect: Bool {
+        message.contains("invalid_client") || message.contains("OAuth") || message.contains("Entre de novo")
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(
+                    message.contains("invalid_client") ? "Sessão do Google Drive precisa ser reconectada." : message,
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .foregroundStyle(.orange)
+                .font(.footnote)
+
+                if needsReconnect {
+                    Button("Reconectar Google Drive") {
+                        Task {
+                            await auth.signIn()
+                            if auth.isSignedIn { await onReconnect() }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
             }
+            .padding(.vertical, 4)
         }
-        isLoading = false
     }
 }
 

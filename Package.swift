@@ -18,6 +18,7 @@ let package = Package(
                 "Services/ChannelMix.swift",
                 "Services/ChannelMixerTap.swift",
                 "Services/ChannelPreset.swift",
+                "Services/DriveSongs.swift",
                 "Services/DurationFormatter.swift",
                 "Services/FLACTagReader.swift",
                 "Services/LibraryGrouping.swift",
