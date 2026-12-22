@@ -3,8 +3,8 @@ import UIKit
 
 // Abertura dos players de tela cheia estilo Apple Music: o fundo (lista de músicas / álbum)
 // permanece parado em escala normal enquanto o mini player se expande direto da sua posição
-// e largura reais até preencher 100% da tela, sem zoom out da tela de trás e sem contrair antes.
-// Puxar para baixo segue o dedo desde o primeiro quadro (inclusive no meio da animação).
+// e largura reais até preencher 100% da tela. Puxar para baixo desliza o cartão inteiro com o dedo;
+// só ao soltar ele encolhe para o mini player. O desenho fica em `PlayerMorph.swift`.
 
 /// Qual player de tela cheia está aberto. Os três saem do mesmo mini player.
 enum FullPlayerKind: String, Identifiable, Equatable {
@@ -15,21 +15,48 @@ enum FullPlayerKind: String, Identifiable, Equatable {
 extension EnvironmentValues {
     /// Fecha o player de tela cheia (encolhe de volta para o mini player). O grabber usa isso.
     @Entry var closeFullPlayer: (() -> Void)? = nil
+    /// A transição está desenhando a capa: a do player fica escondida para não aparecer duas vezes.
+    @Entry var playerArtworkInFlight = false
+    /// O cartão está abrindo ou fechando (não conta o arrasto com o dedo, em que ele segue opaco).
+    @Entry var playerIsMorphing = false
+    @Entry var playerLayerOpacity = PlayerLayerOpacity()
+    /// Cópia do mini player que viaja no topo do cartão: diz se ele estava recolhido (nil = o original).
+    @Entry var flyingMiniIsCompact: Bool? = nil
 }
 
+/// Molas ajustadas às posições do cartão medidas em gravações do app Música.
 enum PlayerExpandMotion {
-    /// Mola de abrir e fechar: fluida e firme, sem sobra excessiva, como no app Música.
-    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.88)
+    /// Abrir, voltar ao topo e fechar devagar: rápida e sem ressalto.
+    static let settle = Animation.spring(response: 0.34, dampingFraction: 1)
+
+    /// Fechar com um puxão: continua na velocidade do dedo e passa um pouco do ponto antes de parar.
+    /// - Parameter velocity: em "percursos por segundo" (1 = topo até o mini player em 1 s).
+    static func close(velocity: CGFloat) -> Animation {
+        guard velocity > 1 else { return settle }
+        return .interpolatingSpring(stiffness: 400, damping: 32, initialVelocity: Double(min(velocity, 12)))
+    }
+
+    static let reduced = Animation.easeInOut(duration: 0.2)
 }
 
 /// Camada do player aberto. `progress` vai de 0 (exatamente sobre o mini player) a 1 (tela cheia).
-struct ExpandingPlayerOverlay<Content: View>: View {
+struct ExpandingPlayerOverlay<Content: View, Mini: View>: View {
     let progress: CGFloat
+    let drag: CGFloat
+    let isClosing: Bool
+    /// Aberto e parado (nenhuma animação nem dedo mexendo no cartão).
+    let isResting: Bool
+    /// Do toque no mini player até o cartão parar em tela cheia.
+    let isOpening: Bool
+    /// Claro ou escuro conforme a tela que está atrás do mini player.
+    let backdropScheme: ColorScheme
     /// Posição e tamanho do mini player em coordenadas globais (zero se ainda não foi medido).
     let miniFrame: CGRect
     let onDragBegan: () -> Void
     let onDrag: (CGFloat) -> Void
-    let onDragEnded: (_ close: Bool) -> Void
+    /// `velocity` em percursos por segundo; ver `PlayerExpandMotion.close`.
+    let onDragEnded: (_ close: Bool, _ velocity: CGFloat) -> Void
+    @ViewBuilder let mini: () -> Mini
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -41,32 +68,37 @@ struct ExpandingPlayerOverlay<Content: View>: View {
             GeometryReader { fullGeo in
                 let size = fullGeo.size
                 let source = sourceRect(in: fullGeo.frame(in: .global), size: size)
-                // Distância que o topo percorre até o mini player: o arrasto segue o dedo 1:1.
-                let travel = max(source.minY, 200)
 
-                ZStack(alignment: .topLeading) {
-                    // Véu bem sutil apenas durante a expansão — a tela de trás continua normal e parada.
-                    Color.black
-                        .opacity(Double(min(max(progress, 0), 1)) * 0.22)
-                        .allowsHitTesting(false)
-
-                    content()
-                        .safeAreaPadding(.top, safeInsets.top)
-                        .safeAreaPadding(.bottom, safeInsets.bottom)
-                        .frame(width: size.width, height: size.height)
-                        .modifier(PlayerExpandEffect(progress: progress, source: source, size: size))
-                        .gesture(
-                            PlayerDismissPan(
-                                onBegan: onDragBegan,
-                                onChanged: { onDrag(1 - $0 / travel) },
-                                onEnded: { translation, velocity in
-                                    // Soltar com força fecha mesmo perto do topo; devagar, só passando de 1/4.
-                                    let projected = translation + velocity * 0.2
-                                    onDragEnded(projected > max(120, travel * 0.25))
-                                }
-                            )
+                content()
+                    .safeAreaPadding(.top, safeInsets.top)
+                    .safeAreaPadding(.bottom, safeInsets.bottom)
+                    .frame(width: size.width, height: size.height)
+                    .modifier(
+                        PlayerMorphEffect(
+                            progress: progress,
+                            drag: drag,
+                            closing: isClosing ? 1 : 0,
+                            isResting: isResting,
+                            isOpening: isOpening,
+                            backdropScheme: backdropScheme,
+                            source: source,
+                            size: size,
+                            mini: mini()
                         )
-                }
+                    )
+                    .gesture(
+                        PlayerDismissPan(
+                            onBegan: onDragBegan,
+                            onChanged: onDrag,
+                            onEnded: { translation, velocity in
+                                // Soltar com força fecha mesmo perto do topo; devagar, só passando de 1/4.
+                                let projected = translation + velocity * 0.2
+                                let remaining = max(source.minY - translation, 100)
+                                onDragEnded(projected > max(120, source.minY * 0.25), velocity / remaining)
+                            }
+                        )
+                    )
+                    .allowsHitTesting(!isClosing)
             }
             .ignoresSafeArea()
         }
@@ -78,53 +110,6 @@ struct ExpandingPlayerOverlay<Content: View>: View {
             return CGRect(x: 16, y: size.height - 140, width: size.width - 32, height: 52)
         }
         return miniFrame.offsetBy(dx: -container.minX, dy: -container.minY)
-    }
-}
-
-/// Expande o player direto do retângulo do mini player até a tela cheia, sem encolher antes.
-/// Animável: a mola anima só o `progress`, e forma, escala e transparência derivam dele a cada quadro.
-private struct PlayerExpandEffect: ViewModifier, Animatable {
-    var progress: CGFloat
-    let source: CGRect
-    let size: CGSize
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let p = min(max(progress, 0), 1)
-        let width = max(size.width, 1)
-        let miniScale = min(max(source.width / width, 0.2), 1)
-        let scale = miniScale + (1 - miniScale) * p
-        // Altura e raio medidos antes do scaleEffect (por isso divididos por miniScale).
-        let clipHeight = (source.height / miniScale) * (1 - p) + size.height * p
-        let radius = p >= 0.999 ? 0 : ((source.height / 2) / miniScale) * (1 - p) + 44 * p
-
-        content
-            // O conteúdo entra logo no começo e some só no fim do fechar: o cartão nasce
-            // translúcido da pílula do mini player, como no app Música, sem piscar vazio.
-            .opacity(Double(min(max((p - 0.04) / 0.34, 0), 1)))
-            .background {
-                Rectangle()
-                    .fill(.bar)
-                    .opacity(Double(min(p * 8, 1)))
-            }
-            .clipShape(PlayerCardShape(height: clipHeight, radius: radius))
-            .scaleEffect(scale, anchor: .topLeading)
-            .offset(x: source.minX * (1 - p), y: source.minY * (1 - p))
-    }
-}
-
-/// Retângulo arredondado preso ao topo, com altura própria (o cartão do mini player é baixo).
-private struct PlayerCardShape: Shape {
-    let height: CGFloat
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let card = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(height, rect.height))
-        return Path(roundedRect: card, cornerRadius: min(radius, card.height / 2), style: .continuous)
     }
 }
 

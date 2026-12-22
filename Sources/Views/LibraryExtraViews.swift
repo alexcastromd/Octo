@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Linha simples de faixa (capa, título, subtítulo e selo de canais).
 struct LibraryTrackRow: View {
-    @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
     let track: DriveItem
     var title: String? = nil
@@ -11,7 +10,7 @@ struct LibraryTrackRow: View {
     var body: some View {
         let isCurrent = player.currentTrack?.id == track.id
         HStack(spacing: 12) {
-            ArtworkView(image: offline.artworkImage(for: track.artworkFilename, size: .thumb), cornerRadius: 8)
+            ArtworkView(filename: track.artworkFilename, size: .thumb, cornerRadius: 8)
                 .frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title ?? track.displayTitle)
@@ -52,7 +51,7 @@ struct VersionsListView: View {
                     } label: {
                         HStack(spacing: 12) {
                             ArtworkView(
-                                image: offline.artworkImage(for: group.all.compactMap(\.artworkFilename).first, size: .thumb),
+                                filename: group.all.compactMap(\.artworkFilename).first, size: .thumb,
                                 cornerRadius: 10,
                                 symbolName: "square.on.square"
                             )
@@ -93,7 +92,9 @@ struct VersionsListView: View {
                 } description: {
                     Text("Faixas sem álbum aparecem aqui juntas pelo nome. Você também pode juntar faixas à mão.")
                 } actions: {
-                    Button("Juntar versões") { creating = true }
+                    Button { creating = true } label: {
+                        Text("Juntar versões").foregroundStyle(Color(.systemBackground))
+                    }
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -304,7 +305,7 @@ struct VersionPickerView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     ArtworkView(
-                                        image: offline.artworkImage(for: group.all.compactMap(\.artworkFilename).first, size: .thumb),
+                                        filename: group.all.compactMap(\.artworkFilename).first, size: .thumb,
                                         cornerRadius: 8,
                                         symbolName: "square.on.square"
                                     )
@@ -573,7 +574,7 @@ struct LibrarySearchView: View {
                             ForEach(matchedAlbums.prefix(scope == .albums ? 200 : 6)) { album in
                                 NavigationLink(destination: AlbumDetailView(album: album)) {
                                     HStack(spacing: 12) {
-                                        ArtworkView(image: offline.artworkImage(for: album.artworkFilename, size: .thumb), cornerRadius: 8, symbolName: "square.stack.fill")
+                                        ArtworkView(filename: album.artworkFilename, size: .thumb, cornerRadius: 8, symbolName: "square.stack.fill")
                                             .frame(width: 46, height: 46)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(album.title).lineLimit(1)

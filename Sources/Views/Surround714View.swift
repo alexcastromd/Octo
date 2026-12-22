@@ -45,7 +45,7 @@ struct Surround714View: View {
         var id: String { rawValue }
         var symbol: String {
             switch self {
-            case .albums: return "square.grid.2x2"
+            case .albums: return "rectangle.grid.1x2"
             case .tracks: return "list.bullet"
             }
         }
@@ -119,100 +119,60 @@ struct Surround714View: View {
         .accessibilityLabel("Mostrar e ordenar")
     }
 
-    private var subtitle: String {
-        "\(grouping.rawValue) · \(sort == .recent ? "Recentes" : "A–Z")"
-    }
-
     private var isEmpty: Bool {
         offline.stemsTracks.isEmpty
     }
-
-    private let albumColumns = [
-        GridItem(.flexible(), spacing: 16),
-        GridItem(.flexible(), spacing: 16)
-    ]
 
     var body: some View {
         NavigationStack {
             Group {
                 if isEmpty {
-                    List {
-                        emptySection
-                            .listRowBackground(StudioTheme.surface)
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background { StudioBackground() }
+                    List { emptySection }
                 } else if grouping == .albums {
                     ScrollView {
-                        LazyVGrid(columns: albumColumns, spacing: 20) {
-                            ForEach(sortedAlbums) { a in
-                                let activeStemsPlayer = stemsPlayer
-                                NavigationLink {
-                                    StudioAlbumDetailView(
-                                        badge: .stems,
-                                        fallbackAccent: StudioTheme.stemsAccent,
-                                        liveAlbum: { offline in
-                                            let live = offline.stemsAlbums.first { $0.id == a.id }
-                                            return StudioAlbumSnapshot(
-                                                title: live?.title ?? a.title,
-                                                artist: live?.artist ?? a.artist,
-                                                artworkFilename: live?.artworkFilename ?? a.artworkFilename,
-                                                items: live?.tracks ?? []
-                                            )
-                                        },
-                                        itemTitle: \.title,
-                                        itemTrackNumber: \.item.trackNumber,
-                                        itemDuration: \.duration,
-                                        isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
-                                        isPlaying: { activeStemsPlayer.isPlaying },
-                                        onPlay: playStems,
-                                        onDelete: { pendingStemsDelete = $0 }
-                                    )
-                                    .navigationTransition(.zoom(sourceID: a.id, in: albumZoom))
-                                } label: {
-                                    AlbumCard(
-                                        title: a.title,
-                                        artist: a.artist,
-                                        artworkFilename: a.artworkFilename,
-                                        badge: .stems,
-                                        zoomID: a.id,
-                                        zoomNamespace: albumZoom
-                                    )
-                                }
-                                .buttonStyle(.plain)
+                        LazyVStack(spacing: 28) {
+                            ForEach(sortedAlbums) { album in
+                                StudioShelf(
+                                    album: album,
+                                    zoomNamespace: albumZoom,
+                                    onPlay: { playStems($0, album.tracks) },
+                                    onDelete: { pendingStemsDelete = $0 },
+                                    albumPage: { albumPage(album) }
+                                )
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
                     }
-                    .background { StudioBackground() }
                 } else {
                     let list = sortedStemsTracks
                     List {
                         Section {
                             ForEach(list) { track in
                                 stemsButton(track, in: list)
-                                    .listRowBackground(StudioTheme.surface)
                             }
                         } header: {
                             Text("Stems · \(list.count) faixa(s)")
                         }
                     }
-                    .scrollContentBackground(.hidden)
-                    .background { StudioBackground() }
                 }
             }
             .navigationTitle("Estúdio")
             .toolbar {
+                // Só o título grande muda de letra. O pequeno, ao rolar, é o do sistema: com um próprio
+                // aqui ele ficava sempre visível e o nome aparecia duas vezes.
+                ToolbarItem(placement: .largeTitle) {
+                    Text("Estúdio")
+                        .font(StudioTheme.titleFont)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if !isEmpty {
                     ToolbarItem(placement: .topBarTrailing) { filterMenu }
                 }
             }
-            .navigationSubtitle(isEmpty ? "" : subtitle)
-            .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
-            .tint(StudioTheme.accent)
+            // Sem a faixa com borda marcada no topo: o conteúdo só esmaece sob a barra.
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
-        .environment(\.colorScheme, .dark)
         .onChange(of: studioListKey, initial: true) { _, _ in
             refreshStudioLists()
         }
@@ -228,6 +188,30 @@ struct Surround714View: View {
                 pendingStemsDelete = nil
             }
         }
+    }
+
+    private func albumPage(_ album: StemsAlbum) -> some View {
+        let activeStemsPlayer = stemsPlayer
+        return StudioAlbumDetailView(
+            badge: .stems,
+            liveAlbum: { offline in
+                let live = offline.stemsAlbums.first { $0.id == album.id }
+                return StudioAlbumSnapshot(
+                    title: live?.title ?? album.title,
+                    artist: live?.artist ?? album.artist,
+                    artworkFilename: live?.artworkFilename ?? album.artworkFilename,
+                    items: live?.tracks ?? []
+                )
+            },
+            itemTitle: \.title,
+            itemTrackNumber: \.item.trackNumber,
+            itemDuration: \.duration,
+            isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
+            isPlaying: { activeStemsPlayer.isPlaying },
+            onPlay: playStems,
+            onDelete: { pendingStemsDelete = $0 }
+        )
+        .navigationTransition(.zoom(sourceID: album.id, in: albumZoom))
     }
 
     private func playStems(_ track: StemsTrack, _ list: [StemsTrack]) {
@@ -272,52 +256,9 @@ struct Surround714View: View {
     }
 }
 
-/// Cartão de álbum do Estúdio, fiel ao iOS mas adaptado ao fundo grafite escuro.
-private struct AlbumCard: View {
-    @Environment(OfflineManager.self) private var offline
-    let title: String
-    let artist: String
-    let artworkFilename: String?
-    let badge: StudioBadge.Style
-    let zoomID: String
-    let zoomNamespace: Namespace.ID
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(
-                image: offline.artworkImage(for: artworkFilename, size: .medium),
-                cornerRadius: 10,
-                symbolName: "square.stack.fill"
-            )
-            .aspectRatio(1, contentMode: .fit)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(StudioTheme.hairline, lineWidth: 0.75)
-            )
-            .matchedTransitionSource(id: zoomID, in: zoomNamespace)
-            .overlay(alignment: .bottomTrailing) {
-                StudioBadge(style: badge, overArtwork: true)
-                    .padding(8)
-            }
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Text(artist)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-    }
-}
-
-
 /// Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls.
 struct Surround714PlayerView: View {
     @Environment(Surround714Player.self) private var player
-    @Environment(OfflineManager.self) private var offline
     @State private var isMetering = false
     /// Capa ou Palco no quadrado do meio, como no player principal. Lembrado entre aberturas.
     @AppStorage("s714.panel") private var panelRaw = Panel.palco.rawValue
@@ -330,14 +271,9 @@ struct Surround714PlayerView: View {
 
     private var panel: Panel { Panel(rawValue: panelRaw) ?? .palco }
 
-    private var artwork: UIImage? {
-        player.current.flatMap { offline.artworkImage(for: $0.base.artworkFilename) }
-    }
-
     var body: some View {
-        @Bindable var player = player
         FullPlayerLayout(
-            artwork: artwork,
+            artwork: player.artwork,
             title: player.current?.title ?? "Nenhuma faixa",
             subtitle: player.current?.artist ?? "",
             isPlaying: player.isPlaying,
@@ -375,21 +311,11 @@ struct Surround714PlayerView: View {
                                 onApply: { player.applyPreset($0) },
                                 onClear: { player.resetMixer() }
                             )
-
-                            Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    player.resetMixer()
-                                }
-                            } label: {
-                                Label("Restaurar", systemImage: "arrow.counterclockwise")
-                                    .stageCapsule()
-                                    .fixedSize()
-                            }
-                            .buttonStyle(.plain)
-                            .opacity(player.isMixerTouched ? 1 : 0)
-                            .disabled(!player.isMixerTouched)
-                            .accessibilityHidden(!player.isMixerTouched)
                             .popoverTip(StageTip(), arrowEdge: .bottom)
+
+                            if player.isMixerTouched {
+                                StageResetButton { player.resetMixer() }
+                            }
                         }
                         .foregroundStyle(.primary)
                     }
@@ -403,7 +329,7 @@ struct Surround714PlayerView: View {
                     PlayerFormatBadge(icon: "hifispeaker.2.fill", title: "7.1.4", detail: "12 canais")
                         .layoutPriority(1)
                     Spacer(minLength: 0)
-                    Picker("Saída", selection: $player.mode) {
+                    Picker("Saída", selection: Binding(get: { player.mode }, set: { player.mode = $0 })) {
                         Text("3D").tag(Surround714Player.Mode.headphones3D)
                         Text("Sistema").tag(Surround714Player.Mode.system)
                     }

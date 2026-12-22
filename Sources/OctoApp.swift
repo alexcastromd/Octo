@@ -96,6 +96,7 @@ struct OctoApp: App {
                     // o servidor Wi-Fi aberto na rede sem ninguém olhando.
                     if phase == .background {
                         playerManager.saveSession()
+                        playerManager.flushSession()
                         // O índice é gravado em segundo plano: garante a última gravação
                         // antes de o iOS poder encerrar o app.
                         offlineManager.flushIndex()

@@ -1,3 +1,5 @@
+import CoreImage
+import ObjectiveC
 import SwiftUI
 import UIKit
 
@@ -42,7 +44,11 @@ enum ArtworkTint {
             h /= 6
             if h < 0 { h += 1 }
             let bin = min(Int(h * CGFloat(bins)), bins - 1)
-            let w = s * s * v
+            // Pele, cabelo e madeira (laranja a amarelo-queimado) valem metade: em capas com foto eles
+            // ocupam muita área e ganhavam da cor que marca a capa (o roxo de "Speak Now" dava marrom).
+            // Capa toda laranja continua laranja, porque não há outra cor para passar na frente.
+            let isSkinTone = h >= 8.0 / 360 && h <= 48.0 / 360
+            let w = s * s * v * (isSkinTone ? 0.5 : 1)
             score[bin] += w
             sumR[bin] += r * w; sumG[bin] += g * w; sumB[bin] += b * w
             colorful += w
@@ -81,43 +87,151 @@ enum ArtworkTint {
     }
 }
 
-/// Fundo dos players em SwiftUI puro: a capa ampliada e desfocada sobre o tom base da capa.
+/// Fundo desfocado de uma capa, calculado uma vez numa miniatura e guardado junto da imagem.
+/// Antes o desfoque de 70 pt era refeito na capa inteira a cada quadro da abertura do player.
+final class ArtworkBackdrop: Sendable {
+    let base: Color
+    let blurred: UIImage?
+    /// Mesmo desfoque com menos preto: as áreas escuras da capa puxam para a cor dela.
+    let soft: UIImage?
+
+    private static let side: CGFloat = 128
+    /// 70 pt sobre a capa ampliada para cobrir a tela (~1180 pt), na escala da miniatura.
+    private static let sigma = Double(side) * 0.06
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private static let key = UnsafeRawPointer(UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1))
+
+    private init(image: UIImage) {
+        let tint = ArtworkTint.color(from: image)
+        base = ArtworkTint.panelColor(tint) ?? Color(white: 0.08)
+        let blurredImage = Self.blur(image)
+        blurred = blurredImage.map { UIImage(cgImage: $0) }
+        soft = blurredImage.flatMap { Self.soften($0, tint: tint) }.map { UIImage(cgImage: $0) }
+    }
+
+    static func cached(for image: UIImage) -> ArtworkBackdrop? {
+        objc_getAssociatedObject(image, key) as? ArtworkBackdrop
+    }
+
+    /// Calcula fora da thread da tela (ou devolve o que já está pronto).
+    @discardableResult
+    static func prepare(_ image: UIImage) async -> ArtworkBackdrop {
+        if let ready = cached(for: image) { return ready }
+        return await Task.detached(priority: .userInitiated) {
+            let backdrop = ArtworkBackdrop(image: image)
+            objc_setAssociatedObject(image, key, backdrop, .OBJC_ASSOCIATION_RETAIN)
+            return backdrop
+        }.value
+    }
+
+    private static func blur(_ image: UIImage) -> CGImage? {
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let scale = side / CGFloat(max(cg.width, cg.height))
+        let width = max(1, Int(CGFloat(cg.width) * scale)), height = max(1, Int(CGFloat(cg.height) * scale))
+        guard let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let small = ctx.makeImage() else { return nil }
+        let input = CIImage(cgImage: small)
+        let output = input
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: sigma)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.3])
+            .cropped(to: input.extent)
+        return context.createCGImage(output, from: input.extent)
+    }
+
+    /// Mistura um pouco da cor da capa e levanta as áreas pretas, sem clarear além do ponto em que o
+    /// texto branco continua legível (contraste de pelo menos 4,5).
+    private static func soften(_ image: CGImage, tint: UIColor?) -> CGImage? {
+        let width = image.width, height = image.height
+        guard let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = ctx.data else { return nil }
+
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        tint?.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        UIColor(hue: h, saturation: s * 0.85, brightness: 0.5, alpha: 1).getRed(&red, green: &green, blue: &blue, alpha: &a)
+        let base = [Double(red), Double(green), Double(blue)]
+
+        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let px = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for i in 0..<(width * height) {
+            var c = (0..<3).map { k in
+                min(1, (Double(px[i * 4 + k]) / 255 * 0.70 + base[k] * 0.30) * 0.95 + base[k] * 0.08)
+            }
+            let luminance = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+            if luminance > 0.18 {
+                let scale = pow(0.18 / luminance, 1 / 2.2)
+                c = c.map { $0 * scale }
+            }
+            for k in 0..<3 { px[i * 4 + k] = UInt8((c[k] * 255).rounded()) }
+        }
+        return ctx.makeImage()
+    }
+}
+
+/// Fundo dos players: a capa ampliada e desfocada sobre o tom base da capa.
 /// Sem `.brightness` negativo para capas escuras (como SUPERNOVA) não virarem preto chapado.
 struct ArtworkBlurBackground: View {
+    /// Ajustes → "Fundo do player mais leve".
+    static let softKey = "player.softBackground"
+
     let artwork: UIImage?
+    @AppStorage(ArtworkBlurBackground.softKey) private var isSoft = false
+    /// Fica na tela até o da capa nova estar pronto.
+    @State private var loaded: ArtworkBackdrop?
 
     var body: some View {
-        let baseColor = ArtworkTint.panelColor(ArtworkTint.color(from: artwork)) ?? Color(white: 0.08)
+        let backdrop = artwork.flatMap { ArtworkBackdrop.cached(for: $0) ?? loaded }
+        let blurred = isSoft ? backdrop?.soft : backdrop?.blurred
         ZStack {
-            baseColor
+            backdrop?.base ?? Color(white: 0.08)
 
-            if let artwork {
+            if let blurred {
                 Color.clear
                     .overlay {
-                        Image(uiImage: artwork)
+                        Image(uiImage: blurred)
                             .resizable()
+                            .interpolation(.high)
                             .scaledToFill()
                             .scaleEffect(1.35)
-                            .blur(radius: 70, opaque: true)
-                            .saturation(1.3)
-                            .opacity(0.75)
-                            .id(ObjectIdentifier(artwork))
-                            .transition(.opacity)
+                            .opacity(isSoft ? 1 : 0.75)
                     }
                     .clipped()
-                    .animation(.easeInOut(duration: 0.45), value: ObjectIdentifier(artwork))
+                    .id(ObjectIdentifier(blurred))
+                    .transition(.opacity)
             }
 
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(0.12), location: 0),
-                    .init(color: Color.black.opacity(0.20), location: 0.5),
-                    .init(color: Color.black.opacity(0.42), location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            if !isSoft {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.12), location: 0),
+                        .init(color: Color.black.opacity(0.20), location: 0.5),
+                        .init(color: Color.black.opacity(0.42), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
+        .animation(.easeInOut(duration: 0.45), value: blurred.map { ObjectIdentifier($0) })
         .ignoresSafeArea()
+        .task(id: artwork.map { ObjectIdentifier($0) }) {
+            guard let artwork else {
+                loaded = nil
+                return
+            }
+            let ready = await ArtworkBackdrop.prepare(artwork)
+            guard !Task.isCancelled else { return }
+            loaded = ready
+        }
     }
 }

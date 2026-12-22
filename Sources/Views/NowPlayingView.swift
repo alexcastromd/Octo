@@ -111,30 +111,16 @@ struct NowPlayingView: View {
                             .buttonStyle(.plain)
                             .popoverTip(StageTip(), arrowEdge: .bottom)
 
-                            Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    player.resetMixer()
-                                }
-                            } label: {
-                                Label("Restaurar", systemImage: "arrow.counterclockwise")
-                                    .stageCapsule()
-                                    .fixedSize()
+                            if stageHasEdits {
+                                StageResetButton { player.resetMixer() }
                             }
-                            .buttonStyle(.plain)
-                            .opacity(stageHasEdits ? 1 : 0)
-                            .disabled(!stageHasEdits)
-                            .accessibilityHidden(!stageHasEdits)
                         }
                         .foregroundStyle(.primary)
-
-                        Label("Mantido nas próximas faixas", systemImage: "pin.fill")
-                            .foregroundStyle(.primary)
-                            .opacity(stageHasEdits && player.keepMixerBetweenTracks ? 1 : 0)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, 8)
-                    .animation(.easeInOut(duration: 0.2), value: stageHasEdits)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: stageHasEdits)
                 }
             },
             formatRow: {
@@ -153,7 +139,6 @@ struct NowPlayingView: View {
 
                     if SpatialModePicker.isAvailable(info: player.streamInfo, player: player) {
                         SpatialModePicker()
-                            .fixedSize()
                     }
                 }
                 .animation(.snappy, value: player.streamInfo.verdictLevel)
@@ -226,6 +211,7 @@ struct NowPlayingView: View {
             NavigationStack {
                 AudioSignalInspectorSheet()
             }
+            .preferredColorScheme(.dark)
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showQueue) {
@@ -279,9 +265,9 @@ struct NowPlayingView: View {
                 player.toggleShuffle()
             } label: {
                 Image(systemName: "shuffle")
-                    .foregroundStyle(player.isShuffled ? .primary : .secondary)
+                    .foregroundStyle(Color.white.opacity(player.isShuffled ? 1 : 0.8))
                     .frame(width: 40, height: 40)
-                    .background(player.isShuffled ? Color.white.opacity(0.2) : .clear, in: Circle())
+                    .background(player.isShuffled ? Color.white.opacity(0.24) : .clear, in: Circle())
                     .contentShape(Circle())
             }
             .accessibilityLabel("Aleatório")
@@ -292,10 +278,10 @@ struct NowPlayingView: View {
                 player.cycleRepeatMode()
             } label: {
                 Image(systemName: repeatIcon)
-                    .foregroundStyle(player.repeatMode == .off ? .secondary : .primary)
+                    .foregroundStyle(Color.white.opacity(player.repeatMode == .off ? 0.8 : 1))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 40, height: 40)
-                    .background(player.repeatMode == .off ? .clear : Color.white.opacity(0.2), in: Circle())
+                    .background(player.repeatMode == .off ? .clear : Color.white.opacity(0.24), in: Circle())
                     .contentShape(Circle())
             }
             .accessibilityLabel("Repetir")
@@ -322,10 +308,10 @@ struct NowPlayingView: View {
                 }
             } label: {
                 Image(systemName: sleepActive ? "moon.fill" : "moon")
-                    .foregroundStyle(sleepActive ? .primary : .secondary)
+                    .foregroundStyle(Color.white.opacity(sleepActive ? 1 : 0.8))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 40, height: 40)
-                    .background(sleepActive ? Color.white.opacity(0.2) : .clear, in: Circle())
+                    .background(sleepActive ? Color.white.opacity(0.24) : .clear, in: Circle())
                     .contentShape(Circle())
             }
             .accessibilityLabel("Timer para dormir")
@@ -464,7 +450,12 @@ struct AudioSignalInspectorSheet: View {
 
             if SpatialModePicker.isAvailable(info: info, player: player) {
                 Section {
-                    SpatialModePicker()
+                    Toggle(isOn: Binding(
+                        get: { player.spatialAllowed },
+                        set: { if $0 != player.spatialAllowed { player.toggleSpatialAB() } }
+                    )) {
+                        SettingsRow(title: "Áudio Espacial", icon: "person.wave.2.fill", color: .indigo)
+                    }
                 } footer: {
                     Text("Compare o Áudio Espacial com o estéreo nesta música. Vale só para ela.")
                 }
@@ -558,8 +549,8 @@ struct AudioSignalInspectorSheet: View {
                 DisclosureGroup("Como funciona o Áudio Espacial") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("São duas chaves. A do iOS fica na Central de Controle (segure o volume com os AirPods): **Desligado** toca tudo em estéreo; **Fixo** espacializa sem seguir a cabeça; **Cabeça** espacializa e acompanha os movimentos.")
-                        Text("A do Octo é o seletor **Espacial | Estéreo**: com o iOS em Fixo ou Cabeça, \"Estéreo\" desliga o espacial só desta música, para comparar.")
-                        Text("Em Atmos/E-AC-3, mutar ou mudar o volume de um canal desliga o espacial enquanto durar a edição: o iOS renderiza o Atmos por fora do mixer. Escolher **Espacial** no seletor limpa as edições por canal e religa o Atmos.")
+                        Text("A do Octo é o seletor de ícones ao lado do selo do som: com o iOS em Fixo ou Cabeça, a caixa de som toca esta música em estéreo, para comparar.")
+                        Text("Em Atmos/E-AC-3, mutar ou mudar o volume de um canal desliga o espacial enquanto durar a edição: o iOS renderiza o Atmos por fora do mixer. Voltar para o Espacial limpa as edições por canal e religa o Atmos.")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -607,10 +598,10 @@ struct AudioSignalInspectorSheet: View {
 
     private var processingColor: Color {
         switch info.verdictLevel {
-        case .spatialVirtualized: return .accentColor
+        case .spatialVirtualized: return .indigo
         case .trueMultichannel: return .green
         case .downmixed:
-            return info.spatialAllowedWithoutSystemReport ? .accentColor : .orange
+            return info.spatialAllowedWithoutSystemReport ? .indigo : .orange
         case .stereo, .loading: return .gray
         }
     }
@@ -724,7 +715,7 @@ struct ListeningMode {
                 title: info.isAtmosJOC ? "Dolby Atmos" : "Áudio Espacial",
                 detail: layout,
                 icon: "person.wave.2.fill",
-                color: .accentColor,
+                color: .indigo,
                 isImmersive: true
             )
         case .trueMultichannel:
@@ -737,7 +728,7 @@ struct ListeningMode {
                     title: info.isAtmosJOC ? "Dolby Atmos" : "Áudio Espacial",
                     detail: layout,
                     icon: "person.wave.2.fill",
-                    color: .accentColor,
+                    color: .indigo,
                     isImmersive: true
                 )
             } else {
@@ -763,35 +754,35 @@ struct ListeningMode {
     }
 }
 
-/// Seletor nativo Espacial | Estéreo.
+/// Alterna entre Áudio Espacial e estéreo na faixa atual. Só ícones: mostra as duas opções e qual
+/// está ligada sem parecer o "Capa | Palco" de baixo, que troca a tela e não o som.
 struct SpatialModePicker: View {
     @Environment(AudioPlayerManager.self) private var player
 
     /// Disponível em qualquer faixa multicanal ou Dolby Atmos — inclusive quando o mixer
-    /// suspendeu o espacial em Atmos/E-AC-3 (tocar em "Espacial" limpa as edições por canal
+    /// suspendeu o espacial em Atmos/E-AC-3 (escolher "Espacial" limpa as edições por canal
     /// e religa o Atmos/Espacial). Não exige `isSpatialAudioEnabled`: nos alto-falantes do
     /// iPhone e em vários fones o iOS reporta falso mesmo aplicando a espacialização do `AVPlayerItem`.
     static func isAvailable(info: AudioStreamInfo, player: AudioPlayerManager) -> Bool {
         info.isMultichannelOrAtmos
     }
 
-    private var selection: Binding<Bool> {
-        Binding(
-            get: { player.spatialAllowed },
-            set: { wantSpatial in
-                if wantSpatial != player.spatialAllowed { player.toggleSpatialAB() }
-            }
-        )
-    }
-
     var body: some View {
-        Picker("Modo de escuta", selection: selection) {
-            Text("Espacial").tag(true)
-            Text("Estéreo").tag(false)
+        Picker("Modo de escuta", selection: Binding(
+            get: { player.spatialAllowed },
+            set: { if $0 != player.spatialAllowed { player.toggleSpatialAB() } }
+        )) {
+            Image(systemName: "person.wave.2.fill")
+                .accessibilityLabel("Espacial")
+                .tag(true)
+            Image(systemName: "speaker.wave.2.fill")
+                .accessibilityLabel("Estéreo")
+                .tag(false)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .accessibilityLabel("Comparar Áudio Espacial e estéreo")
+        .frame(width: 112)
+        .sensoryFeedback(.selection, trigger: player.spatialAllowed)
     }
 }
 

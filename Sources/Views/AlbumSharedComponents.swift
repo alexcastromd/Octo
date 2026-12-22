@@ -28,6 +28,21 @@ struct AlbumHeaderButton: View {
     }
 }
 
+/// Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio.
+struct ArtworkFormatBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .padding(8)
+    }
+}
+
 /// Formata o rodapé de contagem e duração total dos álbuns (ex.: "16 músicas, 47 minutos").
 /// Álbuns curtos com duração positiva abaixo de 30s exibem "1 minuto" em vez de "0 minutos".
 enum AlbumFooterFormatter {

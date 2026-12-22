@@ -12,7 +12,7 @@ extension Notification.Name {
 
 @MainActor
 @Observable
-final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
+final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant, PlaybackLifecycleClient {
     private(set) var currentTrack: DriveItem?
     private(set) var currentArtwork: UIImage?
     /// Carregamento assíncrono da capa da sessão restaurada.
@@ -21,12 +21,20 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     @ObservationIgnored private var sessionValidationTask: Task<Void, Never>?
     /// O que diferencia a faixa atual de outra com as mesmas tags (nil = não tem gêmea).
     private(set) var currentTwinLabel: String?
-    private(set) var queue: [DriveItem] = [] {
-        didSet { scheduleGaplessRevalidation() }
+    /// Fila, aleatório e repetir: as regras ficam em `PlaybackQueue` (testadas à parte);
+    /// aqui só se decide quando carregar e tocar.
+    private(set) var playback = PlaybackQueue() {
+        didSet {
+            scheduleGaplessRevalidation()
+            // Próxima/anterior, aleatório e repetir da tela bloqueada seguem a fila.
+            router.refreshCommandAvailability()
+        }
     }
-    private(set) var currentIndex: Int = 0 {
-        didSet { scheduleGaplessRevalidation() }
-    }
+    var queue: [DriveItem] { playback.items }
+    var currentIndex: Int { playback.currentIndex }
+    var isShuffled: Bool { playback.isShuffled }
+    var repeatMode: RepeatMode { playback.repeatMode }
+    typealias RepeatMode = PlaybackQueue.RepeatMode
     private(set) var isPlaying: Bool = false {
         didSet {
             if oldValue != isPlaying {
@@ -50,24 +58,25 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     private(set) var duration: Double = 0
     private(set) var streamInfo = AudioStreamInfo()
     private(set) var channelLabels: [String] = []
-    private(set) var mutedChannels: Set<Int> = []
+    /// Mudo, volume, solo e predefinição por canal: as regras ficam em `ChannelMix`
+    /// (testadas à parte); aqui o estado é levado ao tap de áudio.
+    private(set) var mix = ChannelMix() {
+        didSet { scheduleGaplessRevalidation() }
+    }
+    var mutedChannels: Set<Int> { mix.muted }
     /// Nível de cada canal: objeto separado para não redesenhar o app inteiro a cada atualização.
     let meter = ChannelMeter()
     /// Volume de cada canal no mixer (0...1). Canal ausente = 100%.
-    private(set) var channelGains: [Int: Float] = [:]
+    var channelGains: [Int: Float] { mix.gains }
     /// A/B: quando falso, o iOS não espacializa (o 7.1 vira estéreo comum).
     private(set) var spatialAllowed: Bool = true
     /// Verdadeiro quando o app desligou o Spatial sozinho porque mudo/ganho por canal
     /// não funciona no caminho Atmos do iOS (o tap não enxerga o render espacial).
     private(set) var spatialSuspendedForMixer: Bool = false
-    private(set) var isShuffled: Bool = false
     /// Timer para dormir: hora em que a música vai parar (nil = desligado).
     private(set) var sleepTimerEnd: Date?
     /// Timer para dormir: parar quando a faixa atual terminar.
     private(set) var sleepAtEndOfTrack = false {
-        didSet { scheduleGaplessRevalidation() }
-    }
-    var repeatMode: RepeatMode = .off {
         didSet { scheduleGaplessRevalidation() }
     }
     /// Mantém mute/solo/volume do Palco/Mixer ao trocar de faixa (reaplicado pelo nome do canal).
@@ -103,9 +112,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     static func boostGain(db: Int) -> Float { db <= 0 ? 1 : Float(pow(10, Double(db) / 20)) }
     /// Predefinição aplicada (some ao mexer num canal à mão). Com "Manter ao trocar de faixa",
     /// é ela que vale na próxima faixa: "Só alturas" continua certo numa faixa com mais canais.
-    private(set) var activePreset: ChannelPreset? {
-        didSet { scheduleGaplessRevalidation() }
-    }
+    var activePreset: ChannelPreset? { mix.activePreset }
     var errorMessage: String?
 
     /// Ajustes → Som. Ligado por padrão.
@@ -114,10 +121,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             UserDefaults.standard.set(gaplessEnabled, forKey: Self.gaplessKey)
             scheduleGaplessRevalidation()
         }
-    }
-
-    enum RepeatMode: CaseIterable {
-        case off, all, one
     }
 
     /// Fila do AVFoundation: com "Sem pausa entre faixas", a próxima faixa já entra
@@ -153,7 +156,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// no Drive toda vez que a mesma faixa Atmos/E-AC-3 toca).
     private var dec3Cache: [String: (isJOC: Bool, complexity: Int)] = [:]
     /// Ordem original da fila (para desligar o aleatório sem perder a ordem do álbum).
-    private var originalQueue: [DriveItem] = []
     private var timeObserver: Any?
     private var itemEndObserver: NSObjectProtocol?
     /// Falha no meio da faixa (rede caiu, token do Drive vencido…).
@@ -208,11 +210,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// em vez de criar um segundo AVPlayer tocando por cima do novo.
     private var loadGeneration = 0
     /// Mixer guardado para as próximas faixas (por nome de canal).
-    private var savedMix = SavedChannelMix() {
-        didSet { scheduleGaplessRevalidation() }
-    }
-    /// Canal em que o usuário usou o gesto de solo (nil = não está em solo).
-    private var soloChannel: Int?
     /// A faixa nova espera o mixer guardado ser aplicado antes de tocar
     /// (senão o canal mudo "vazava" por um instante no começo).
     private var playAfterMixApplied = false
@@ -224,17 +221,22 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     @ObservationIgnored private weak var offlineManager: OfflineManager?
     @ObservationIgnored weak var presetStore: ChannelPresetStore?
     @ObservationIgnored private let sessionCoordinator: AudioSessionCoordinator
+    /// Quem decide qual player do app tem a vez e recebe a tela bloqueada.
+    /// Os outros players o acham por aqui (`mainPlayer.router`).
+    @ObservationIgnored let router = PlaybackRouter()
+
     /// Área 7.1.4/Stems/Comparar tocando: os comandos da tela bloqueada vão para ela, e este
     /// player não mexe no "Tocando agora" do sistema nem responde a interrupções em nome dela.
-    @ObservationIgnored weak var remoteOverride: RemoteCommandTarget? {
-        didSet {
-            if remoteOverride != nil {
-                sessionCoordinator.relinquishOwnership(for: self)
-            }
-        }
+    /// Guardado no `router`; gravar aqui troca a vez sem parar ninguém.
+    var remoteOverride: (any PlaybackEngine)? {
+        get { router.override }
+        set { router.setOverride(newValue) }
     }
-    private var surroundObserver: NSObjectProtocol?
-    private var stemsObserver: NSObjectProtocol?
+
+    /// O `router` passou a vez para outro player: solta a sessão de áudio.
+    func playbackDidMove(to engine: (any PlaybackEngine)?) {
+        sessionCoordinator.relinquishOwnership(for: self)
+    }
 
     init(
         sessionCoordinator: AudioSessionCoordinator = .shared,
@@ -246,33 +248,19 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         // Lê a rota atual sem ativar a AVAudioSession: ativar ao abrir o app (ou ao acordar
         // em segundo plano para AlbumQuery / OpenStudioIntent) pausaria outros apps.
         refreshRouteInfo()
-        configureRemoteCommands()
+        router.attachMain(self)
+        router.configureRemoteCommands()
         sessionCoordinator.register(self)
         if sessionCoordinator.activeOwner == nil {
             sessionCoordinator.setActiveOwner(self)
         }
         lifecycle.register(self)
-        surroundObserver = NotificationCenter.default.addObserver(
-            forName: .surround714WillPlay, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.handleExternalPlayerWillPlay()
-            }
-        }
-        // O player de stems (Estúdio) também tem a vez sozinho.
-        stemsObserver = NotificationCenter.default.addObserver(
-            forName: .stemsWillPlay, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.handleExternalPlayerWillPlay()
-            }
-        }
     }
 
-    /// Outro player do app (7.1.4 ou Stems) vai assumir o áudio: cancela qualquer
+    /// Outro player do app (7.1.4, Stems ou Comparar) vai assumir o áudio: cancela qualquer
     /// carregamento ou troca espacial pendente (mesmo antes de `isPlaying` virar true)
     /// para evitar que um `await` em andamento retome e tome a reprodução de volta.
-    private func handleExternalPlayerWillPlay() {
+    func yieldPlayback() {
         loadTask?.cancel()
         loadTask = nil
         loadGeneration += 1
@@ -285,10 +273,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         isPlaying = false
     }
 
-    /// Este player vai tocar: a área 7.1.4 pausa e devolve a tela bloqueada.
+    /// Este player vai tocar: os outros param e a tela bloqueada volta para cá.
     private func takeOverPlayback() {
-        NotificationCenter.default.post(name: .mainPlayerWillPlay, object: nil)
-        remoteOverride = nil
+        router.activate(self)
         isAudioSessionInterrupted = false
         sessionCoordinator.setActiveOwner(self)
     }
@@ -329,15 +316,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             return
         }
         consecutiveLoadFailures = 0
-        let audioItems = list.filter { !$0.isFolder }
-        originalQueue = audioItems.isEmpty ? [track] : audioItems
-        if isShuffled {
-            queue = [track] + originalQueue.filter { $0.id != track.id }.shuffled()
-            currentIndex = 0
-        } else {
-            queue = originalQueue
-            currentIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
-        }
+        playback.start(track, in: list)
         await loadAndPlayCurrent()
     }
 
@@ -345,7 +324,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// ligado antes.
     func playInOrder(list: [DriveItem]) async {
         guard let first = list.first(where: { !$0.isFolder }) else { return }
-        isShuffled = false
+        playback.isShuffled = false
         await play(track: first, in: list)
     }
 
@@ -359,10 +338,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             return
         }
         consecutiveLoadFailures = 0
-        isShuffled = true
-        originalQueue = audioItems
-        queue = shuffled
-        currentIndex = 0
+        playback.startShuffled(original: audioItems, order: shuffled)
         await loadAndPlayCurrent()
     }
 
@@ -372,9 +348,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Faixa que vem depois da atual (a mesma regra do "próxima").
     private func expectedNextIndex() -> Int? {
-        if currentIndex + 1 < queue.count { return currentIndex + 1 }
-        if repeatMode == .all, !queue.isEmpty { return 0 }
-        return nil
+        playback.nextIndex
     }
 
     /// Dá para emendar? Repetir uma, timer "no fim desta faixa" e mixer editado precisam
@@ -389,7 +363,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             && mutedChannels.isEmpty
             && channelGains.isEmpty
             && activePreset == nil
-            && !(keepMixerBetweenTracks && !savedMix.isEmpty)
+            && !(keepMixerBetweenTracks && !mix.remembered.isEmpty)
     }
 
     /// Prepara a próxima faixa (só arquivos no iPhone) e põe na fila do player, já com o
@@ -558,7 +532,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             await nextTrack()
             return
         }
-        currentIndex = index
+        playback.currentIndex = index
         let track = queue[index]
         loadGeneration += 1
         let generation = loadGeneration
@@ -596,37 +570,18 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     // MARK: - Última sessão (reabrir o app onde parou)
 
-    private static let sessionKey = "playerSession.v1"
-
-    private struct SavedSession: Codable {
-        var queue: [DriveItem]
-        var originalQueue: [DriveItem]
-        var index: Int
-        var time: Double
-        var shuffled: Bool
-    }
+    @ObservationIgnored private let sessionStore = PlaybackSessionStore()
 
     /// Guarda fila, faixa e posição. Chamado ao pausar, ao trocar de faixa e quando o app
     /// vai para o segundo plano.
     func saveSession() {
         guard remoteOverride == nil, let current = currentTrack, queue.indices.contains(currentIndex) else { return }
         // Sem polling periódico em segundo plano, lê a posição real do AVQueuePlayer antes de salvar.
-        let savedTime = livePlaybackTime()
-        // Filas enormes (biblioteca inteira): guarda só um trecho em volta da faixa atual.
-        let lower = max(0, currentIndex - 200)
-        let upper = min(queue.count, currentIndex + 800)
-        let slice = Array(queue[lower..<upper])
-        let session = SavedSession(
-            queue: slice,
-            originalQueue: originalQueue.count <= 1000 ? originalQueue : slice,
-            index: slice.firstIndex(where: { $0.id == current.id }) ?? 0,
-            time: savedTime,
-            shuffled: isShuffled
-        )
-        if let data = try? JSONEncoder().encode(session) {
-            UserDefaults.standard.set(data, forKey: Self.sessionKey)
-        }
+        sessionStore.save(playback, current: current, time: livePlaybackTime())
     }
+
+    /// Espera a fila salva chegar ao disco, antes de o iOS poder suspender o app.
+    func flushSession() { sessionStore.flush() }
 
     /// Mostra a última faixa no mini player, pausada. Não abre o áudio aqui: ativar a sessão
     /// ao abrir o app pausaria o que estiver tocando em outro app. O play carrega e pula
@@ -635,15 +590,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// importações locais e carrega a capa de forma assíncrona após o primeiro frame.
     func restoreSession() {
         guard currentTrack == nil, queue.isEmpty,
-              let data = UserDefaults.standard.data(forKey: Self.sessionKey),
-              let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
-              saved.queue.indices.contains(saved.index) else { return }
-        let track = saved.queue[saved.index]
+              let saved = sessionStore.load(),
+              let track = saved.currentTrack else { return }
 
-        queue = saved.queue
-        originalQueue = saved.originalQueue
-        currentIndex = saved.index
-        isShuffled = saved.shuffled
+        playback.restore(items: saved.queue, original: saved.originalQueue, index: saved.index, isShuffled: saved.shuffled)
         currentTrack = track
         applyRestoredArtwork(for: track)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
@@ -654,15 +604,17 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         scheduleRestoredQueueValidation(expectedGeneration: loadGeneration)
     }
 
-    /// Aplica capa já presente no cache em memória e carrega em segundo plano se faltar,
-    /// sem bloquear o primeiro frame.
-    private func applyRestoredArtwork(for track: DriveItem) {
+    /// Aplica capa já presente no cache em memória e carrega em segundo plano se faltar, sem
+    /// bloquear a tela: abrir uma capa de 3000 px leva de dezenas a centenas de ms, e ao tocar a
+    /// primeira música de um álbum isso travava a animação do player.
+    /// - Parameter publishes: atualiza a tela bloqueada quando a capa chegar.
+    private func applyRestoredArtwork(for track: DriveItem, publishes: Bool = false) {
         restoredArtworkTask?.cancel()
         restoredArtworkTask = nil
 
         let filename = track.artworkFilename
         let cachedImage = offlineManager?.cachedArtworkImage(for: filename, size: .full)
-        currentArtwork = cachedImage
+        currentArtwork = cachedImage ?? offlineManager?.cachedArtworkPreview(for: filename)
 
         guard let filename, !filename.isEmpty, let offline = offlineManager else { return }
         guard cachedImage == nil else { return }
@@ -670,12 +622,15 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         let expectedTrackID = track.id
         restoredArtworkTask = Task { @MainActor [weak self] in
             let image = await offline.loadArtworkImage(for: filename, size: .full)
+            // O fundo desfocado do player também fica pronto aqui, fora da thread da tela.
+            if let image { await ArtworkBackdrop.prepare(image) }
             guard let self, !Task.isCancelled,
                   self.currentTrack?.id == expectedTrackID,
                   self.currentTrack?.artworkFilename == filename else { return }
 
-            if self.currentArtwork !== image {
+            if let image, self.currentArtwork !== image {
                 self.currentArtwork = image
+                if publishes { self.updateNowPlayingInfo() }
             }
             self.restoredArtworkTask = nil
         }
@@ -688,7 +643,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         sessionValidationTask = nil
 
         guard let offline = offlineManager else { return }
-        let itemsToCheck = queue + originalQueue
+        let itemsToCheck = playback.items + playback.original
         guard itemsToCheck.contains(where: \.isLocalImport) else { return }
 
         sessionValidationTask = Task { @MainActor [weak self] in
@@ -704,19 +659,15 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 return playbackStarted && item.id == currentID
             }
 
-            let newQueue = self.queue.filter(keep)
-            let newOriginalQueue = self.originalQueue.filter(keep)
-            guard newQueue.count != self.queue.count || newOriginalQueue.count != self.originalQueue.count else { return }
-
-            self.queue = newQueue
-            self.originalQueue = newOriginalQueue
+            guard self.playback.filter(keeping: keep) else { return }
+            let newQueue = self.playback.items
 
             if let currentID, let idx = newQueue.firstIndex(where: { $0.id == currentID }) {
-                self.currentIndex = idx
+                self.playback.currentIndex = idx
             } else if newQueue.isEmpty {
                 self.restoredArtworkTask?.cancel()
                 self.restoredArtworkTask = nil
-                self.currentIndex = 0
+                self.playback.currentIndex = 0
                 self.currentTrack = nil
                 self.currentArtwork = nil
                 self.currentTwinLabel = nil
@@ -726,7 +677,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             } else {
                 let nextIndex = min(self.currentIndex, newQueue.count - 1)
                 let nextTrack = newQueue[nextIndex]
-                self.currentIndex = nextIndex
+                self.playback.currentIndex = nextIndex
                 self.currentTrack = nextTrack
                 self.pendingResume = nil
                 self.currentTime = 0
@@ -755,9 +706,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         sample.channelCount = 6
         sample.isAtmos = true
 
-        queue = [sample]
-        originalQueue = [sample]
-        currentIndex = 0
+        playback.restore(items: [sample], original: [sample], index: 0, isShuffled: playback.isShuffled)
         currentTrack = sample
         duration = 210
         channelLabels = ["L", "R", "C", "LFE", "Ls", "Rs"]
@@ -790,43 +739,20 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     // MARK: - Fila
 
-    /// Liga/desliga o aleatório. Embaralha uma vez só (cada faixa toca uma vez)
-    /// e, ao desligar, volta à ordem original a partir da faixa atual.
+    /// Liga/desliga o aleatório (regra em `PlaybackQueue.toggleShuffle`).
     func toggleShuffle() {
-        isShuffled.toggle()
-        guard let current = currentTrack, !queue.isEmpty else { return }
-        if isShuffled {
-            let rest = queue.filter { $0.id != current.id }.shuffled()
-            queue = [current] + rest
-            currentIndex = 0
-        } else {
-            let base = originalQueue.isEmpty ? queue : originalQueue
-            queue = base
-            currentIndex = queue.firstIndex(where: { $0.id == current.id }) ?? 0
-        }
+        playback.toggleShuffle(current: currentTrack)
     }
 
     /// Faixas que vêm depois da atual.
-    var upNext: [DriveItem] {
-        guard currentIndex + 1 < queue.count else { return [] }
-        return Array(queue[(currentIndex + 1)...])
-    }
+    var upNext: [DriveItem] { playback.upNext }
 
     func playNext(_ track: DriveItem) async {
         guard currentTrack != nil, !queue.isEmpty else {
             await play(track: track, in: [track])
             return
         }
-        // A faixa que já está tocando não entra de novo.
-        guard track.id != currentTrack?.id else { return }
-        // Já estava em "A seguir": muda de lugar em vez de tocar duas vezes.
-        removeFromUpcoming(track.id)
-        queue.insert(track, at: min(currentIndex + 1, queue.count))
-        if let current = currentTrack, let idx = originalQueue.firstIndex(where: { $0.id == current.id }) {
-            originalQueue.insert(track, at: idx + 1)
-        } else {
-            originalQueue.append(track)
-        }
+        playback.insertNext(track, currentID: currentTrack?.id)
     }
 
     func addToQueue(_ track: DriveItem) async {
@@ -834,28 +760,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             await play(track: track, in: [track])
             return
         }
-        guard track.id != currentTrack?.id else { return }
-        // Já estava em "A seguir": vai para o fim (como o "Tocar por último" do app Música).
-        removeFromUpcoming(track.id)
-        queue.append(track)
-        originalQueue.append(track)
-    }
-
-    /// Tira a faixa só do que ainda vai tocar (depois da atual), nas duas ordens
-    /// (a tocando e a original, usada ao desligar o aleatório). O que já tocou fica.
-    private func removeFromUpcoming(_ id: String) {
-        if currentIndex + 1 < queue.count {
-            let head = queue[...currentIndex]
-            let tail = queue[(currentIndex + 1)...].filter { $0.id != id }
-            queue = Array(head) + tail
-        }
-        if let current = currentTrack, let idx = originalQueue.firstIndex(where: { $0.id == current.id }) {
-            let head = originalQueue[...idx]
-            let tail = originalQueue[(idx + 1)...].filter { $0.id != id }
-            originalQueue = Array(head) + tail
-        } else {
-            originalQueue.removeAll { $0.id == id }
-        }
+        // Como o "Tocar por último" do app Música.
+        playback.append(track, currentID: currentTrack?.id)
     }
 
     /// Arquivos apagados do iPhone. Os que só existiam aqui (importados, Wi-Fi, Finder) saem
@@ -863,41 +769,24 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// lá. Os do Drive ficam (tocam por streaming). A faixa atual continua até o fim.
     func tracksDeleted(_ items: [DriveItem]) {
         let gone = Set(items.filter(\.isLocalImport).map(\.id))
-        guard !gone.isEmpty, !queue.isEmpty else { return }
-        let currentID = currentTrack?.id
-        let keep: (DriveItem) -> Bool = { !gone.contains($0.id) || $0.id == currentID }
-        let newQueue = queue.filter(keep)
-        guard newQueue.count != queue.count else { return }
-        queue = newQueue
-        originalQueue = originalQueue.filter(keep)
-        currentIndex = queue.firstIndex { $0.id == currentID } ?? min(currentIndex, max(queue.count - 1, 0))
+        playback.removeDeleted(localImportIDs: gone, currentID: currentTrack?.id)
     }
 
     /// Remove itens de "A seguir" (offsets relativos à lista upNext).
     func removeUpNext(atOffsets offsets: IndexSet) {
-        let absolute = offsets.map { currentIndex + 1 + $0 }.filter { queue.indices.contains($0) }
-        let removedIDs = Set(absolute.map { queue[$0].id })
-        for idx in absolute.sorted(by: >) {
-            queue.remove(at: idx)
-        }
-        originalQueue.removeAll { removedIDs.contains($0.id) && $0.id != currentTrack?.id }
+        playback.removeUpNext(atOffsets: offsets, currentID: currentTrack?.id)
     }
 
     /// Reordena "A seguir" (offsets relativos à lista upNext).
     func moveUpNext(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var upcoming = upNext
-        upcoming.move(fromOffsets: source, toOffset: destination)
-        queue = Array(queue[...currentIndex]) + upcoming
-        // Sem aleatório, a ordem escolhida pelo usuário passa a ser a "original"
-        // (senão ligar e desligar o aleatório desfazia a reordenação).
-        if !isShuffled { originalQueue = queue }
+        playback.moveUpNext(fromOffsets: source, toOffset: destination)
     }
 
     /// Pula direto para uma faixa de "A seguir".
     func jumpToUpNext(offset: Int) async {
         let target = currentIndex + 1 + offset
         guard queue.indices.contains(target) else { return }
-        currentIndex = target
+        playback.currentIndex = target
         await loadAndPlayCurrent()
     }
 
@@ -1032,11 +921,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Limpa apenas as edições por canal (mantendo o volume geral/master) ao religar o Espacial em Atmos/E-AC-3.
     private func clearChannelEditsForSpatial() {
-        activePreset = nil
-        soloChannel = nil
-        savedMix = SavedChannelMix()
-        mutedChannels.removeAll()
-        channelGains.removeAll()
+        mix.clearForSpatial()
         muteState.mask = 0
         muteState.setSoloMakeup(1)
         muteState.resetGains()
@@ -1101,13 +986,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     // MARK: - Volume por canal (mixer)
 
     func setGain(_ value: Float, channel: Int, remember: Bool = true) {
-        activePreset = nil
-        let clamped = min(max(value, 0), 1)
-        if clamped >= 0.999 {
-            channelGains.removeValue(forKey: channel)
-        } else {
-            channelGains[channel] = clamped
-        }
+        let clamped = mix.setGain(value, channel: channel)
         muteState.setGain(clamped, channel: channel)
         updateAudioMix()
         if remember {
@@ -1117,12 +996,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Volta todos os canais a 100% e sem mudo.
     func resetMixer() {
-        activePreset = nil
-        soloChannel = nil
-        savedMix = SavedChannelMix()
-        channelGains.removeAll()
+        mix.reset()
         muteState.resetGains()
-        mutedChannels.removeAll()
         applyChannelMuteMask()
     }
 
@@ -1152,7 +1027,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     /// Ponto único para comandos externos de tocar/pausar (App Intents, Botão de Ação, Atalhos):
-    /// respeita o `remoteOverride` ativo (7.1.4, Stems, Comparar) sem disparar `.mainPlayerWillPlay`,
+    /// respeita o `remoteOverride` ativo (7.1.4, Stems, Comparar) sem tirar a vez dele,
     /// restaura a sessão no arranque a frio e só retorna depois que o áudio realmente começa.
     func handleExternalTogglePlayPause() async {
         if let other = remoteOverride {
@@ -1269,7 +1144,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         }
         // Se a próxima já está preparada na fila do AVQueuePlayer, avança direto sem
         // recriar o player (troca instantânea, sem atraso no botão de play).
-        if let next = gaplessNext, next.trackID == queue[nextIdx].id,
+        // `gaplessAllowed` de novo aqui: mutar um canal e avançar em seguida chegava antes da
+        // conferência da preparada, e a faixa nova entrava com o canal mudo soando.
+        if gaplessAllowed, let next = gaplessNext, next.trackID == queue[nextIdx].id,
            next.item.status != .failed,
            let player, player.items().contains(next.item) {
             takeOverPlayback()
@@ -1284,7 +1161,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             await promoteGaplessNext()
             return
         }
-        currentIndex = nextIdx
+        playback.currentIndex = nextIdx
         await loadAndPlayCurrent()
     }
 
@@ -1300,10 +1177,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             }
             return
         }
-        if currentIndex > 0 {
-            currentIndex -= 1
-        } else if repeatMode == .all {
-            currentIndex = queue.count - 1
+        if let previous = playback.previousIndex {
+            playback.currentIndex = previous
         } else {
             if player == nil {
                 pendingResume = nil
@@ -1325,37 +1200,18 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     }
 
     func cycleRepeatMode() {
-        switch repeatMode {
-        case .off: repeatMode = .all
-        case .all: repeatMode = .one
-        case .one: repeatMode = .off
-        }
+        playback.cycleRepeatMode()
     }
 
     func toggleMute(channel: Int) {
-        activePreset = nil
-        soloChannel = nil
-        if mutedChannels.contains(channel) {
-            mutedChannels.remove(channel)
-        } else {
-            mutedChannels.insert(channel)
-        }
+        mix.toggleMute(channel)
         applyChannelMuteMask()
         rememberMix()
     }
 
     func solo(channel: Int) {
-        activePreset = nil
         let total = max(channelLabels.count, streamInfo.sourceChannels)
-        guard total > 1 else { return }
-        let allExcept = Set((0..<total).filter { $0 != channel })
-        if mutedChannels == allExcept {
-            mutedChannels.removeAll()
-            soloChannel = nil
-        } else {
-            mutedChannels = allExcept
-            soloChannel = channel
-        }
+        guard mix.solo(channel, totalChannels: total) else { return }
         applyChannelMuteMask()
         rememberMix()
     }
@@ -1364,20 +1220,23 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     /// Aplica uma predefinição (mudos e volumes pelo nome do canal) na faixa atual.
     func applyPreset(_ preset: ChannelPreset) {
-        soloChannel = nil
+        mix.soloChannel = nil
         applyPresetToCurrentChannels(preset)
         rememberMix()
         // Depois de rememberMix: a predefinição continua valendo nas próximas faixas.
-        activePreset = preset
+        mix.activePreset = preset
     }
 
     private func applyPresetToCurrentChannels(_ preset: ChannelPreset, primeOnPrepare: Bool = false) {
-        let mix = preset.apply(to: channelLabels)
-        mutedChannels = mix.muted
-        channelGains = mix.gains
+        mix.apply(preset, to: channelLabels)
+        pushChannelGainsToTap()
+        applyChannelMuteMask(primeOnPrepare: primeOnPrepare)
+    }
+
+    /// Leva os volumes por canal de `mix` ao tap de áudio (zera e regrava todos).
+    private func pushChannelGainsToTap() {
         muteState.resetGains()
         for (ch, g) in mix.gains { muteState.setGain(g, channel: ch) }
-        applyChannelMuteMask(primeOnPrepare: primeOnPrepare)
     }
 
     /// Guarda o mixer atual como predefinição do usuário.
@@ -1388,13 +1247,13 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             labels: channelLabels, muted: mutedChannels, gains: channelGains
         )
         (presetStore ?? ChannelPresetStore.shared).add(preset)
-        activePreset = preset
+        mix.activePreset = preset
     }
 
     /// Guarda o mixer atual por nome de canal (para as próximas faixas).
     private func rememberMix() {
-        guard keepMixerBetweenTracks, !channelLabels.isEmpty else { return }
-        savedMix = SavedChannelMix.capture(labels: channelLabels, muted: mutedChannels, gains: channelGains, soloChannel: soloChannel)
+        guard keepMixerBetweenTracks else { return }
+        mix.remember(labels: channelLabels)
     }
 
     /// Reaplica o mixer guardado nos canais da faixa atual (chamado quando eles são lidos).
@@ -1404,14 +1263,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             applyPresetToCurrentChannels(preset, primeOnPrepare: true)
             return
         }
-        guard keepMixerBetweenTracks, !savedMix.isEmpty, !channelLabels.isEmpty else { return }
-        let mix = savedMix.apply(to: channelLabels)
-        guard !mix.muted.isEmpty || !mix.gains.isEmpty else { return }
-        if let solo = savedMix.soloLabel, let idx = channelLabels.firstIndex(of: solo) { soloChannel = idx }
-        mutedChannels = mix.muted
-        channelGains = mix.gains
-        muteState.resetGains()
-        for (ch, g) in mix.gains { muteState.setGain(g, channel: ch) }
+        guard keepMixerBetweenTracks, mix.applyRemembered(to: channelLabels) else { return }
+        pushChannelGainsToTap()
         applyChannelMuteMask(primeOnPrepare: true)
     }
 
@@ -1491,9 +1344,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         currentTrack = track
         currentAudioTrack = nil
         channelLabels = []
-        if !keepMixerBetweenTracks { activePreset = nil }
-        mutedChannels.removeAll()
-        soloChannel = nil
+        mix.clearForNewTrack(keepingPreset: keepMixerBetweenTracks)
         muteState.mask = 0
         muteState.setSoloMakeup(1)
         // Zera o `streamInfo` antes de restaurar `spatialAllowed`: evita que o HUD de
@@ -1505,9 +1356,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         spatialAllowed = true
         muteState.resetLevels()
         muteState.resetGains()
-        channelGains.removeAll()
         meter.reset()
-        currentArtwork = offlineManager?.artworkImage(for: track.artworkFilename)
+        applyRestoredArtwork(for: track, publishes: true)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
         currentTime = 0
         duration = track.durationSeconds ?? 0
@@ -1573,11 +1423,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                 if track.isRawDolbyStream {
                     // AC-3/E-AC-3 cru não toca por streaming no AVFoundation (só como arquivo):
                     // baixa para um cache temporário e toca localmente.
-                    let cached = try await Self.cachedDolbyFile(for: track, from: url, token: token)
+                    let cached = try await DriveStreamSource.cachedDolbyFile(for: track, from: url, token: token)
                     guard !Task.isCancelled, generation == loadGeneration else { return }
                     asset = AVURLAsset(url: cached)
                 } else {
-                    asset = Self.streamingAsset(url: url, token: token, track: track)
+                    asset = DriveStreamSource.streamingAsset(url: url, token: token, track: track)
                     streamTokenExpiry = authService.accessTokenExpiry
                 }
             }
@@ -1616,7 +1466,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             ensureAudioSessionActive()
             // Só toca depois que o tap estiver instalado (instalar com o som rodando dá um
             // soluço) e, com mixer guardado, depois que os canais forem lidos e o mute aplicado.
-            waitsForSavedMix = keepMixerBetweenTracks && (!savedMix.isEmpty || activePreset != nil)
+            waitsForSavedMix = keepMixerBetweenTracks && (!mix.remembered.isEmpty || activePreset != nil)
             playAfterMixApplied = autoplay
             isPlaying = autoplay
             if autoplay {
@@ -1645,22 +1495,11 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         } catch {
             // Cancelamento por troca de faixa não é erro: não mostra alerta nem limpa `isLoading` da nova faixa.
             // Só ignora URLError(.cancelled) se esta tarefa foi de fato cancelada ou substituída.
-            if Task.isCancelled || (Self.isCancellationError(error) && generation != loadGeneration) { return }
+            if Task.isCancelled || (DriveStreamSource.isCancellationError(error) && generation != loadGeneration) { return }
             guard generation == loadGeneration else { return }
             loadTask = nil
             await failCurrentTrack(message: error.localizedDescription, generation: generation, wasPlaying: true)
         }
-    }
-
-    /// Asset de streaming do Drive com o token no cabeçalho.
-    private static func streamingAsset(url: URL, token: String, track: DriveItem) -> AVURLAsset {
-        var options: [String: Any] = [
-            "AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]
-        ]
-        if let mime = track.streamingMIMEType {
-            options[AVURLAssetOverrideMIMETypeKey] = mime
-        }
-        return AVURLAsset(url: url, options: options)
     }
 
     /// Observa o item atual: pronto ou com erro, buffer/stall, fim da faixa e falha no meio da faixa.
@@ -1750,7 +1589,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
                     // Para, mas deixa a PRÓXIMA faixa pronta: antes voltava esta para 0:00 e,
                     // no dia seguinte, o play repetia a mesma música.
                     if self.currentIndex + 1 < self.queue.count {
-                        self.currentIndex += 1
+                        self.playback.currentIndex += 1
                         await self.loadAndPlayCurrent(autoplay: false)
                     } else {
                         self.seek(to: 0)
@@ -2076,7 +1915,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         isPlaying = false
         updateNowPlayingInfo()
         consecutiveLoadFailures += 1
-        let hasNext = currentIndex + 1 < queue.count || (repeatMode == .all && queue.count > 1)
+        let hasNext = playback.hasNextForAutoSkip
         guard wasPlaying, hasNext, consecutiveLoadFailures < Self.maxAutoSkips else {
             errorMessage = message
             return
@@ -2107,7 +1946,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         guard let track = currentTrack, let player, let authService, let driveService,
               let token = try? await authService.validAccessToken(minValidity: minValidity),
               generation == loadGeneration, self.player === player else { return false }
-        let asset = Self.streamingAsset(url: driveService.mediaURL(for: track.id), token: token, track: track)
+        let asset = DriveStreamSource.streamingAsset(url: driveService.mediaURL(for: track.id), token: token, track: track)
         // Abre o arquivo antes de trocar: sem conexão, falha aqui e a faixa atual fica como está.
         guard let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first,
               generation == loadGeneration, self.player === player else { return false }
@@ -2218,7 +2057,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             startDeferredPlaybackIfNeeded()
             return StartupInspectionResult(audioTrack: audioTrack, formatAlreadyInspected: false)
         } catch {
-            if !Self.isCancellationError(error), isCurrent() {
+            if !DriveStreamSource.isCancellationError(error), isCurrent() {
                 if currentAudioTrack == nil, let loadedAudioTrack {
                     currentAudioTrack = loadedAudioTrack
                     updateAudioMix(primeOnPrepare: waitsForSavedMix)
@@ -2293,6 +2132,9 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             }
 
             guard isCurrent() else { return }
+            // A capa do arquivo só entra se a da biblioteca, lida em segundo plano, não existir.
+            await restoredArtworkTask?.value
+            guard isCurrent() else { return }
             if currentArtwork == nil, let common = try? await asset.load(.commonMetadata) {
                 guard isCurrent() else { return }
                 for item in common where item.commonKey == .commonKeyArtwork {
@@ -2317,7 +2159,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             guard isCurrent() else { return }
             await prepareGaplessNext()
         } catch {
-            if !Self.isCancellationError(error), isCurrent() {
+            if !DriveStreamSource.isCancellationError(error), isCurrent() {
                 streamInfo.isInspected = true
             }
         }
@@ -2531,94 +2373,37 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         updateNowPlayingInfo()
     }
 
-    private func configureRemoteCommands() {
-        UIApplication.shared.beginReceivingRemoteControlEvents()
-        let center = MPRemoteCommandCenter.shared()
-        center.playCommand.isEnabled = true
-        center.pauseCommand.isEnabled = true
-        center.togglePlayPauseCommand.isEnabled = true
-        center.nextTrackCommand.isEnabled = true
-        center.previousTrackCommand.isEnabled = true
-        center.changePlaybackPositionCommand.isEnabled = true
+    // MARK: - PlaybackEngine (tela bloqueada, via PlaybackRouter)
 
-        // Na main thread executa de forma síncrona ANTES de responder `.success` (o MediaRemote
-        // precisa da AVAudioSession ativa e do play() iniciado para não cair no Apple Music).
-        // Fora da main thread despacha sem `DispatchQueue.main.sync` para evitar deadlock.
-        func runOnMain(_ body: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) -> MPRemoteCommandHandlerStatus {
-            if Thread.isMainThread {
-                return MainActor.assumeIsolated(body)
-            }
-            Task { @MainActor in _ = body() }
-            return .success
-        }
-
-        center.playCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remotePlay(); return .success }
-                self.restoreSessionIfNeeded()
-                guard self.currentTrack != nil else { return .noActionableNowPlayingItem }
-                if !self.isPlaying { self.togglePlayPause() }
-                return .success
-            }
-        }
-
-        center.pauseCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remotePause(); return .success }
-                if self.isPlaying { self.togglePlayPause() }
-                return .success
-            }
-        }
-
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remoteToggle(); return .success }
-                self.restoreSessionIfNeeded()
-                guard self.currentTrack != nil else { return .noActionableNowPlayingItem }
-                self.togglePlayPause()
-                return .success
-            }
-        }
-
-        // Responde o status real: com a fila vazia, `.success` fazia o iOS achar que o Octo
-        // ainda tinha o que tocar (o MediaRemote usa o status para decidir quem é o "Tocando agora").
-        // A troca de faixa em si é assíncrona (carregar/renovar token), então só ela vai para o Task.
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
-                Task { await self.handleExternalNextTrack() }
-                return .success
-            }
-        }
-
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            runOnMain {
-                guard let self, self.canHandleRemoteTrackChange() else { return .noActionableNowPlayingItem }
-                Task { await self.handleExternalPreviousTrack() }
-                return .success
-            }
-        }
-
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            return runOnMain {
-                guard let self else { return .noActionableNowPlayingItem }
-                if let other = self.remoteOverride { other.remoteSeek(to: posEvent.positionTime); return .success }
-                self.seek(to: posEvent.positionTime)
-                return .success
-            }
+    func canHandleRemote(_ command: RemoteCommand) -> Bool {
+        switch command {
+        case .play, .toggle:
+            // App acordado a frio pela tela bloqueada: volta a última sessão antes de tocar.
+            restoreSessionIfNeeded()
+            return currentTrack != nil
+        case .next, .previous:
+            restoreSessionIfNeeded()
+            return !queue.isEmpty
+        case .pause, .seek:
+            return true
         }
     }
 
-    /// Há para onde mandar um próxima/anterior da tela bloqueada: outro player do app no comando
-    /// ou uma fila (restaurada da última sessão, se o app acordou a frio).
-    private func canHandleRemoteTrackChange() -> Bool {
-        if remoteOverride != nil { return true }
-        restoreSessionIfNeeded()
-        return !queue.isEmpty
+    func remotePlay() { if !isPlaying { togglePlayPause() } }
+    func remotePause() { if isPlaying { togglePlayPause() } }
+    func remoteToggle() { togglePlayPause() }
+    func remoteNext() { Task { await handleExternalNextTrack() } }
+    func remotePrevious() { Task { await handleExternalPreviousTrack() } }
+    func remoteSeek(to seconds: Double) { seek(to: seconds) }
+
+    /// Aleatório pela tela bloqueada/CarPlay (que dizem o estado desejado, não "alternar").
+    func setShuffle(_ on: Bool) {
+        if isShuffled != on { toggleShuffle() }
+    }
+
+    /// Repetir pela tela bloqueada/CarPlay.
+    func setRepeatMode(_ mode: RepeatMode) {
+        playback.repeatMode = mode
     }
 
     func refreshTwinLabel() {
@@ -2629,8 +2414,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     /// Faixas editadas na biblioteca (nome, álbum, capa): atualiza a fila e o "tocando agora".
     func refreshTrackInfo(_ updated: [DriveItem]) {
         let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        queue = queue.map { byID[$0.id] ?? $0 }
-        originalQueue = originalQueue.map { byID[$0.id] ?? $0 }
+        playback.replaceTracks(byID)
         if let current = currentTrack, let fresh = byID[current.id] {
             restoredArtworkTask?.cancel()
             restoredArtworkTask = nil
@@ -2652,67 +2436,10 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
             elapsed: elapsed,
             duration: duration > 0 ? duration : nil,
             isPlaying: isPlaying,
-            artwork: currentArtwork
+            artwork: currentArtwork,
+            queueIndex: queue.indices.contains(currentIndex) ? currentIndex : nil,
+            queueCount: queue.count
         )
-    }
-
-    /// Cópia temporária de um AC-3/E-AC-3 do Drive (Caches/DolbyStream). Mantém só os
-    /// últimos arquivos tocados, para não encher o armazenamento.
-    /// `nonisolated` para manter todo o I/O de `FileManager` fora da main thread.
-    nonisolated static func cachedDolbyFile(
-        for track: DriveItem,
-        from url: URL,
-        token: String,
-        session: URLSession = .shared,
-        cacheDirectory: URL? = nil
-    ) async throws -> URL {
-        try Task.checkCancellation()
-        let fm = FileManager.default
-        let dir = cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("DolbyStream", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let safeID = track.id.replacingOccurrences(of: "/", with: "_")
-        let dest = dir.appendingPathComponent("\(safeID).\(track.fileExtension)")
-        if fm.fileExists(atPath: dest.path) {
-            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
-            return dest
-        }
-
-        try Task.checkCancellation()
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (temp, response) = try await session.download(for: request)
-        if Task.isCancelled {
-            try? fm.removeItem(at: temp)
-            throw CancellationError()
-        }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            try? fm.removeItem(at: temp)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw NSError(domain: "DolbyStream", code: code, userInfo: [
-                NSLocalizedDescriptionKey: "Erro HTTP \(code) ao carregar \(track.name)"
-            ])
-        }
-        try? fm.removeItem(at: dest)
-        try fm.moveItem(at: temp, to: dest)
-
-        // Limpa: fica com os 5 mais recentes.
-        if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
-            let sorted = files.sorted {
-                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return a > b
-            }
-            for old in sorted.dropFirst(5) { try? fm.removeItem(at: old) }
-        }
-        return dest
-    }
-
-    private nonisolated static func isCancellationError(_ error: Error) -> Bool {
-        if error is CancellationError { return true }
-        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
-        let nsError = error as NSError
-        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
 
     private func cancelInspectionTasks() {
@@ -2841,8 +2568,8 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
     var hasScheduledTokenRefreshForTesting: Bool { tokenRefreshTask != nil }
     var activePlayerItemForTesting: AVPlayerItem? { player?.currentItem }
     var isGaplessAllowedForTesting: Bool { gaplessAllowed }
-    var isSavedMixEmptyForTesting: Bool { savedMix.isEmpty }
-    var originalQueueForTesting: [DriveItem] { originalQueue }
+    var isSavedMixEmptyForTesting: Bool { mix.remembered.isEmpty }
+    var originalQueueForTesting: [DriveItem] { playback.original }
 
     func waitForRestoredSessionTasksForTesting() async {
         await sessionValidationTask?.value
@@ -2870,9 +2597,7 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
         cleanupPlayerObservers()
         self.player = testPlayer
         let items = queue ?? [track]
-        self.queue = items
-        self.originalQueue = items
-        self.currentIndex = currentIndex
+        playback.restore(items: items, original: items, index: currentIndex, isShuffled: playback.isShuffled)
         self.currentTrack = track
         self.duration = duration
         self.resumeAt = nil
@@ -2947,13 +2672,6 @@ final class AudioPlayerManager: AudioSessionLifecycleParticipant, PlaybackLifecy
 
     func promoteGaplessNextForTesting() async {
         await promoteGaplessNext()
-    }
-
-    func replaceCurrentItemAndAttachObserversForTesting(with item: AVPlayerItem) {
-        guard let player else { return }
-        removeItemObservers()
-        player.replaceCurrentItem(with: item)
-        attachItemObservers(to: item, generation: loadGeneration)
     }
     #endif
 }
