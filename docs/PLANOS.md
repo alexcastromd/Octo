@@ -62,6 +62,7 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   (`DeleteCode`: evita engano, não é senha).
 - **Confirmação de apagar em cima da música**: no iOS 26 o balão aponta para a view em que está preso; agora
   fica na linha (ou no botão) tocada, na Biblioteca, nos álbuns, nas ocultas, no Estúdio e em Armazenamento.
+- **Painel dos stems sem salto de cor** ao abrir: escurece o fundo da capa em vez de usar um material.
 - **Ícone do Estúdio**: guitarras no lugar dos controles deslizantes, que pareciam Ajustes.
 - **Separar Atmos dos outros formatos**: chave geral em Ajustes › Biblioteca (desligada por padrão) e
   escolha por álbum no menu … dele, que vale mais que a geral. O álbum vira dois com o mesmo título

@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-23T01:07:13+00:00`
+- **Gerado em:** `2026-12-23T01:07:44+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -210,10 +210,10 @@ Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:207` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |
 | `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:9` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
 | `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:114` | Lista dos grupos num cartão translúcido, do tamanho dos grupos e com linhas da altura das listas do |
-| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:151` | — |
-| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:233` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
-| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:262` | — |
-| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:288` | Um stem dentro da janela: tocar liga ou desliga; deslizar para os lados muda o volume, enchendo ou |
+| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:153` | — |
+| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:235` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
+| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:264` | — |
+| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:290` | Um stem dentro da janela: tocar liga ou desliga; deslizar para os lados muda o volume, enchendo ou |
 
 ## 7. Capturas e árvores de acessibilidade
 

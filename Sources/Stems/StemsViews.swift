@@ -124,7 +124,9 @@ private struct StemsGroupList: View {
                 ScrollView { rows(groups) }
                     .scrollIndicators(.hidden)
             }
-            .background(.regularMaterial)
+            // Preto simples, não um material: abrindo, o player é um cartão de vidro e o material não enxerga
+            // o fundo por trás dele. O painel nascia cinza e pulava para a cor da capa quando tudo parava.
+            .background(.black.opacity(0.5))
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .disabled(!player.isReady)
         } else {
