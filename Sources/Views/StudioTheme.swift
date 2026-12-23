@@ -52,6 +52,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
     let isCurrent: (Item) -> Bool
     let isPlaying: () -> Bool
     let onPlay: (Item, [Item]) -> Void
+    let itemMenu: (Item) -> StudioTrackMenu
     /// Já confirmado: a pergunta aparece aqui, em cima da música.
     let onDelete: (Item) -> Void
 
@@ -126,6 +127,10 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                     .confirmDelete("Apagar “\(itemTitle(item))” do iPhone?", isPresented: $pendingDelete.isRow(item)) {
                         onDelete(item)
                     }
+                    .contextMenu {
+                        itemMenu(item)
+                        StudioDeleteButton { pendingDelete = item }
+                    }
                     .swipeActions {
                         // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
                         // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
@@ -188,5 +193,46 @@ struct StudioTrackRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// Segurar uma música no Estúdio: as ações da Biblioteca que valem para stems. Comparar, agrupar versões e
+/// ocultar ficam de fora: são das listas da Biblioteca e do player comum.
+struct StudioTrackMenu: View {
+    @Environment(StemsPlayer.self) private var player
+    let track: StemsTrack
+    @Binding var actions: TrackActionState
+
+    var body: some View {
+        // A fila do Estúdio só existe com ele tocando.
+        if player.isFrontmost, player.current != nil, !track.isSame(as: player.current) {
+            Button { player.playNext(track) } label: {
+                Label("Tocar a seguir", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button { player.addToQueue(track) } label: {
+                Label("Adicionar ao fim da fila", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+        }
+        Button { actions.details = track.item } label: {
+            Label("Ver detalhes", systemImage: "info.circle")
+        }
+        Button { actions.upload = [track.item] } label: {
+            Label("Enviar para o Drive…", systemImage: "icloud.and.arrow.up")
+        }
+        Button { actions.editing = track.item } label: {
+            Label("Editar informações", systemImage: "pencil")
+        }
+    }
+}
+
+/// "Apagar" no fim do menu; quem usa pede a confirmação.
+struct StudioDeleteButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Divider()
+        Button(role: .destructive, action: action) {
+            Label("Apagar", systemImage: "trash")
+        }
     }
 }

@@ -246,6 +246,24 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         startLoad(queue[index], autoplay: true)
     }
 
+    func playNext(_ track: StemsTrack) { enqueue(track, atEnd: false) }
+
+    func addToQueue(_ track: StemsTrack) { enqueue(track, atEnd: true) }
+
+    private func enqueue(_ track: StemsTrack, atEnd: Bool) {
+        guard current != nil, !queue.isEmpty else {
+            play(track, in: [track])
+            return
+        }
+        guard !track.isSame(as: current) else { return }
+        // Já estava na fila: muda de lugar, sem repetir.
+        if let old = queue.firstIndex(where: { $0.isSame(as: track) }) {
+            queue.remove(at: old)
+            if old < index { index -= 1 }
+        }
+        queue.insert(track, at: atEnd ? queue.count : min(index + 1, queue.count))
+    }
+
     func togglePlayPause() {
         isPlaying ? pause() : resume()
     }

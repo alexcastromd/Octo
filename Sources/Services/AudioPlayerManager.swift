@@ -280,6 +280,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
 
     /// Motor 7.1.4 usado quando uma faixa 7.1.4 é tocada a partir da Biblioteca.
     @ObservationIgnored weak var surround714Player: Surround714Player?
+    @ObservationIgnored weak var stemsPlayer: StemsPlayer?
 
     func bind(auth: GoogleAuthService, offline: OfflineManager) {
         self.authService = auth
@@ -308,6 +309,14 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     }
 
     func play(track: DriveItem, in list: [DriveItem]) async {
+        // Stems que já estão no iPhone (também quando tocados pela lista do Drive): vão para o player do
+        // Estúdio. Aqui só soaria a primeira faixa do arquivo, em geral a voz.
+        if let local = offlineManager?.stemsTrack(for: track), let stemsPlayer {
+            stemsPlayer.play(local, in: list.compactMap { offlineManager?.stemsTrack(for: $0) })
+            return
+        }
+        // Pela mesma razão, eles não entram na fila das músicas comuns.
+        let list = list.filter { $0.id == track.id || !StemsLibrary.isStemsFile($0) }
         if let pair = offlineManager?.surroundPair(for: track), let surround714Player {
             let pairs = list.compactMap { offlineManager?.surroundPair(for: $0) }
             surround714Player.play(pair, in: pairs.isEmpty ? [pair] : pairs)

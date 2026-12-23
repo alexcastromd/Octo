@@ -584,6 +584,7 @@ struct DriveTrackRow: View {
     @Environment(GoogleAuthService.self) private var auth
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
+    @Environment(StemsPlayer.self) private var stems
 
     let item: DriveItem
     /// O que toca em seguida.
@@ -591,21 +592,47 @@ struct DriveTrackRow: View {
     /// Na busca, cada resultado vem de uma pasta diferente.
     var showsFolder = false
     @State private var showsInfo = false
+    @State private var asksStemsDownload = false
+    /// Saiu desta tela durante o download: a música não começa a tocar sozinha depois.
+    @State private var isVisible = false
+
+    private var isStems: Bool { StemsLibrary.isStemsFile(item) }
+
+    private func play() {
+        if isStems, offline.stemsTrack(for: item) == nil {
+            // O player do Estúdio precisa do arquivo inteiro no iPhone para separar os instrumentos.
+            asksStemsDownload = true
+        } else {
+            Task { await player.play(track: item, in: queue) }
+        }
+    }
+
+    private func downloadAndPlay() async {
+        await offline.download(item: item, auth: auth, drive: GoogleDriveService(auth: auth))
+        guard isVisible, offline.stemsTrack(for: item) != nil else { return }
+        await player.play(track: item, in: queue)
+    }
+
+    private var stemsDownloadMessage: String {
+        let size = item.formattedSize.map { " São \($0)." } ?? ""
+        return "Para abrir no Estúdio, com os instrumentos separados, ela precisa estar no iPhone.\(size)"
+    }
 
     var body: some View {
-        let isCurrent = player.currentTrack?.id == item.id
+        let isStemsCurrent = isStems && stems.isFrontmost && stems.current != nil
+            && stems.current?.id == offline.stemsTrack(for: item)?.id
+        let isCurrent = isStemsCurrent || player.currentTrack?.id == item.id
+        let isPlaying = isStemsCurrent ? stems.isPlaying : player.isPlaying
         let status = offline.driveStatus(of: item)
 
         return HStack(spacing: 12) {
-            Button {
-                Task { await player.play(track: item, in: queue) }
-            } label: {
+            Button(action: play) {
                 HStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(isCurrent ? Color.accentColor.opacity(0.18) : Color(.secondarySystemFill))
                             .frame(width: 42, height: 42)
-                        Image(systemName: isCurrent && player.isPlaying ? "waveform" : "music.note")
+                        Image(systemName: isCurrent && isPlaying ? "waveform" : "music.note")
                             .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
                     }
 
@@ -616,7 +643,7 @@ struct DriveTrackRow: View {
                             .lineLimit(2)
 
                         HStack(spacing: 6) {
-                            Text(item.formatBadge)
+                            Text(isStems ? "Stems" : item.formatBadge)
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -654,7 +681,8 @@ struct DriveTrackRow: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-                QueueContextMenu(track: item)
+                // Stems não entram na fila das músicas comuns.
+                if !isStems { QueueContextMenu(track: item) }
                 Button { showsInfo = true } label: { Label("Informações", systemImage: "info.circle") }
             }
 
@@ -685,6 +713,14 @@ struct DriveTrackRow: View {
         }
         .padding(.vertical, 2)
         .sheet(isPresented: $showsInfo) { DriveFileInfoSheet(item: item) }
+        .alert("Baixar esta música em stems?", isPresented: $asksStemsDownload) {
+            Button("Baixar e tocar") { Task { await downloadAndPlay() } }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text(stemsDownloadMessage)
+        }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
     }
 }
 

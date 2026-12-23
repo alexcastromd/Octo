@@ -593,6 +593,14 @@ final class OfflineManager {
         return status == .missing && isDownloaded(item) ? .onPhone : status
     }
 
+    /// Os stems do iPhone que são este arquivo (do Drive ou da biblioteca). Só com certeza: um "talvez"
+    /// tocaria outra música.
+    func stemsTrack(for item: DriveItem) -> StemsTrack? {
+        guard StemsLibrary.isStemsFile(item), driveStatus(of: item).isOnPhone,
+              let track = libraryTrack(for: item) else { return nil }
+        return stemsTracks.first { $0.id == track.id }
+    }
+
     func libraryTrack(for item: DriveItem) -> DriveItem? {
         driveIndex.track(for: item)
     }

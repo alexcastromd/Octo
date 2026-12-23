@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-23T01:07:44+00:00`
+- **Gerado em:** `2026-12-23T01:08:43+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -117,11 +117,11 @@ Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **
 | `DriveBrowserView` | View | `Sources/Views/DriveBrowserView.swift:8` | Aba Fontes. Cada pasta do Drive é uma tela empurrada de verdade no `NavigationStack`: |
 | `DriveFolderView` | View | `Sources/Views/DriveBrowserView.swift:26` | Uma pasta do Drive, ou a raiz da aba: as fontes e os atalhos para o Drive. |
 | `DriveTrackRow` | View | `Sources/Views/DriveBrowserView.swift:583` | Linha de uma faixa do Drive: toca ao tocar, com o estado do download e o botão de baixar. |
-| `DriveErrorSection` | View | `Sources/Views/DriveBrowserView.swift:692` | Aviso de falha ao ler o Drive, com o botão de reconectar quando o problema é a sessão. |
-| `DriveDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:729` | Resumo de uma pasta: quantas já estão no iPhone e o botão para baixar só as que faltam. |
-| `DriveDownloadActions` | View | `Sources/Views/DriveBrowserView.swift:788` | Botão de baixar ou de cancelar. Observa o progresso separado do resto, para o resumo da |
-| `DriveTrackDownloadBadge` | View | `Sources/Views/DriveBrowserView.swift:826` | Onde está a música: no iPhone, só no Drive, com versão nova ou talvez repetida. |
-| `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:856` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
+| `DriveErrorSection` | View | `Sources/Views/DriveBrowserView.swift:728` | Aviso de falha ao ler o Drive, com o botão de reconectar quando o problema é a sessão. |
+| `DriveDownloadSummaryView` | View | `Sources/Views/DriveBrowserView.swift:765` | Resumo de uma pasta: quantas já estão no iPhone e o botão para baixar só as que faltam. |
+| `DriveDownloadActions` | View | `Sources/Views/DriveBrowserView.swift:824` | Botão de baixar ou de cancelar. Observa o progresso separado do resto, para o resumo da |
+| `DriveTrackDownloadBadge` | View | `Sources/Views/DriveBrowserView.swift:862` | Onde está a música: no iPhone, só no Drive, com versão nova ou talvez repetida. |
+| `DriveTrackDownloadControl` | View | `Sources/Views/DriveBrowserView.swift:892` | Anel de progresso com botão de cancelar, selo de concluído ou botão de baixar. |
 | `DriveFileInfoSheet` | View | `Sources/Views/DriveFileInfoView.swift:4` | "Informações" de um arquivo ou pasta do Drive: datas, dono, pasta e a comparação com o iPhone. |
 | `DriveFileInfoView` | View | `Sources/Views/DriveFileInfoView.swift:20` | — |
 | `DriveSongsView` | View | `Sources/Views/DriveSongsView.swift:5` | "Músicas do Drive" (aba Fontes): as faixas das pastas fixadas numa lista só, para ver o que |
@@ -199,12 +199,14 @@ Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **
 | `LibraryExportView` | View | `Sources/Views/SettingsView.swift:253` | — |
 | `AudioDiagnosticsView` | View | `Sources/Views/SettingsView.swift:336` | — |
 | `StudioShelf` | View | `Sources/Views/StudioShelf.swift:5` | Prateleira do Estúdio: a capa de um lado e as músicas do álbum do outro. No Estúdio se escolhe uma |
-| `StudioShelfTrack` | View | `Sources/Views/StudioShelf.swift:82` | Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz"). |
+| `StudioShelfTrack` | View | `Sources/Views/StudioShelf.swift:83` | Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz"). |
 | `StudioBadge` | View | `Sources/Views/StudioTheme.swift:10` | Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca. |
 | `StudioAlbumDetailView` | View | `Sources/Views/StudioTheme.swift:43` | Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca. |
-| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:161` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
+| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:166` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
+| `StudioTrackMenu` | View | `Sources/Views/StudioTheme.swift:201` | Segurar uma música no Estúdio: as ações da Biblioteca que valem para stems. Comparar, agrupar versões e |
+| `StudioDeleteButton` | View | `Sources/Views/StudioTheme.swift:229` | "Apagar" no fim do menu; quem usa pede a confirmação. |
 | `Surround714View` | View | `Sources/Views/Surround714View.swift:6` | Aba "Estúdio": músicas em stems ("[stems]"), uma faixa por instrumento, para ir tirando instrumentos. |
-| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:259` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
+| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:267` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
 | `TrackDetailsView` | View | `Sources/Views/TrackDetailsView.swift:8` | Tudo sobre uma faixa: arquivo, formato real, informações exibidas (com o que foi editado) |
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:171` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:207` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |

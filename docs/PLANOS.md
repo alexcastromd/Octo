@@ -63,6 +63,9 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Confirmação de apagar em cima da música**: no iOS 26 o balão aponta para a view em que está preso; agora
   fica na linha (ou no botão) tocada, na Biblioteca, nos álbuns, nas ocultas, no Estúdio e em Armazenamento.
 - **Painel dos stems sem salto de cor** ao abrir: escurece o fundo da capa em vez de usar um material.
+- **Menu ao segurar uma música no Estúdio**: fila, detalhes, enviar para o Drive, editar e apagar.
+- **Stems no Drive**: a lista mostra o selo "Stems". Se a música já está no iPhone, abre no player do Estúdio;
+  se não, oferece baixar e tocar. Antes ia para o player comum, que só toca a primeira faixa do arquivo.
 - **Ícone do Estúdio**: guitarras no lugar dos controles deslizantes, que pareciam Ajustes.
 - **Separar Atmos dos outros formatos**: chave geral em Ajustes › Biblioteca (desligada por padrão) e
   escolha por álbum no menu … dele, que vale mais que a geral. O álbum vira dois com o mesmo título

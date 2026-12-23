@@ -9,6 +9,7 @@ struct Surround714View: View {
     @Namespace private var albumZoom
     var onOpenStemsPlayer: () -> Void = {}
     @State private var pendingStemsDelete: StemsTrack?
+    @State private var trackActions = TrackActionState()
     @State private var sortedAlbums: [StemsAlbum] = []
     @State private var sortedStemsTracks: [StemsTrack] = []
     @AppStorage("s714.grouping") private var groupingRaw: String = Grouping.albums.rawValue
@@ -137,6 +138,7 @@ struct Surround714View: View {
                                     zoomNamespace: albumZoom,
                                     onPlay: { playStems($0, album.tracks) },
                                     onDelete: deleteStems,
+                                    actions: $trackActions,
                                     albumPage: { albumPage(album) }
                                 )
                             }
@@ -176,6 +178,7 @@ struct Surround714View: View {
         .onChange(of: studioListKey, initial: true) { _, _ in
             refreshStudioLists()
         }
+        .trackActionSheets($trackActions)
     }
 
     private func albumPage(_ album: StemsAlbum) -> some View {
@@ -197,6 +200,7 @@ struct Surround714View: View {
             isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
             isPlaying: { activeStemsPlayer.isPlaying },
             onPlay: playStems,
+            itemMenu: { StudioTrackMenu(track: $0, actions: $trackActions) },
             onDelete: deleteStems
         )
         .navigationTransition(.zoom(sourceID: album.id, in: albumZoom))
@@ -228,6 +232,10 @@ struct Surround714View: View {
         .buttonStyle(.plain)
         .confirmDelete("Apagar “\(track.title)” do iPhone?", isPresented: $pendingStemsDelete.isRow(track)) {
             deleteStems(track)
+        }
+        .contextMenu {
+            StudioTrackMenu(track: track, actions: $trackActions)
+            StudioDeleteButton { pendingStemsDelete = track }
         }
         .swipeActions {
             // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos

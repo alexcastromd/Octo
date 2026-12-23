@@ -1604,7 +1604,7 @@ extension Binding {
 }
 
 /// Estado das folhas de ação por faixa (edição, detalhes, comparação e versões).
-fileprivate struct TrackActionState {
+struct TrackActionState {
     var editing: DriveItem?
     var details: DriveItem?
     var compare: DriveItem?
@@ -1634,8 +1634,8 @@ fileprivate struct TrackActionSheets: ViewModifier {
     }
 }
 
-fileprivate extension View {
-    /// Folhas de edição, detalhes, comparação e versões compartilhadas pelas listas da biblioteca.
+extension View {
+    /// Folhas de edição, detalhes, comparação e versões compartilhadas pelas listas da biblioteca e do Estúdio.
     func trackActionSheets(_ actions: Binding<TrackActionState>) -> some View {
         modifier(TrackActionSheets(actions: actions))
     }

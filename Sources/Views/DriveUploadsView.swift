@@ -38,7 +38,7 @@ struct DriveUploadsView: View {
                 ContentUnavailableView(
                     "Nenhum envio",
                     systemImage: "icloud.and.arrow.up",
-                    description: Text("Na Biblioteca, segure uma música e toque em Enviar para o Drive. Para um álbum inteiro, use o menu do álbum.")
+                    description: Text("Na Biblioteca ou no Estúdio, segure uma música e toque em Enviar para o Drive. Para um álbum inteiro, use o menu do álbum.")
                 )
                 .listRowBackground(Color.clear)
             } else {
@@ -168,15 +168,16 @@ private struct DriveUploadPrompt: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(
+            // Alerta, no centro: um `confirmationDialog` apontaria para o meio da lista, longe da música.
+            .alert(
                 title,
                 isPresented: Binding(get: { tracks != nil }, set: { if !$0 { tracks = nil } }),
-                titleVisibility: .visible,
                 presenting: tracks
             ) { chosen in
                 Button(auth.canUpload ? "Enviar" : "Permitir e enviar") {
                     Task { await send(chosen) }
                 }
+                Button("Cancelar", role: .cancel) {}
             } message: { chosen in
                 Text(message(for: chosen))
             }

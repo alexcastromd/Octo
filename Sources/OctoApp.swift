@@ -64,6 +64,7 @@ struct OctoApp: App {
         player.surround714Player = surround
         stemsPlayer.offline = offline
         stemsPlayer.mainPlayer = player
+        player.stemsPlayer = stemsPlayer
         _authService = State(initialValue: auth)
         _offlineManager = State(initialValue: offline)
         _playerManager = State(initialValue: player)
