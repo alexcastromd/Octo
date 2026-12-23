@@ -66,6 +66,44 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(halves[1].artworkFilename, "capa.jpg")
     }
 
+    func testCleanupKeepsPairsTogetherAndListsEverythingElse() {
+        let tracks = [
+            item("Mar [7.1.4 base].flac", artist: "Jão", path: "A/Mar [7.1.4 base].flac"),
+            item("Mar [7.1.4 alturas].flac", artist: "Jão", path: "A/Mar [7.1.4 alturas].flac"),
+            item("Sol [7.1.4 base].flac", path: "A/Sol [7.1.4 base].flac"),
+            item("Lua [stems].m4a"), item("Rua.flac")
+        ]
+        let library = Surround714Library.pairs(from: tracks)
+        XCTAssertEqual(library.pairs.count, 1)
+        let entries = LibraryCleanup.entries(tracks: tracks, pairs: library.pairs)
+        XCTAssertEqual(entries.count, 4)
+        // Nenhum arquivo some da lista nem aparece duas vezes.
+        XCTAssertEqual(entries.flatMap(\.files).map(\.id).sorted(), tracks.map(\.id).sorted())
+        XCTAssertEqual(entries.first { $0.pair != nil }?.files.count, 2)
+    }
+
+    func testCleanupSearchAndSizeOrder() {
+        var big = item("Pirata.flac", artist: "Jão", album: "Pirata")
+        big.size = 90
+        var small = item("faixa 2.flac", artist: "Jão", album: "Lobos", path: "iCloud/Downloads/faixa 2.flac")
+        small.size = 10
+        let entries = LibraryCleanup.entries(tracks: [small, big], pairs: [])
+        XCTAssertEqual(LibraryCleanup.search(entries, query: "jao PIRATA").map(\.id), [big.id])
+        XCTAssertEqual(LibraryCleanup.search(entries, query: "downloads").map(\.id), [small.id])
+        XCTAssertEqual(LibraryCleanup.search(entries, query: "  ").count, 2)
+        XCTAssertTrue(LibraryCleanup.search(entries, query: "nada").isEmpty)
+        XCTAssertEqual(LibraryCleanup.sorted(entries, by: .size).map(\.id), [big.id, small.id])
+    }
+
+    func testDeleteCodeNeedsFourMatchingDigits() {
+        XCTAssertEqual(DeleteCode.clean("1a2 34567"), "1234")
+        XCTAssertTrue(DeleteCode.matches("0412", saved: "0412"))
+        XCTAssertFalse(DeleteCode.matches("0413", saved: "0412"))
+        // Sem código criado nada passa, nem o campo vazio.
+        XCTAssertFalse(DeleteCode.matches("", saved: ""))
+        XCTAssertFalse(DeleteCode.matches("12", saved: "12"))
+    }
+
     func testExportListsOriginsAndEscapesFields() throws {
         var fromDrive = item("a.flac", id: "drive1", artist: "A; \"B\"", album: "Disco", path: "Drive/a.flac")
         fromDrive.userEdits = TrackEdits(title: "Novo", album: "Disco")

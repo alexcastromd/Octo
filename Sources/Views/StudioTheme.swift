@@ -43,6 +43,7 @@ struct StudioAlbumSnapshot<Item> {
 struct StudioAlbumDetailView<Item: Identifiable>: View {
     @Environment(OfflineManager.self) private var offline
     @State private var backdrop = AlbumPageBackdrop()
+    @State private var pendingDelete: Item?
     let badge: StudioBadge.Style
     let liveAlbum: (OfflineManager) -> StudioAlbumSnapshot<Item>
     let itemTitle: (Item) -> String
@@ -51,6 +52,7 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
     let isCurrent: (Item) -> Bool
     let isPlaying: () -> Bool
     let onPlay: (Item, [Item]) -> Void
+    /// Já confirmado: a pergunta aparece aqui, em cima da música.
     let onDelete: (Item) -> Void
 
     var body: some View {
@@ -121,11 +123,14 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .confirmDelete("Apagar “\(itemTitle(item))” do iPhone?", isPresented: $pendingDelete.isRow(item)) {
+                        onDelete(item)
+                    }
                     .swipeActions {
                         // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
                         // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
                         Button {
-                            onDelete(item)
+                            pendingDelete = item
                         } label: {
                             Label("Apagar", systemImage: "trash")
                         }

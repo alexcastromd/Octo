@@ -225,6 +225,19 @@ private struct StorageSettingsView: View {
                     Button("Apagar todas as músicas locais", role: .destructive) {
                         confirmClearOffline = true
                     }
+                    .confirmationDialog(
+                        "Apagar todas as músicas locais?",
+                        isPresented: $confirmClearOffline,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Apagar tudo", role: .destructive) {
+                            // O player 7.1.4 lê os dois arquivos aos poucos: para antes de apagá-los.
+                            surround714.forgetAll()
+                            stems.forgetAll()
+                            offline.deleteAll()
+                        }
+                        Button("Cancelar", role: .cancel) {}
+                    }
                 } footer: {
                     Text("Remove os arquivos do iPhone. O que está no Google Drive continua lá.")
                 }
@@ -232,19 +245,6 @@ private struct StorageSettingsView: View {
         }
         .navigationTitle("Armazenamento")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "Apagar todas as músicas locais?",
-            isPresented: $confirmClearOffline,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar tudo", role: .destructive) {
-                // O player 7.1.4 lê os dois arquivos aos poucos: para antes de apagá-los.
-                surround714.forgetAll()
-                stems.forgetAll()
-                offline.deleteAll()
-            }
-            Button("Cancelar", role: .cancel) {}
-        }
     }
 }
 

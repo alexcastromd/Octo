@@ -165,8 +165,8 @@ struct OfflineLibraryView: View {
 
     private func makeFilteredAlbums() -> [AlbumGroup] {
         var list = searchText.isEmpty ? offline.albums : offline.albums.filter {
-            $0.title.localizedCaseInsensitiveContains(searchText)
-                || $0.artist.localizedCaseInsensitiveContains(searchText)
+            $0.title.localizedStandardContains(searchText)
+                || $0.artist.localizedStandardContains(searchText)
         }
         // O "Sem Álbum" gigante sai daqui: essas faixas ficam em "Minhas versões".
         if !offline.versionGroups.isEmpty {
@@ -180,7 +180,7 @@ struct OfflineLibraryView: View {
 
     private func makeFilteredArtists() -> [ArtistGroup] {
         var list = searchText.isEmpty ? offline.artists : offline.artists.filter {
-            $0.name.localizedCaseInsensitiveContains(searchText)
+            $0.name.localizedStandardContains(searchText)
         }
         // "Artista Desconhecido" não é um artista: essas faixas estão em Minhas versões / Sem informações.
         list.removeAll { LibraryGrouping.normalize($0.name) == Self.unknownArtist }
@@ -189,11 +189,13 @@ struct OfflineLibraryView: View {
     }
 
     /// Músicas pela busca, sem o filtro de espaciais (base do "Sem informações").
+    /// Ignora maiúsculas e acentos, como a aba Buscar.
     private func makeSearchedSongs() -> [DriveItem] {
         searchText.isEmpty ? offline.libraryTracks : offline.libraryTracks.filter {
-            $0.displayTitle.localizedCaseInsensitiveContains(searchText)
-                || $0.displayArtist.localizedCaseInsensitiveContains(searchText)
-                || $0.displayAlbum.localizedCaseInsensitiveContains(searchText)
+            $0.displayTitle.localizedStandardContains(searchText)
+                || $0.displayArtist.localizedStandardContains(searchText)
+                || $0.displayAlbum.localizedStandardContains(searchText)
+                || $0.name.localizedStandardContains(searchText)
         }
     }
 
@@ -254,6 +256,33 @@ struct OfflineLibraryView: View {
             }
         } else {
             content
+                // Puxar a lista para baixo mostra a busca, como no app Música. Na gaveta da barra de
+                // cima: sem isso o iOS 26 põe o campo embaixo, junto do mini player.
+                .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: searchPrompt)
+                .overlay {
+                    if hasNoSearchResults { ContentUnavailableView.search(text: searchText) }
+                }
+        }
+    }
+
+    private var searchPrompt: String {
+        switch mode {
+        case .albums: return "Buscar em Álbuns"
+        case .artists: return "Buscar em Artistas"
+        case .songs, .spatial, .untagged: return "Buscar músicas"
+        case .versions: return "Buscar em Minhas versões"
+        }
+    }
+
+    private var hasNoSearchResults: Bool {
+        guard !searchText.isEmpty else { return false }
+        switch mode {
+        case .albums: return filteredAlbums.isEmpty
+        case .artists: return filteredArtists.isEmpty
+        case .songs: return filteredSongs.isEmpty
+        case .untagged: return untaggedTracks.isEmpty
+        case .spatial: return filteredSpatial.isEmpty
+        case .versions: return VersionsListView.search(offline.versionGroups, query: searchText).isEmpty
         }
     }
 
@@ -279,9 +308,9 @@ struct OfflineLibraryView: View {
                 case .untagged:
                     untaggedListView
                 case .versions:
-                    VersionsListView()
+                    VersionsListView(searchText: searchText)
                 case .spatial:
-                    if filteredSpatial.isEmpty {
+                    if filteredSpatial.isEmpty && searchText.isEmpty {
                         ScrollView {
                             libraryHeader
                             ContentUnavailableView(
@@ -307,7 +336,6 @@ struct OfflineLibraryView: View {
         .navigationTitle(fixedMode?.rawValue ?? "Biblioteca")
         .scrollEdgeEffectStyle(.soft, for: .top)
         .trackActionSheets($trackActions)
-        .confirmDeleteTrack($pendingDelete)
         .sheet(isPresented: $showBatchEdit) {
             // Só as marcadas que estão visíveis agora (a busca pode esconder algumas).
             BatchEditView(tracks: untaggedTracks.filter { untaggedSelection.contains($0.id) }) {
@@ -328,7 +356,11 @@ struct OfflineLibraryView: View {
                     .accessibilityLabel("Ajustes")
                 }
             } else if fixedMode != .versions {
-                ToolbarItem(placement: .topBarTrailing) { sortMenu }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    // "Sem informações" mostra tudo, com ou sem "Só espaciais": lá o filtro não vale.
+                    if mode != .untagged && mode != .spatial { filterMenu }
+                    sortMenu
+                }
             }
         }
         .fileImporter(
@@ -447,6 +479,16 @@ struct OfflineLibraryView: View {
     /// (no iOS 26 o sistema junta os dois numa cápsula de vidro).
     @ViewBuilder
     private var homeToolbarButtons: some View {
+        filterMenu
+        Menu {
+            addMenuContent
+        } label: {
+            Image(systemName: "plus")
+        }
+        .accessibilityLabel("Adicionar músicas")
+    }
+
+    private var filterMenu: some View {
         Menu {
             Toggle(isOn: $onlySpatial) {
                 Label("Só espaciais", systemImage: "dot.radiowaves.left.and.right")
@@ -458,12 +500,6 @@ struct OfflineLibraryView: View {
             Image(systemName: onlySpatial ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
         .accessibilityLabel("Filtros")
-        Menu {
-            addMenuContent
-        } label: {
-            Image(systemName: "plus")
-        }
-        .accessibilityLabel("Adicionar músicas")
     }
 
     @ViewBuilder
@@ -482,7 +518,7 @@ struct OfflineLibraryView: View {
         Button {
             showOrganizer = true
         } label: {
-            Label("Organizar biblioteca (duplicadas)", systemImage: "square.stack.3d.down.right")
+            Label("Organizar biblioteca", systemImage: "square.stack.3d.down.right")
         }
         Button {
             Task { await offline.scanDocumentsFolder() }
@@ -749,12 +785,15 @@ struct OfflineLibraryView: View {
         return List {
             libraryHeaderRow
             if tracks.isEmpty {
-                ContentUnavailableView(
-                    "Tudo organizado",
-                    systemImage: "checkmark.seal",
-                    description: Text("Nenhuma faixa sem artista ou álbum.")
-                )
-                .listRowSeparator(.hidden)
+                // Com busca, quem avisa é o "Nenhum resultado" da tela.
+                if searchText.isEmpty {
+                    ContentUnavailableView(
+                        "Tudo organizado",
+                        systemImage: "checkmark.seal",
+                        description: Text("Nenhuma faixa sem artista ou álbum.")
+                    )
+                    .listRowSeparator(.hidden)
+                }
             } else {
                 Section {
                     ForEach(tracks) { track in
@@ -801,9 +840,9 @@ struct OfflineLibraryView: View {
             }
         }
         .listStyle(.plain)
-        // Faixa arrumada (ou apagada) sai da lista: tira da seleção também.
-        .onChange(of: tracks.map(\.id)) { _, ids in
-            untaggedSelection.formIntersection(ids)
+        // Faixa arrumada (ou apagada) sai da seleção também. Escondida pela busca, continua marcada.
+        .onChange(of: offline.libraryRevision) { _, _ in
+            untaggedSelection.formIntersection(offline.libraryTracks.filter(offline.needsInfo).map(\.id))
         }
         .safeAreaInset(edge: .bottom) {
             let count = tracks.filter { untaggedSelection.contains($0.id) }.count
@@ -839,6 +878,7 @@ struct OfflineLibraryView: View {
             libraryHeaderRow
             ForEach(songs) { track in
                 songRow(track, queue: songs)
+                    .confirmDeleteTrack($pendingDelete, for: track)
                     .contextMenu {
                         TrackContextMenu(track: track, actions: $trackActions)
                     }
@@ -1055,6 +1095,10 @@ struct AlbumDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .confirmDeleteTrack($pendingDelete, for: track) { deleted in
+                        trackIDs.remove(deleted.id)
+                        if trackIDs.isEmpty { dismiss() }
+                    }
                     .contextMenu {
                         TrackContextMenu(track: track, actions: $trackActions, onHide: { hideTrack(track) })
                     }
@@ -1133,40 +1177,8 @@ struct AlbumDetailView: View {
                 BatchEditView(tracks: chosen) { afterBatchEdit() }
             }
         }
-        .confirmationDialog(
-            "Apagar \(selection.count) faixa(s) do iPhone?",
-            isPresented: $confirmDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar", role: .destructive) {
-                let chosen = album.tracks.filter { selection.contains($0.id) }
-                offline.delete(chosen)
-                tracksLeft(chosen)
-            }
-        } message: {
-            Text("Os arquivos saem do iPhone. No Drive nada muda.")
-        }
         .sheet(isPresented: $showAlbumEditor) {
             AlbumEditView(album: liveAlbum)
-        }
-        .confirmDeleteTrack($pendingDelete) { track in
-            trackIDs.remove(track.id)
-            if trackIDs.isEmpty { dismiss() }
-        }
-        .confirmationDialog(
-            "Tirar \(selection.count) faixa(s) do álbum?",
-            isPresented: $confirmRemoveFromAlbum,
-            titleVisibility: .visible
-        ) {
-            Button("Tirar do álbum", role: .destructive) {
-                let chosen = album.tracks.filter { selection.contains($0.id) }
-                // Sem álbum, sem artista do álbum e sem número: não fica resto do álbum antigo.
-                let edits = TrackEdits(album: TrackEdits.noAlbum, albumArtist: TrackEdits.noAlbum, trackNumber: TrackEdits.noNumber)
-                offline.applyEdits(edits, to: Set(chosen.map(\.id)))
-                tracksLeft(chosen)
-            }
-        } message: {
-            Text("Os arquivos continuam no iPhone e passam para Minhas versões. Para voltar, use Mudar álbum ou Restaurar informações do arquivo.")
         }
         .trackActionSheets($trackActions)
     }
@@ -1250,6 +1262,21 @@ struct AlbumDetailView: View {
             batchButton("Tirar do álbum", icon: "rectangle.stack.badge.minus", disabled: empty || album.title == DriveItem.noAlbumTitle) {
                 confirmRemoveFromAlbum = true
             }
+            .confirmationDialog(
+                "Tirar \(selection.count) faixa(s) do álbum?",
+                isPresented: $confirmRemoveFromAlbum,
+                titleVisibility: .visible
+            ) {
+                Button("Tirar do álbum", role: .destructive) {
+                    let chosen = album.tracks.filter { selection.contains($0.id) }
+                    // Sem álbum, sem artista do álbum e sem número: não fica resto do álbum antigo.
+                    let edits = TrackEdits(album: TrackEdits.noAlbum, albumArtist: TrackEdits.noAlbum, trackNumber: TrackEdits.noNumber)
+                    offline.applyEdits(edits, to: Set(chosen.map(\.id)))
+                    tracksLeft(chosen)
+                }
+            } message: {
+                Text("Os arquivos continuam no iPhone e passam para Minhas versões. Para voltar, use Mudar álbum ou Restaurar informações do arquivo.")
+            }
             batchButton("Versões", icon: "square.on.square", disabled: empty) {
                 batchAction = .versions
             }
@@ -1263,6 +1290,15 @@ struct AlbumDetailView: View {
             }
             batchButton("Apagar", icon: "trash", role: .destructive, disabled: empty) {
                 confirmDelete = true
+            }
+            .confirmDelete(
+                "Apagar \(selection.count) faixa(s) do iPhone?",
+                message: "Os arquivos saem do iPhone. No Drive nada muda.",
+                isPresented: $confirmDelete
+            ) {
+                let chosen = album.tracks.filter { selection.contains($0.id) }
+                offline.delete(chosen)
+                tracksLeft(chosen)
             }
         }
         .padding(.horizontal, 6)
@@ -1518,31 +1554,52 @@ struct WiFiUploadSheet: View {
 
 private struct ConfirmDeleteTrack: ViewModifier {
     @Environment(OfflineManager.self) private var offline
-    @Binding var track: DriveItem?
+    @Binding var pending: DriveItem?
+    let track: DriveItem
     var onDeleted: (DriveItem) -> Void
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(
-            "Apagar “\(track?.displayTitle ?? "")” do iPhone?",
-            isPresented: Binding(get: { track != nil }, set: { if !$0 { track = nil } }),
-            titleVisibility: .visible,
-            presenting: track
-        ) { item in
-            Button("Apagar", role: .destructive) {
-                offline.delete(item)
-                onDeleted(item)
-                track = nil
-            }
-        } message: { _ in
-            Text("O arquivo sai do iPhone. No Drive nada muda.")
+        content.confirmDelete("Apagar “\(track.displayTitle)” do iPhone?", isPresented: $pending.isRow(track)) {
+            offline.delete(track)
+            onDeleted(track)
         }
     }
 }
 
 extension View {
     /// Deslizar para apagar pede confirmação, como o apagar em lote (antes apagava na hora).
-    func confirmDeleteTrack(_ track: Binding<DriveItem?>, onDeleted: @escaping (DriveItem) -> Void = { _ in }) -> some View {
-        modifier(ConfirmDeleteTrack(track: track, onDeleted: onDeleted))
+    /// Vai em cada linha, não na lista: ver `confirmDelete`.
+    func confirmDeleteTrack(
+        _ pending: Binding<DriveItem?>, for track: DriveItem,
+        onDeleted: @escaping (DriveItem) -> Void = { _ in }
+    ) -> some View {
+        modifier(ConfirmDeleteTrack(pending: pending, track: track, onDeleted: onDeleted))
+    }
+
+    /// No iOS 26 a confirmação é um balão que aponta para a view em que está presa. Presa na lista
+    /// inteira, aparecia no meio da tela, longe da música: prender na linha ou no botão tocado.
+    func confirmDelete(
+        _ title: String,
+        message: String = "O arquivo sai do iPhone. No Drive nada muda.",
+        isPresented: Binding<Bool>,
+        action: @escaping () -> Void
+    ) -> some View {
+        confirmationDialog(title, isPresented: isPresented, titleVisibility: .visible) {
+            Button("Apagar", role: .destructive, action: action)
+        } message: {
+            Text(message)
+        }
+    }
+}
+
+extension Binding {
+    /// Ligado só na linha do item que espera confirmação. Fechar uma linha não mexe na de outra.
+    @MainActor
+    func isRow<Item: Identifiable>(_ item: Item) -> Binding<Bool> where Value == Item? {
+        Binding<Bool>(
+            get: { wrappedValue?.id == item.id },
+            set: { if !$0, wrappedValue?.id == item.id { wrappedValue = nil } }
+        )
     }
 }
 
@@ -1642,6 +1699,7 @@ struct HiddenTracksView: View {
             Section {
                 ForEach(tracks) { track in
                     LibraryTrackRow(track: track, subtitle: "\(track.displayArtist) · \(track.displayAlbum)")
+                        .confirmDeleteTrack($pendingDelete, for: track)
                         .swipeActions(edge: .trailing) {
                             Button {
                                 offline.unhide([track])
@@ -1688,6 +1746,5 @@ struct HiddenTracksView: View {
                 ContentUnavailableView("Nenhuma música oculta", systemImage: "eye")
             }
         }
-        .confirmDeleteTrack($pendingDelete)
     }
 }

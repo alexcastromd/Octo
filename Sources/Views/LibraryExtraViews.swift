@@ -40,12 +40,14 @@ struct LibraryTrackRow: View {
 /// Faixas sem álbum juntas pelo nome da música.
 struct VersionsListView: View {
     @Environment(OfflineManager.self) private var offline
+    /// Busca da tela da Biblioteca que mostra esta lista.
+    var searchText = ""
     @State private var creating = false
 
     var body: some View {
         List {
             Section {
-                ForEach(offline.versionGroups) { group in
+                ForEach(Self.search(offline.versionGroups, query: searchText)) { group in
                     NavigationLink {
                         VersionDetailView(groupID: group.id)
                     } label: {
@@ -98,6 +100,15 @@ struct VersionsListView: View {
                         .buttonStyle(.borderedProminent)
                 }
             }
+        }
+    }
+
+    /// Pelo nome da música ou de qualquer arquivo dela.
+    static func search(_ groups: [SongVersionGroup], query: String) -> [SongVersionGroup] {
+        guard !query.isEmpty else { return groups }
+        return groups.filter { group in
+            group.title.localizedStandardContains(query)
+                || group.all.contains { $0.name.localizedStandardContains(query) }
         }
     }
 

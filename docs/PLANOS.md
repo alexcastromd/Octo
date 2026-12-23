@@ -55,6 +55,14 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 
 ## 1.1 Feito em 22/12/2026 (ainda sem teste no iPhone)
 
+- **Busca nas listas da Biblioteca**: puxar Álbuns, Artistas, Músicas, Minhas versões ou Sem informações para
+  baixo mostra a busca; os filtros também aparecem ao lado de Ordenar.
+- **Buscar e apagar** (Organizar biblioteca): todos os arquivos do iPhone, com busca, para marcar vários e
+  apagar juntos. Tudo o que se apaga em Organizar biblioteca pede um código de 4 números criado por você
+  (`DeleteCode`: evita engano, não é senha).
+- **Confirmação de apagar em cima da música**: no iOS 26 o balão aponta para a view em que está preso; agora
+  fica na linha (ou no botão) tocada, na Biblioteca, nos álbuns, nas ocultas, no Estúdio e em Armazenamento.
+- **Ícone do Estúdio**: guitarras no lugar dos controles deslizantes, que pareciam Ajustes.
 - **Separar Atmos dos outros formatos**: chave geral em Ajustes › Biblioteca (desligada por padrão) e
   escolha por álbum no menu … dele, que vale mais que a geral. O álbum vira dois com o mesmo título
   (`AlbumGroup.part`); os arquivos e as tags não mudam. Renomear o álbum esquece a escolha dele.

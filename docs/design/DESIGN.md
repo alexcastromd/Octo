@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-22T23:35:42+00:00`
+- **Gerado em:** `2026-12-23T01:07:13+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -51,7 +51,7 @@ Cor personalizada padrão: `—`.
 | Ordem | Aba | SF Symbol | View raiz | Modo / Papel |
 |---|---|---|---|---|
 | 1 | Biblioteca | `square.stack.fill` | `OfflineLibraryView` | Sistema |
-| 2 | Estúdio | `slider.horizontal.3` | `Surround714View` | Sistema |
+| 2 | Estúdio | `guitars.fill` | `Surround714View` | Sistema |
 | 3 | Fontes | `icloud` | `DriveBrowserView` | Sistema |
 | 4 | Buscar | `magnifyingglass` | `LibrarySearchView` | `role: .search` |
 
@@ -61,17 +61,17 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 61 |
-| `.title3` | 23 |
-| `.footnote` | 19 |
-| `.subheadline.weight(.semibold)` | 13 |
+| `.caption` | 63 |
+| `.title3` | 24 |
+| `.footnote` | 20 |
+| `.subheadline.weight(.semibold)` | 14 |
 | `.caption.weight(.semibold)` | 12 |
-| `.headline` | 10 |
+| `.headline` | 12 |
+| `.subheadline` | 11 |
 | `.body.weight(.medium)` | 10 |
-| `.subheadline` | 10 |
+| `.caption2` | 8 |
 | `.caption2.weight(.bold)` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
-| `.caption2` | 6 |
 | `.caption.weight(.medium)` | 5 |
 | `.body.weight(.semibold)` | 4 |
 | `.title3.weight(.bold)` | 4 |
@@ -87,16 +87,16 @@ Cor personalizada padrão: `—`.
 | `.caption.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **119** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **58**. SF Symbols únicos encontrados: **121** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
 | Componente | Tipo | Arquivo | Descrição |
 |---|---|---|---|
 | `AlbumPageBackground` | View | `Sources/Views/AlbumPageBackdrop.swift:93` | View à parte para só ela ser refeita ao rolar. |
-| `AlbumHeaderCover` | View | `Sources/Views/AlbumPageBackdrop.swift:184` | Capa no cabeçalho do álbum. Com a capa até a borda, ela é desenhada no fundo e aqui fica só o lugar. |
-| `AlbumEdgeCoverSpace` | View | `Sources/Views/AlbumPageBackdrop.swift:204` | — |
-| `AlbumPageBackgroundModifier` | ViewModifier | `Sources/Views/AlbumPageBackdrop.swift:219` | — |
+| `AlbumHeaderCover` | View | `Sources/Views/AlbumPageBackdrop.swift:183` | Capa no cabeçalho do álbum. Com a capa até a borda, ela é desenhada no fundo e aqui fica só o lugar. |
+| `AlbumEdgeCoverSpace` | View | `Sources/Views/AlbumPageBackdrop.swift:203` | — |
+| `AlbumPageBackgroundModifier` | ViewModifier | `Sources/Views/AlbumPageBackdrop.swift:218` | — |
 | `AlbumHeaderActions` | View | `Sources/Views/AlbumSharedComponents.swift:7` | Botões do cabeçalho do álbum (Biblioteca e Estúdio): voltar, tocar, aleatório e, se houver, "Mais". |
 | `ArtworkFormatBadge` | View | `Sources/Views/AlbumSharedComponents.swift:105` | Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio. |
 | `SettingsIcon` | View | `Sources/Views/AppAppearance.swift:6` | Ícone em quadrado colorido arredondado, como nas linhas do app Ajustes. |
@@ -130,13 +130,16 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `DriveUploadsLinkLabel` | View | `Sources/Views/DriveUploadsView.swift:137` | Linha "Envios para o Drive" em Fontes, com quantas faltam. |
 | `DriveUploadPrompt` | ViewModifier | `Sources/Views/DriveUploadsView.swift:162` | Confirmação antes de enviar; pede a permissão do Google na primeira vez. |
 | `ImportNoticeBanner` | View | `Sources/Views/ImportNoticeBanner.swift:6` | Aviso no topo depois de abrir uma música no Octo (Compartilhar, AirDrop, Arquivos, "+"): |
+| `LibraryCleanupView` | View | `Sources/Views/LibraryCleanupView.swift:12` | "Buscar e apagar": todos os arquivos do iPhone, com busca, para marcar vários e apagar juntos. |
+| `DeleteCodeSheet` | View | `Sources/Views/LibraryCleanupView.swift:170` | Mostra o que vai ser apagado e só libera o botão com o código certo. Na primeira vez, cria o código. |
+| `DeleteWithCodeModifier` | ViewModifier | `Sources/Views/LibraryCleanupView.swift:264` | — |
 | `LibraryTrackRow` | View | `Sources/Views/LibraryExtraViews.swift:4` | Linha simples de faixa (capa, título, subtítulo e selo de canais). |
 | `VersionsListView` | View | `Sources/Views/LibraryExtraViews.swift:41` | Faixas sem álbum juntas pelo nome da música. |
-| `VersionDetailView` | View | `Sources/Views/LibraryExtraViews.swift:117` | Todas as versões de uma música: rótulo curto em cima, arquivo embaixo. |
-| `VersionPickerView` | View | `Sources/Views/LibraryExtraViews.swift:257` | Escolhe à mão o grupo de "Minhas versões" de uma ou mais faixas. |
-| `VersionGroupComposerView` | View | `Sources/Views/LibraryExtraViews.swift:350` | Cria uma música em "Minhas versões" escolhendo as faixas (ou adiciona a uma que já existe). |
-| `LibrarySearchView` | View | `Sources/Views/LibraryExtraViews.swift:507` | Aba de busca (no iOS 26 vira a lupa de vidro ao lado da barra de abas). |
-| `LibraryOrganizerView` | View | `Sources/Views/LibraryOrganizerView.swift:4` | "Organizar biblioteca": músicas repetidas e metades de pares 7.1.4 sem o outro arquivo. |
+| `VersionDetailView` | View | `Sources/Views/LibraryExtraViews.swift:128` | Todas as versões de uma música: rótulo curto em cima, arquivo embaixo. |
+| `VersionPickerView` | View | `Sources/Views/LibraryExtraViews.swift:268` | Escolhe à mão o grupo de "Minhas versões" de uma ou mais faixas. |
+| `VersionGroupComposerView` | View | `Sources/Views/LibraryExtraViews.swift:361` | Cria uma música em "Minhas versões" escolhendo as faixas (ou adiciona a uma que já existe). |
+| `LibrarySearchView` | View | `Sources/Views/LibraryExtraViews.swift:518` | Aba de busca (no iOS 26 vira a lupa de vidro ao lado da barra de abas). |
+| `LibraryOrganizerView` | View | `Sources/Views/LibraryOrganizerView.swift:4` | "Organizar biblioteca": buscar e apagar vários arquivos, músicas repetidas e metades de pares 7.1.4 sem o outro arquivo. |
 | `LinkedFoldersSection` | View | `Sources/Views/LinkedFoldersView.swift:5` | Seção da aba Fontes: pastas do iCloud Drive (ou de outro app do Arquivos) vinculadas. |
 | `LinkedFolderBrowserView` | View | `Sources/Views/LinkedFoldersView.swift:91` | Conteúdo de uma pasta vinculada: subpastas, faixas (com o que já foi importado) e |
 | `TrackEditView` | View | `Sources/Views/MetadataEditView.swift:12` | Editar uma faixa: nome, artista, álbum, número e capa. |
@@ -171,13 +174,13 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `LiveChannelStageNodesView` | View | `Sources/Views/OctoStyle.swift:326` | Subview isolada que observa `meter.levels` (15x/s), mantendo o fundo estático e o |
 | `LiveChannelStage` | View | `Sources/Views/OctoStyle.swift:352` | Palco ligado ao medidor. Só a subview de nós observa os níveis (15x/s); |
 | `OfflineLibraryView` | View | `Sources/Views/OfflineLibraryView.swift:4` | — |
-| `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:917` | — |
-| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1310` | — |
-| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1404` | — |
-| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1519` | — |
-| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1559` | — |
-| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1588` | Menu de contexto compartilhado pelas faixas da biblioteca. |
-| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1634` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
+| `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:957` | — |
+| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1346` | — |
+| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1440` | — |
+| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1555` | — |
+| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1616` | — |
+| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1645` | Menu de contexto compartilhado pelas faixas da biblioteca. |
+| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1691` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
 | `PlayerProgressSection` | View | `Sources/Views/PlayerChrome.swift:5` | Barra de progresso compartilhada pelos players em tela cheia. |
 | `PlayerTransportControls` | View | `Sources/Views/PlayerChrome.swift:45` | Linha de transporte compartilhada pelos players em tela cheia (anterior, play/pausa, próxima). |
 | `StudioPanelBar` | View | `Sources/Views/PlayerChrome.swift:123` | Barra de vidro de baixo dos players em tela cheia: saída (AirPlay) à esquerda e o seletor |
@@ -199,19 +202,18 @@ Total de padrões de fonte distintos: **57**. SF Symbols únicos encontrados: **
 | `StudioShelfTrack` | View | `Sources/Views/StudioShelf.swift:82` | Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz"). |
 | `StudioBadge` | View | `Sources/Views/StudioTheme.swift:10` | Selo do que o arquivo do Estúdio é (`7.1.4` ou `Stems`), no desenho do selo de canais da Biblioteca. |
 | `StudioAlbumDetailView` | View | `Sources/Views/StudioTheme.swift:43` | Tela de álbum compartilhada do Estúdio (7.1.4 e stems), pintada com a cor da capa como na Biblioteca. |
-| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:156` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
+| `StudioTrackRow` | View | `Sources/Views/StudioTheme.swift:161` | Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems). |
 | `Surround714View` | View | `Sources/Views/Surround714View.swift:6` | Aba "Estúdio": músicas em stems ("[stems]"), uma faixa por instrumento, para ir tirando instrumentos. |
-| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:263` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
+| `Surround714PlayerView` | View | `Sources/Views/Surround714View.swift:259` | Player of the 7.1.4 area: artwork, Palco with the 12 speakers, progress and controls. |
 | `TrackDetailsView` | View | `Sources/Views/TrackDetailsView.swift:8` | Tudo sobre uma faixa: arquivo, formato real, informações exibidas (com o que foi editado) |
 | `DetailLine` | View | `Sources/Views/TrackDetailsView.swift:171` | Linha "rótulo · valor", com selo de editado e cópia por toque longo. |
 | `TrackDetailsSheet` | View | `Sources/Views/TrackDetailsView.swift:207` | "Ver detalhes" aberto da biblioteca, numa folha com botão de fechar. |
 | `StemsPlayerView` | View | `Sources/Stems/StemsViews.swift:9` | Player dos stems: o MESMO desenho e o mesmo comportamento do "Tocando agora" (grabber, quadrado |
-| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:114` | Lista dos grupos num cartão translúcido, que ocupa a altura toda do quadrado: com poucos grupos as |
-| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:152` | — |
-| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:251` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
-| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:281` | — |
-| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:306` | Um stem dentro da janela: tocar liga ou desliga; deslizar para os lados muda o volume. |
-| `StemVolumeSurface` | View | `Sources/Stems/StemsViews.swift:340` | Volume de um stem na própria linha: deslizar para os lados enche ou esvazia o fundo (como o brilho |
+| `StemsGroupList` | View | `Sources/Stems/StemsViews.swift:114` | Lista dos grupos num cartão translúcido, do tamanho dos grupos e com linhas da altura das listas do |
+| `StemsGroupRow` | View | `Sources/Stems/StemsViews.swift:151` | — |
+| `StemsGroupButton` | View | `Sources/Stems/StemsViews.swift:233` | Botão que abre a janela do grupo. Popover do sistema: sai do próprio botão, já com o vidro e a |
+| `StemsGroupPopover` | View | `Sources/Stems/StemsViews.swift:262` | — |
+| `StemVolumeRow` | View | `Sources/Stems/StemsViews.swift:288` | Um stem dentro da janela: tocar liga ou desliga; deslizar para os lados muda o volume, enchendo ou |
 
 ## 7. Capturas e árvores de acessibilidade
 

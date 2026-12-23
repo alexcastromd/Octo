@@ -25,6 +25,7 @@ let package = Package(
                 "Services/DuplicateFinder.swift",
                 "Services/DurationFormatter.swift",
                 "Services/FLACTagReader.swift",
+                "Services/LibraryCleanup.swift",
                 "Services/LibraryExport.swift",
                 "Services/LibraryGrouping.swift",
                 "Services/LibraryIndexStore.swift",

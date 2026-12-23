@@ -222,7 +222,7 @@ struct OctoShortcuts: AppShortcutsProvider {
             intent: OpenStudioIntent(),
             phrases: ["Abrir o Estúdio no \(.applicationName)"],
             shortTitle: "Estúdio",
-            systemImageName: "slider.horizontal.3"
+            systemImageName: "guitars.fill"
         )
     }
 }

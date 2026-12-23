@@ -136,7 +136,7 @@ struct Surround714View: View {
                                     album: album,
                                     zoomNamespace: albumZoom,
                                     onPlay: { playStems($0, album.tracks) },
-                                    onDelete: { pendingStemsDelete = $0 },
+                                    onDelete: deleteStems,
                                     albumPage: { albumPage(album) }
                                 )
                             }
@@ -176,18 +176,6 @@ struct Surround714View: View {
         .onChange(of: studioListKey, initial: true) { _, _ in
             refreshStudioLists()
         }
-        .confirmationDialog(
-            "Apagar esta música em stems do iPhone?",
-            isPresented: Binding(get: { pendingStemsDelete != nil }, set: { if !$0 { pendingStemsDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingStemsDelete
-        ) { track in
-            Button("Apagar \(track.title)", role: .destructive) {
-                stemsPlayer.forget(track)
-                offline.delete([track.item])
-                pendingStemsDelete = nil
-            }
-        }
     }
 
     private func albumPage(_ album: StemsAlbum) -> some View {
@@ -209,9 +197,14 @@ struct Surround714View: View {
             isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
             isPlaying: { activeStemsPlayer.isPlaying },
             onPlay: playStems,
-            onDelete: { pendingStemsDelete = $0 }
+            onDelete: deleteStems
         )
         .navigationTransition(.zoom(sourceID: album.id, in: albumZoom))
+    }
+
+    private func deleteStems(_ track: StemsTrack) {
+        stemsPlayer.forget(track)
+        offline.delete([track.item])
     }
 
     private func playStems(_ track: StemsTrack, _ list: [StemsTrack]) {
@@ -233,6 +226,9 @@ struct Surround714View: View {
             )
         }
         .buttonStyle(.plain)
+        .confirmDelete("Apagar “\(track.title)” do iPhone?", isPresented: $pendingStemsDelete.isRow(track)) {
+            deleteStems(track)
+        }
         .swipeActions {
             // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
             // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
@@ -248,7 +244,7 @@ struct Surround714View: View {
     private var emptySection: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Nenhum stem no Estúdio ainda", systemImage: "slider.horizontal.3")
+                Label("Nenhum stem no Estúdio ainda", systemImage: "guitars.fill")
                     .font(.headline)
                 Text("**Stems:** no Mac, rode `tools/octo-stems.py` na pasta dos stems. Ele gera um \"… [stems].m4a\" por música. Envie para o app.")
                     .font(.callout)

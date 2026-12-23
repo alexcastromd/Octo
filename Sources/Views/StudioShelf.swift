@@ -81,8 +81,10 @@ struct StudioShelf<AlbumPage: View>: View {
 /// Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz").
 private struct StudioShelfTrack: View {
     @Environment(StemsPlayer.self) private var player
+    @State private var confirmDelete = false
     let track: StemsTrack
     let onPlay: () -> Void
+    /// Já confirmado: a pergunta aparece aqui, em cima da música.
     let onDelete: () -> Void
 
     var body: some View {
@@ -116,8 +118,11 @@ private struct StudioShelfTrack: View {
         .buttonStyle(.plain)
         .accessibilityLabel(track.title)
         .accessibilityValue(change ?? "")
+        .confirmDelete("Apagar “\(track.title)” do iPhone?", isPresented: $confirmDelete, action: onDelete)
         .contextMenu {
-            Button(role: .destructive, action: onDelete) {
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
                 Label("Apagar", systemImage: "trash")
             }
         }

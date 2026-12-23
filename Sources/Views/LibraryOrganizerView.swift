@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// "Organizar biblioteca": músicas repetidas e metades de pares 7.1.4 sem o outro arquivo.
+/// "Organizar biblioteca": buscar e apagar vários arquivos, músicas repetidas e metades de pares 7.1.4 sem o outro arquivo.
 struct LibraryOrganizerView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
     @Environment(Surround714Player.self) private var surround714
-    @State private var confirmDeleteExtras = false
-    @State private var pendingCopy: DuplicateCopy?
+    /// Tudo o que se apaga daqui passa pelo código (ver `LibraryCleanupView.swift`).
+    @State private var request: DeleteRequest?
 
     var body: some View {
         let groups = offline.duplicateGroups
@@ -16,6 +16,16 @@ struct LibraryOrganizerView: View {
         let extraBytes = safeGroups.reduce(Int64(0)) { $0 + $1.extraBytes }
 
         List {
+            Section {
+                NavigationLink {
+                    LibraryCleanupView()
+                } label: {
+                    Label("Buscar e apagar", systemImage: "checklist")
+                }
+            } footer: {
+                Text("Todos os arquivos do iPhone: busque, marque vários e apague juntos.")
+            }
+
             Section {
                 if groups.isEmpty {
                     Label("Nenhuma música repetida", systemImage: "checkmark.circle")
@@ -32,7 +42,7 @@ struct LibraryOrganizerView: View {
 
                     if extraCount > 0 {
                         Button(role: .destructive) {
-                            confirmDeleteExtras = true
+                            request = DeleteRequest(copies: safeGroups.flatMap(\.extras))
                         } label: {
                             Label("Apagar as cópias a mais", systemImage: "trash")
                         }
@@ -74,11 +84,13 @@ struct LibraryOrganizerView: View {
                             Text(DuplicateFinder.location(of: item)).font(.caption2).foregroundStyle(.secondary)
                         }
                         .swipeActions {
-                            Button(role: .destructive) {
-                                offline.delete(item)
+                            // Sem role .destructive: a linha só pode sair depois do código.
+                            Button {
+                                request = DeleteRequest(copies: [DuplicateFinder.copy(of: item)])
                             } label: {
                                 Label("Apagar", systemImage: "trash")
                             }
+                            .tint(.red)
                         }
                     }
                 } header: {
@@ -90,29 +102,7 @@ struct LibraryOrganizerView: View {
         }
         .navigationTitle("Organizar biblioteca")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "Apagar \(extraCount) cópia(s) a mais do iPhone?",
-            isPresented: $confirmDeleteExtras,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar e manter a melhor de cada", role: .destructive) {
-                delete(safeGroups.flatMap(\.extras))
-            }
-            Button("Cancelar", role: .cancel) {}
-        } message: {
-            Text("Os arquivos são apagados do iPhone. No Drive nada muda.")
-        }
-        .confirmationDialog(
-            "Apagar esta cópia do iPhone?",
-            isPresented: Binding(get: { pendingCopy != nil }, set: { if !$0 { pendingCopy = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingCopy
-        ) { copy in
-            Button("Apagar \(copy.formatLabel)", role: .destructive) {
-                delete([copy])
-                pendingCopy = nil
-            }
-        }
+        .deleteWithCode($request)
     }
 
     private func copyRow(_ copy: DuplicateCopy, isKeeper: Bool) -> some View {
@@ -152,7 +142,7 @@ struct LibraryOrganizerView: View {
             .buttonStyle(.plain)
 
             Button {
-                pendingCopy = copy
+                request = DeleteRequest(copies: [copy])
             } label: {
                 Image(systemName: "trash")
                     .foregroundStyle(.red)
@@ -180,10 +170,5 @@ struct LibraryOrganizerView: View {
         } else {
             Task { await player.play(track: copy.main, in: [copy.main]) }
         }
-    }
-
-    private func delete(_ copies: [DuplicateCopy]) {
-        for pair in copies.compactMap(\.pair) { surround714.forget(pair) }
-        offline.delete(copies.flatMap(\.files))
     }
 }

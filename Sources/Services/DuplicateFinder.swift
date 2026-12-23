@@ -73,7 +73,7 @@ enum DuplicateFinder {
 
     // MARK: - Copies
 
-    private static func copy(of track: DriveItem) -> DuplicateCopy {
+    static func copy(of track: DriveItem) -> DuplicateCopy {
         var format = track.formatBadge
         if let badge = track.channelBadge { format += " · " + badge }
         return DuplicateCopy(
@@ -90,7 +90,7 @@ enum DuplicateFinder {
         )
     }
 
-    private static func copy(of pair: Surround714Pair) -> DuplicateCopy {
+    static func copy(of pair: Surround714Pair) -> DuplicateCopy {
         DuplicateCopy(
             id: pair.id,
             files: [pair.base, pair.heights],

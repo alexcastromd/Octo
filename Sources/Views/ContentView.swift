@@ -37,7 +37,7 @@ struct ContentView: View {
             Tab("Biblioteca", systemImage: "square.stack.fill", value: 0) {
                 OfflineLibraryView()
             }
-            Tab("Estúdio", systemImage: "slider.horizontal.3", value: 3) {
+            Tab("Estúdio", systemImage: "guitars.fill", value: 3) {
                 Surround714View(
                     onOpenStemsPlayer: { presentPlayer(.stems) }
                 )
