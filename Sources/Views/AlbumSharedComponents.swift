@@ -50,6 +50,29 @@ struct AlbumHeaderActions<MenuItems: View>: View {
     }
 }
 
+/// Conteúdo dos botões da barra de seleção (ícone e nome embaixo), na Biblioteca e no Estúdio.
+struct BatchBarLabel: View {
+    let title: String
+    let icon: String
+    var isDestructive = false
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(height: 22)
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(isDestructive ? Color.red : Color.primary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
+        .contentShape(Rectangle())
+    }
+}
+
 extension AlbumHeaderActions where MenuItems == EmptyView {
     init(isEmpty: Bool, onPlay: @escaping () -> Void, onShuffle: @escaping () -> Void) {
         self.init(isEmpty: isEmpty, onPlay: onPlay, onShuffle: onShuffle) { EmptyView() }

@@ -1001,7 +1001,7 @@ struct AlbumDetailView: View {
     @State private var backdrop = AlbumPageBackdrop()
 
     private enum BatchAction: String, Identifiable {
-        case move, versions, edit
+        case extract, move, versions, edit
         var id: String { rawValue }
     }
 
@@ -1192,6 +1192,12 @@ struct AlbumDetailView: View {
         .sheet(item: $batchAction) { action in
             let chosen = album.tracks.filter { selection.contains($0.id) }
             switch action {
+            case .extract:
+                ExtractAlbumView(
+                    tracks: chosen, albumTitle: album.title, albumArtist: album.artist,
+                    artworkFilename: album.artworkFilename,
+                    existingTitles: offline.albums.filter { $0.artist == album.artist }.map(\.title)
+                ) { tracksLeft(chosen) }
             case .move:
                 MoveToAlbumView(tracks: chosen, currentAlbumID: album.baseID) { tracksLeft(chosen) }
             case .versions:
@@ -1219,6 +1225,12 @@ struct AlbumDetailView: View {
             withAnimation(.snappy) { isSelecting = true }
         } label: {
             Label("Selecionar músicas", systemImage: "checkmark.circle")
+        }
+        SelectVersionMenu(tracks: liveAlbum.tracks) { ids in
+            withAnimation(.snappy) {
+                selection = ids
+                isSelecting = true
+            }
         }
         Button {
             showAlbumEditor = true
@@ -1285,12 +1297,24 @@ struct AlbumDetailView: View {
     private func batchBar(album: AlbumGroup) -> some View {
         let empty = selection.isEmpty
         return HStack(spacing: 0) {
-            batchButton("Mudar álbum", icon: "rectangle.stack.badge.plus", disabled: empty) {
-                batchAction = .move
+            batchButton("Extrair", icon: "square.stack.3d.up", disabled: empty || album.title == DriveItem.noAlbumTitle) {
+                batchAction = .extract
             }
-            batchButton("Tirar do álbum", icon: "rectangle.stack.badge.minus", disabled: empty || album.title == DriveItem.noAlbumTitle) {
-                confirmRemoveFromAlbum = true
+            // Mudar e tirar num botão só: com o Extrair, sete não cabiam na barra.
+            Menu {
+                Button { batchAction = .move } label: {
+                    Label("Mudar para outro álbum…", systemImage: "rectangle.stack.badge.plus")
+                }
+                Button { confirmRemoveFromAlbum = true } label: {
+                    Label("Tirar do álbum…", systemImage: "rectangle.stack.badge.minus")
+                }
+                .disabled(album.title == DriveItem.noAlbumTitle)
+            } label: {
+                BatchBarLabel(title: "Álbum", icon: "rectangle.stack")
             }
+            .buttonStyle(.plain)
+            .disabled(empty)
+            .opacity(empty ? 0.4 : 1)
             .confirmationDialog(
                 "Tirar \(Plural.count(selection.count, "música", "músicas")) do álbum?",
                 isPresented: $confirmRemoveFromAlbum,
@@ -1344,19 +1368,7 @@ struct AlbumDetailView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(role: role, action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(height: 22)
-                Text(title)
-                    .font(.caption2.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(role == .destructive ? Color.red : Color.primary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .contentShape(Rectangle())
+            BatchBarLabel(title: title, icon: icon, isDestructive: role == .destructive)
         }
         .buttonStyle(.plain)
         .disabled(disabled)

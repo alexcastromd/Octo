@@ -225,6 +225,7 @@ struct Surround714View: View {
                     items: live?.tracks ?? []
                 )
             },
+            itemFile: \.item,
             itemTitle: \.title,
             itemTrackNumber: \.item.trackNumber,
             itemDuration: \.duration,
