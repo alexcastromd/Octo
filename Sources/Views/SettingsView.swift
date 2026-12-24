@@ -208,14 +208,12 @@ private struct GoogleDriveSettingsView: View {
 
 private struct StorageSettingsView: View {
     @Environment(OfflineManager.self) private var offline
-    @Environment(Surround714Player.self) private var surround714
-    @Environment(StemsPlayer.self) private var stems
-    @State private var confirmClearOffline = false
+    @State private var request: DeleteRequest?
 
     var body: some View {
         List {
             Section {
-                LabeledContent("Faixas", value: "\(offline.downloadedTracks.count)")
+                LabeledContent("Músicas", value: "\(offline.songCount)")
                 LabeledContent("Álbuns", value: "\(offline.albums.count)")
                 LabeledContent("Espaço usado", value: offline.formattedTotalStorage)
             }
@@ -223,28 +221,29 @@ private struct StorageSettingsView: View {
             if !offline.downloadedTracks.isEmpty {
                 Section {
                     Button("Apagar todas as músicas locais", role: .destructive) {
-                        confirmClearOffline = true
-                    }
-                    .confirmationDialog(
-                        "Apagar todas as músicas locais?",
-                        isPresented: $confirmClearOffline,
-                        titleVisibility: .visible
-                    ) {
-                        Button("Apagar tudo", role: .destructive) {
-                            // O player 7.1.4 lê os dois arquivos aos poucos: para antes de apagá-los.
-                            surround714.forgetAll()
-                            stems.forgetAll()
-                            offline.deleteAll()
-                        }
-                        Button("Cancelar", role: .cancel) {}
+                        request = DeleteRequest(
+                            copies: LibraryCleanup.entries(tracks: offline.downloadedTracks, pairs: offline.surroundPairs),
+                            isEverything: true
+                        )
                     }
                 } footer: {
-                    Text("Remove os arquivos do iPhone. O que está no Google Drive continua lá.")
+                    Text(Self.deleteAllWarning(offline))
                 }
             }
         }
         .navigationTitle("Armazenamento")
         .navigationBarTitleDisplayMode(.inline)
+        .deleteWithCode($request)
+    }
+
+    /// Só promete que continua no Drive o que o app sabe que está lá.
+    private static func deleteAllWarning(_ offline: OfflineManager) -> String {
+        let base = "Pede o seu código. O que está no Google Drive continua lá."
+        let missing = DeleteRequest(
+            copies: LibraryCleanup.entries(tracks: offline.downloadedTracks, pairs: offline.surroundPairs)
+        ).withoutDriveCopy
+        guard missing > 0 else { return base }
+        return base + " " + Plural.count(missing, "música não tem cópia conhecida no Drive.", "músicas não têm cópia conhecida no Drive.")
     }
 }
 

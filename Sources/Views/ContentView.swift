@@ -47,7 +47,7 @@ struct ContentView: View {
                 DriveBrowserView()
             }
             Tab("Buscar", systemImage: "magnifyingglass", value: 4, role: .search) {
-                LibrarySearchView()
+                LibrarySearchView(onOpenStemsPlayer: { presentPlayer(.stems) })
             }
         }
         // Mini player no lugar do sistema (acima da barra de abas), como no app Música:

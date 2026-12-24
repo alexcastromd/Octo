@@ -4,8 +4,14 @@ import SwiftUI
 struct DeleteRequest: Identifiable {
     let id = UUID()
     let copies: [DuplicateCopy]
+    /// "Apagar todas as músicas": também cancela os downloads em andamento.
+    var isEverything = false
 
     var bytes: Int64 { copies.reduce(0) { $0 + $1.bytes } }
+    /// Quantas o app não sabe se estão no Drive: apagando, podem não ter de onde voltar.
+    var withoutDriveCopy: Int {
+        copies.filter { copy in !copy.files.allSatisfy(LibraryExport.isOnDrive) }.count
+    }
 }
 
 /// "Buscar e apagar": todos os arquivos do iPhone, com busca, para marcar vários e apagar juntos.
@@ -94,9 +100,7 @@ struct LibraryCleanupView: View {
         let chosen = selected
         let size = ByteCountFormatter.string(fromByteCount: chosen.reduce(0) { $0 + $1.bytes }, countStyle: .file)
         return HStack(spacing: 12) {
-            Button {
-                request = DeleteRequest(copies: chosen)
-            } label: {
+            DeleteCopiesButton(copies: chosen, request: $request) {
                 Label("Apagar \(chosen.count) · \(size)", systemImage: "trash")
                     .font(.headline)
                     .foregroundStyle(.white)
@@ -180,6 +184,13 @@ private struct DeleteCodeSheet: View {
         !isCreating && DeleteCode.isComplete(typed) && !DeleteCode.matches(typed, saved: savedCode)
     }
 
+    private var warning: String {
+        let base = "Os arquivos saem do iPhone e não dá para desfazer. No Drive nada muda."
+        let n = request.withoutDriveCopy
+        guard n > 0 else { return base }
+        return base + "\n\nAtenção: " + Plural.count(n, "música não tem cópia conhecida no Drive.", "músicas não têm cópia conhecida no Drive.")
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -217,9 +228,9 @@ private struct DeleteCodeSheet: View {
                     if isWrong {
                         Text("Código errado. Nada foi apagado.").foregroundStyle(.red)
                     } else if isCreating {
-                        Text("Ele será pedido sempre que você apagar em Organizar biblioteca, para nada sumir sem querer.")
+                        Text("Ele será pedido sempre que você apagar várias músicas de uma vez, para nada sumir sem querer.")
                     } else {
-                        Text("Os arquivos saem do iPhone e não dá para desfazer. No Drive nada muda.")
+                        Text(warning)
                     }
                 }
 
@@ -266,25 +277,61 @@ private struct DeleteWithCodeModifier: ViewModifier {
     @Environment(Surround714Player.self) private var surround714
     @Environment(StemsPlayer.self) private var stems
     @Binding var request: DeleteRequest?
+    let onDeleted: () -> Void
 
     func body(content: Content) -> some View {
         content.sheet(item: $request) { pending in
-            DeleteCodeSheet(request: pending) { delete(pending.copies) }
+            DeleteCodeSheet(request: pending) {
+                if pending.isEverything {
+                    // Os players leem os arquivos aos poucos: param antes de eles sumirem.
+                    surround714.forgetAll()
+                    stems.forgetAll()
+                    offline.deleteAll()
+                } else {
+                    offline.deleteCopies(pending.copies, surround714: surround714, stems: stems)
+                }
+                onDeleted()
+            }
         }
     }
+}
 
-    private func delete(_ copies: [DuplicateCopy]) {
-        // Os players do 7.1.4 e dos stems soltam o arquivo antes de ele sumir.
-        for pair in copies.compactMap(\.pair) { surround714.forget(pair) }
-        let files = copies.flatMap(\.files)
-        for track in StemsLibrary.tracks(from: files) { stems.forget(track) }
-        offline.delete(files)
+/// Botão de apagar com a regra do app inteiro: uma música pede só confirmação; várias pedem o código
+/// (a tela precisa ter `deleteWithCode`).
+struct DeleteCopiesButton<Label: View>: View {
+    @Environment(OfflineManager.self) private var offline
+    @Environment(Surround714Player.self) private var surround714
+    @Environment(StemsPlayer.self) private var stems
+    @State private var confirming = false
+    let copies: [DuplicateCopy]
+    @Binding var request: DeleteRequest?
+    @ViewBuilder let label: () -> Label
+
+    init(copies: [DuplicateCopy], request: Binding<DeleteRequest?>, @ViewBuilder label: @escaping () -> Label) {
+        self.copies = copies
+        _request = request
+        self.label = label
+    }
+
+    var body: some View {
+        Button {
+            if copies.count > 1 {
+                request = DeleteRequest(copies: copies)
+            } else {
+                confirming = true
+            }
+        } label: {
+            label()
+        }
+        .confirmDelete("Apagar “\(copies.first?.title ?? "")” do iPhone?", isPresented: $confirming) {
+            offline.deleteCopies(copies, surround714: surround714, stems: stems)
+        }
     }
 }
 
 extension View {
     /// Pede o código e só então apaga do iPhone o que está em `request`.
-    func deleteWithCode(_ request: Binding<DeleteRequest?>) -> some View {
-        modifier(DeleteWithCodeModifier(request: request))
+    func deleteWithCode(_ request: Binding<DeleteRequest?>, onDeleted: @escaping () -> Void = {}) -> some View {
+        modifier(DeleteWithCodeModifier(request: request, onDeleted: onDeleted))
     }
 }

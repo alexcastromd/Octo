@@ -327,6 +327,7 @@ struct FullPlayerLayout<
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .minimumScaleFactor(0.85)
 
                 Text(subtitle)

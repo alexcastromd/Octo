@@ -13,3 +13,14 @@ struct StageTip: Tip {
         StageTip().invalidate(reason: .actionPerformed)
     }
 }
+
+/// A mesma dica na lista de stems, que tem os mesmos gestos.
+struct StemsTip: Tip {
+    var title: Text { Text("Tire e coloque instrumentos") }
+    var message: Text? { Text("Toque num grupo para tirar ou colocar. Segure para ouvir só ele.") }
+    var image: Image? { Image(systemName: "hand.tap") }
+
+    static func done() {
+        StemsTip().invalidate(reason: .actionPerformed)
+    }
+}

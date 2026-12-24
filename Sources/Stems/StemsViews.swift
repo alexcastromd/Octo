@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 import UIKit
 
 // MARK: - Player
@@ -113,22 +114,29 @@ struct StemsPlayerView: View {
 /// todo na janela que o ícone abre, igual para qualquer grupo.
 private struct StemsGroupList: View {
     @Environment(StemsPlayer.self) private var player
+    @Environment(\.playerIsMorphing) private var isMorphing
 
     var body: some View {
         if player.isLoading {
             ProgressView()
         } else if let groups = player.manifest?.grupos, !groups.isEmpty {
-            // Cabe na tela: sem rolagem. Muitos grupos (arquivo sem manifesto): rola.
+            // Aperta um pouco as linhas para todos os grupos caberem: com 9, o último ficava escondido
+            // sem nenhum sinal. Muitos grupos (arquivo sem manifesto): rola, com a barra aparecendo ao
+            // abrir e uma altura que deixa a última linha visível cortada.
             ViewThatFits(in: .vertical) {
-                rows(groups)
-                ScrollView { rows(groups) }
-                    .scrollIndicators(.hidden)
+                rows(groups, height: 50)
+                rows(groups, height: 44)
+                rows(groups, height: 40)
+                ScrollView { rows(groups, height: 46) }
+                    .scrollIndicatorsFlash(onAppear: true)
             }
             // Preto simples, não um material: abrindo, o player é um cartão de vidro e o material não enxerga
             // o fundo por trás dele. O painel nascia cinza e pulava para a cor da capa quando tudo parava.
             .background(.black.opacity(0.5))
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .disabled(!player.isReady)
+            // Só com o player parado: durante a abertura o balão nasceria no lugar errado.
+            .popoverTip(isMorphing ? nil : StemsTip(), arrowEdge: .bottom)
         } else {
             Text("Nenhum stem carregado")
                 .font(.callout)
@@ -136,10 +144,10 @@ private struct StemsGroupList: View {
         }
     }
 
-    private func rows(_ groups: [StemsManifest.Group]) -> some View {
+    private func rows(_ groups: [StemsManifest.Group], height: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(groups) { group in
-                StemsGroupRow(group: group)
+                StemsGroupRow(group: group, height: height)
                     .overlay(alignment: .top) {
                         if group.id != groups.first?.id {
                             Divider().padding(.leading, 50) // alinhada ao nome, depois do ícone
@@ -153,6 +161,7 @@ private struct StemsGroupList: View {
 private struct StemsGroupRow: View {
     @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
+    let height: CGFloat
 
     var body: some View {
         let isOn = player.isGroupOn(group)
@@ -180,13 +189,14 @@ private struct StemsGroupRow: View {
                 Spacer(minLength: 4)
             }
             .padding(.leading, 14)
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(
                 LongPressGesture(minimumDuration: 0.4)
                     .exclusively(before: TapGesture())
                     .onEnded { value in
                         guard player.isReady else { return }
+                        StemsTip.done()
                         switch value {
                         case .first:
                             withAnimation(.snappy) { player.solo(group) }
@@ -206,7 +216,7 @@ private struct StemsGroupRow: View {
                 player.solo(group)
             }
 
-            StemsGroupButton(group: group)
+            StemsGroupButton(group: group, height: height)
         }
         .background(isSolo ? Color.white.opacity(0.22) : Color.clear)
         .disabled(!player.isReady)
@@ -235,6 +245,7 @@ private struct StemsGroupRow: View {
 private struct StemsGroupButton: View {
     @Environment(StemsPlayer.self) private var player
     let group: StemsManifest.Group
+    let height: CGFloat
     @State private var isShown = false
 
     var body: some View {
@@ -244,7 +255,7 @@ private struct StemsGroupButton: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 44, height: 50)
+                .frame(width: 44, height: height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -306,12 +317,17 @@ private struct StemVolumeRow: View {
     var body: some View {
         let value = value(dragged: dragged)
         let percent = Int((value * 100).rounded())
-        HStack {
+        HStack(spacing: 10) {
+            // Ícone e porcentagem sempre à vista: em 100% a linha era só um bloco com o nome e não
+            // parecia um controle de volume.
+            Image(systemName: percent == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.footnote)
+                .frame(width: 20)
             Text(stem.nome)
                 .font(.body.weight(.medium))
                 .lineLimit(1)
             Spacer(minLength: 8)
-            Text(percent == 0 ? "Desligado" : (percent < 100 ? "\(percent)%" : ""))
+            Text(percent == 0 ? "Desligado" : "\(percent)%")
                 .font(.footnote.monospacedDigit())
         }
         .foregroundStyle(percent > 0 ? .primary : .secondary)

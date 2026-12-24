@@ -191,7 +191,7 @@ final class OfflineManager {
         _ = libraryRevision
         if let duplicateCache { return duplicateCache }
         let regularTracks = libraryTracks.filter { surroundPairByBaseID[$0.id] == nil }
-        let groups = DuplicateFinder.find(tracks: regularTracks, pairs: surroundPairs)
+        let groups = DuplicateFinder.find(tracks: regularTracks + stemsTracks.map(\.item), pairs: surroundPairs)
         duplicateCache = groups
         return groups
     }
@@ -654,6 +654,10 @@ final class OfflineManager {
     func isDownloading(_ item: DriveItem) -> Bool {
         downloadProgressStore.isDownloading(item.id)
     }
+
+    /// Músicas no iPhone: um par 7.1.4 são dois arquivos e uma música só. O mesmo número em todas as
+    /// telas (Armazenamento contava arquivos e "Buscar e apagar", músicas: 973 × 962).
+    var songCount: Int { downloadedTracks.count - surroundPairs.count }
 
     var formattedTotalStorage: String {
         ByteCountFormatter.string(fromByteCount: totalStorageBytes, countStyle: .file)
@@ -1382,6 +1386,21 @@ final class OfflineManager {
 
     func delete(_ requested: DriveItem) {
         delete([requested])
+    }
+
+    /// Apaga cópias (arquivo comum, par 7.1.4 ou stems) soltando antes os players que as usam.
+    func deleteCopies(_ copies: [DuplicateCopy], surround714: Surround714Player, stems: StemsPlayer) {
+        for pair in copies.compactMap(\.pair) { surround714.forget(pair) }
+        let files = copies.flatMap(\.files)
+        for track in StemsLibrary.tracks(from: files) { stems.forget(track) }
+        delete(files)
+    }
+
+    /// As faixas da Biblioteca como cópias: a faixa base de um 7.1.4 vira o par inteiro.
+    func copies(of tracks: [DriveItem]) -> [DuplicateCopy] {
+        tracks.map { track in
+            surroundPairByBaseID[track.id].map { DuplicateFinder.copy(of: $0) } ?? DuplicateFinder.copy(of: track)
+        }
     }
 
     /// Apaga vários de uma vez: a biblioteca é reagrupada e gravada uma vez só

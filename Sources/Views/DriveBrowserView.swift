@@ -415,7 +415,7 @@ private struct DriveFolderView: View {
 
             // Armazenamento
             HStack {
-                Text("\(offline.downloadedTracks.count) faixas · \(offline.albums.count) álbuns")
+                Text("\(Plural.count(offline.songCount, "música", "músicas")) · \(offline.albums.count) álbuns")
                 Spacer()
                 Text("\(offline.formattedTotalStorage) no iPhone")
             }

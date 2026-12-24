@@ -145,6 +145,10 @@ struct NowPlayingView: View {
                 .animation(.snappy, value: player.streamInfo.appSpatialOff)
             },
             notices: {
+                if stageHasEdits && canShowStage && !showStage {
+                    StageEditsNotice(mutedCount: stageMuted.count) { panelRaw = Panel.palco.rawValue }
+                }
+
                 if sleepActive {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Label(sleepLabel(now: context.date), systemImage: "moon.fill")

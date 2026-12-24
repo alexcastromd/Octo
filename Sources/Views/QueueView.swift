@@ -135,6 +135,7 @@ private struct QueueRow: View {
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? accent : .primary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Text(track.displayArtist)
                     .font(.caption)
                     .foregroundStyle(.secondary)

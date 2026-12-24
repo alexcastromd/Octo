@@ -40,6 +40,11 @@ struct LibraryExport: Sendable {
         !track.isLocalImport || track.localRelativePath?.hasPrefix("Drive/") == true
     }
 
+    /// O app sabe que existe no Drive: veio de lá, foi enviada ou foi reconhecida pelo conteúdo.
+    static func isOnDrive(_ track: DriveItem) -> Bool {
+        isFromDrive(track) || track.linkedDriveIDs?.isEmpty == false
+    }
+
     var summary: Summary {
         let fromDrive = tracks.filter(Self.isFromDrive).count
         return Summary(fromDrive: fromDrive, imported: tracks.count - fromDrive, onlyInDrive: onlyInDrive.count)

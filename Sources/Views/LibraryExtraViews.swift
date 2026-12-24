@@ -17,6 +17,7 @@ struct LibraryTrackRow: View {
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Text(subtitle ?? "\(track.displayArtist) • \(track.displayAlbum)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -518,6 +519,11 @@ struct VersionGroupComposerView: View {
 struct LibrarySearchView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
+    @Environment(StemsPlayer.self) private var stemsPlayer
+    private let onOpenStemsPlayer: () -> Void
+    @State private var trackActions = TrackActionState()
+    /// Músicas do Estúdio: não ficam na Biblioteca, mas a busca tem que achar.
+    @State private var stems: [StemsTrack] = []
     @State private var query = ""
     @State private var scope: Scope = .all
     /// Campo de busca ativo (teclado aberto). Não abre sozinho ao entrar na aba: um toque
@@ -527,6 +533,10 @@ struct LibrarySearchView: View {
     @State private var artists: [ArtistGroup] = []
     @State private var versionGroups: [SongVersionGroup] = []
     @State private var songs: [DriveItem] = []
+
+    init(onOpenStemsPlayer: @escaping () -> Void = {}) {
+        self.onOpenStemsPlayer = onOpenStemsPlayer
+    }
 
     enum Scope: String, CaseIterable, Identifiable {
         case all = "Tudo", albums = "Álbuns", artists = "Artistas", songs = "Músicas"
@@ -552,6 +562,7 @@ struct LibrarySearchView: View {
             artists = []
             versionGroups = []
             songs = []
+            stems = []
             return
         }
         albums = (scope == .all || scope == .albums)
@@ -568,6 +579,11 @@ struct LibrarySearchView: View {
                 matches($0.displayTitle) || matches($0.displayArtist) || matches($0.displayAlbum) || matches($0.name)
             }
             : []
+        stems = (scope == .all || scope == .songs)
+            ? offline.stemsTracks.filter {
+                matches($0.title) || matches($0.artist) || matches($0.albumTitle) || matches($0.item.name)
+            }
+            : []
     }
 
     var body: some View {
@@ -575,7 +591,7 @@ struct LibrarySearchView: View {
         let matchedArtists = artists
         let matchedVersionGroups = versionGroups
         let matchedSongs = songs
-        let hasNoResults = matchedAlbums.isEmpty && matchedArtists.isEmpty && matchedVersionGroups.isEmpty && matchedSongs.isEmpty
+        let hasNoResults = matchedAlbums.isEmpty && matchedArtists.isEmpty && matchedVersionGroups.isEmpty && matchedSongs.isEmpty && stems.isEmpty
 
         NavigationStack {
             List {
@@ -617,6 +633,28 @@ struct LibrarySearchView: View {
                             }
                         }
                     }
+                    // Antes das músicas: com muitas, o Estúdio ficaria escondido lá embaixo.
+                    if !stems.isEmpty {
+                        Section("Estúdio") {
+                            ForEach(stems.prefix(scope == .songs ? 100 : 6)) { track in
+                                Button {
+                                    stemsPlayer.play(track, in: stems)
+                                    onOpenStemsPlayer()
+                                } label: {
+                                    StudioTrackRow(
+                                        artworkFilename: track.item.artworkFilename,
+                                        title: track.title,
+                                        artist: track.artist,
+                                        badge: .stems,
+                                        bytes: track.bytes,
+                                        isCurrent: track.isSame(as: stemsPlayer.current)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { StudioTrackMenu(track: track, actions: $trackActions) }
+                            }
+                        }
+                    }
                     if !matchedSongs.isEmpty {
                         Section("Músicas") {
                             ForEach(matchedSongs.prefix(scope == .songs ? 300 : 30)) { track in
@@ -638,13 +676,14 @@ struct LibrarySearchView: View {
                     ContentUnavailableView(
                         "Buscar na biblioteca",
                         systemImage: "magnifyingglass",
-                        description: Text("Álbuns, artistas, músicas e as suas versões.")
+                        description: Text("Álbuns, artistas, músicas, versões e o Estúdio.")
                     )
                 } else if hasNoResults {
                     ContentUnavailableView.search(text: query)
                 }
             }
             .navigationTitle("Buscar")
+            .trackActionSheets($trackActions)
             .searchable(text: $query, isPresented: $searchActive, prompt: "Álbuns, artistas ou músicas")
             .searchScopes($scope) {
                 ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }

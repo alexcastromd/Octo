@@ -54,7 +54,7 @@ enum LibraryCleanup {
     }
 }
 
-/// Código pedido antes de apagar em "Organizar biblioteca". Evita apagar sem querer; não é senha
+/// Código pedido antes de apagar várias músicas de uma vez. Evita apagar sem querer; não é senha
 /// (dá para trocar sem saber o antigo), por isso fica nos ajustes comuns e não no Keychain.
 enum DeleteCode {
     static let storageKey = "library.deleteCode"

@@ -350,6 +350,10 @@ struct Surround714PlayerView: View {
                 }
             },
             notices: {
+                if player.isMixerTouched && panel != .palco {
+                    StageEditsNotice(mutedCount: player.mutedChannels.count) { panelRaw = Panel.palco.rawValue }
+                }
+
                 if player.fellBackFrom3D {
                     Label("O modo 3D falhou na última vez e foi trocado por Sistema.", systemImage: "exclamationmark.triangle")
                         .font(.caption)

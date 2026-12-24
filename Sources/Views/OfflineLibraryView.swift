@@ -917,6 +917,8 @@ struct OfflineLibraryView: View {
                         .font(.body.weight(isCurrent ? .semibold : .regular))
                         .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                         .lineLimit(1)
+                        // A versão fica no fim do nome ("[v12]", "[AoVivo3D]"): corta no meio.
+                        .truncationMode(.middle)
 
                     Text("\(track.displayArtist) • \(track.displayAlbum)")
                         .font(.caption)
@@ -973,6 +975,7 @@ struct AlbumDetailView: View {
     @State private var selection: Set<String> = []
     @State private var batchAction: BatchAction?
     @State private var confirmDelete = false
+    @State private var deleteRequest: DeleteRequest?
     @State private var backdrop = AlbumPageBackdrop()
 
     private enum BatchAction: String, Identifiable {
@@ -1072,6 +1075,7 @@ struct AlbumDetailView: View {
                                     .font(.body.weight(isCurrent ? .semibold : .regular))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
 
                                 if let twin = offline.twinLabel(for: track) {
                                     Label(twin, systemImage: "square.on.square")
@@ -1179,6 +1183,12 @@ struct AlbumDetailView: View {
         }
         .sheet(isPresented: $showAlbumEditor) {
             AlbumEditView(album: liveAlbum)
+        }
+        .deleteWithCode($deleteRequest) {
+            // Pelos ids: a esta altura as faixas já saíram da lista do álbum.
+            trackIDs.subtract(selection)
+            endSelection()
+            if trackIDs.isEmpty { dismiss() }
         }
         .trackActionSheets($trackActions)
     }
@@ -1289,13 +1299,15 @@ struct AlbumDetailView: View {
                 batchAction = .edit
             }
             batchButton("Apagar", icon: "trash", role: .destructive, disabled: empty) {
-                confirmDelete = true
+                // Uma pede só confirmação; várias, o código (a mesma regra em todo o app).
+                if selection.count > 1 {
+                    let chosen = album.tracks.filter { selection.contains($0.id) }
+                    deleteRequest = DeleteRequest(copies: offline.copies(of: chosen))
+                } else {
+                    confirmDelete = true
+                }
             }
-            .confirmDelete(
-                "Apagar \(selection.count) faixa(s) do iPhone?",
-                message: "Os arquivos saem do iPhone. No Drive nada muda.",
-                isPresented: $confirmDelete
-            ) {
+            .confirmDelete("Apagar esta música do iPhone?", isPresented: $confirmDelete) {
                 let chosen = album.tracks.filter { selection.contains($0.id) }
                 offline.delete(chosen)
                 tracksLeft(chosen)
