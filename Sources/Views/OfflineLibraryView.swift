@@ -461,7 +461,7 @@ struct OfflineLibraryView: View {
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16) // alinhado às capas
                     .padding(.top, 24)
                     .padding(.bottom, 10)
 
@@ -670,7 +670,7 @@ struct OfflineLibraryView: View {
                             Text(artist.name)
                                 .font(.body.weight(.semibold))
                                 .lineLimit(1)
-                            Text("\(artist.albums.count) álbum(ns) • \(artist.tracks.count) música(s)")
+                            Text("\(Plural.count(artist.albums.count, "álbum", "álbuns")) • \(Plural.count(artist.tracks.count, "música", "músicas"))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -705,7 +705,7 @@ struct OfflineLibraryView: View {
             return SpatialGroup(
                 id: key,
                 title: first.displayAlbum,
-                subtitle: "\(offline.albumArtist(for: first)) · \(badge) · \(tracks.count) faixa(s)",
+                subtitle: "\(offline.albumArtist(for: first)) · \(badge) · \(Plural.count(tracks.count, "música", "músicas"))",
                 tracks: tracks.sorted(by: Self.trackOrder)
             )
         }
@@ -730,7 +730,7 @@ struct OfflineLibraryView: View {
             return SpatialGroup(
                 id: key,
                 title: artist,
-                subtitle: "\(albums) álbum(ns) · \(tracks.count) faixa(s)",
+                subtitle: "\(Plural.count(albums, "álbum", "álbuns")) · \(Plural.count(tracks.count, "música", "músicas"))",
                 tracks: tracks.sorted(by: Self.trackOrder)
             )
         }
@@ -823,7 +823,7 @@ struct OfflineLibraryView: View {
                     }
                 } header: {
                     HStack {
-                        Text("\(tracks.count) faixa(s) sem artista ou álbum")
+                        Text("\(Plural.count(tracks.count, "música", "músicas")) sem artista ou álbum")
                             .textCase(nil)
                         Spacer()
                         Button(allSelected ? "Desmarcar todas" : "Marcar todas") {
@@ -925,10 +925,7 @@ struct OfflineLibraryView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if let twin = offline.twinLabel(for: track) {
-                        Label(twin, systemImage: "square.on.square")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color.accentColor)
-                            .lineLimit(1)
+                        TwinLabelText(track: track, text: twin)
                     }
                 }
 
@@ -953,6 +950,31 @@ struct OfflineLibraryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// O que diferencia esta faixa de outra com as mesmas tags. Ícone junto do texto: o `Label` dentro de
+/// lista reserva a coluna larga dos ícones e empurrava também a linha divisória.
+private struct TwinLabelText: View {
+    let track: DriveItem
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "square.on.square")
+                .imageScale(.small)
+            Text(shown)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    /// Os canais já estão no selo ao lado: "M4A · 7.1" vira "M4A".
+    private var shown: String {
+        guard let badge = track.channelBadge, text.hasPrefix("\(track.formatBadge) · \(badge)") else { return text }
+        return track.formatBadge + text.dropFirst("\(track.formatBadge) · \(badge)".count)
     }
 }
 
@@ -1078,10 +1100,7 @@ struct AlbumDetailView: View {
                                     .truncationMode(.middle)
 
                                 if let twin = offline.twinLabel(for: track) {
-                                    Label(twin, systemImage: "square.on.square")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                    TwinLabelText(track: track, text: twin)
                                 }
                             }
 
@@ -1273,7 +1292,7 @@ struct AlbumDetailView: View {
                 confirmRemoveFromAlbum = true
             }
             .confirmationDialog(
-                "Tirar \(selection.count) faixa(s) do álbum?",
+                "Tirar \(Plural.count(selection.count, "música", "músicas")) do álbum?",
                 isPresented: $confirmRemoveFromAlbum,
                 titleVisibility: .visible
             ) {
@@ -1427,10 +1446,7 @@ struct ArtistDetailView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 if let twin = offline.twinLabel(for: track) {
-                                    Label(twin, systemImage: "square.on.square")
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(Color.accentColor)
-                                        .lineLimit(1)
+                                    TwinLabelText(track: track, text: twin)
                                 }
                             }
                             Spacer()
@@ -1503,7 +1519,7 @@ struct WiFiUploadSheet: View {
                             .padding(.top, 4)
 
                             if wifiServer.uploadedCount > 0 {
-                                Text("Recebidos agora: \(wifiServer.uploadedCount) arquivo(s)")
+                                Text("Recebidos agora: \(Plural.count(wifiServer.uploadedCount, "arquivo", "arquivos"))")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(Color.accentColor)
                             }
@@ -1547,7 +1563,7 @@ struct WiFiUploadSheet: View {
                     Text("Via Cabo USB (Finder / Arquivos)")
                 }
             }
-            .navigationTitle("Adicionar pelo Computador")
+            .navigationTitle("Enviar do computador")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 if !wifiServer.isRunning {

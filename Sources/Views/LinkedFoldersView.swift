@@ -25,7 +25,7 @@ struct LinkedFoldersSection: View {
                                 .font(.body.weight(.medium))
                                 .lineLimit(1)
                             if let n = newCounts[folder.id], n > 0 {
-                                Text("\(n) faixa(s) nova(s)")
+                                Text(Plural.count(n, "música nova", "músicas novas"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(Color.accentColor)
                             } else if newCounts[folder.id] != nil {
@@ -51,7 +51,14 @@ struct LinkedFoldersSection: View {
             Button {
                 showPicker = true
             } label: {
-                Label("Vincular pasta do iCloud Drive…", systemImage: "folder.badge.plus")
+                // Mesma coluna de ícones das pastas acima.
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.title3)
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 36)
+                    Text("Vincular pasta do iCloud Drive…")
+                }
             }
             .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result {
@@ -118,7 +125,7 @@ struct LinkedFolderBrowserView: View {
                     Button {
                         Task { await importNow(newFiles) }
                     } label: {
-                        Label("Importar \(newFiles.count) faixa(s) nova(s)", systemImage: "square.and.arrow.down.on.square")
+                        Label("Importar \(Plural.count(newFiles.count, "música nova", "músicas novas"))", systemImage: "square.and.arrow.down.on.square")
                             .font(.body.weight(.semibold))
                     }
                 } footer: {

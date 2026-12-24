@@ -147,8 +147,8 @@ struct LibraryCleanupView: View {
                         .lineLimit(1)
                     // O nome do arquivo separa cópias com o mesmo título ("Música (1).flac").
                     Text(copy.main.name)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }

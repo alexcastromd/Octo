@@ -55,7 +55,7 @@ struct QueueView: View {
                         Text("A seguir")
                         Spacer()
                         if !player.upNext.isEmpty {
-                            Text("\(player.upNext.count) faixa(s)")
+                            Text(Plural.count(player.upNext.count, "música", "músicas"))
                                 .textCase(nil)
                         }
                     }

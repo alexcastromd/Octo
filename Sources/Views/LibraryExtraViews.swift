@@ -641,14 +641,7 @@ struct LibrarySearchView: View {
                                     stemsPlayer.play(track, in: stems)
                                     onOpenStemsPlayer()
                                 } label: {
-                                    StudioTrackRow(
-                                        artworkFilename: track.item.artworkFilename,
-                                        title: track.title,
-                                        artist: track.artist,
-                                        badge: .stems,
-                                        bytes: track.bytes,
-                                        isCurrent: track.isSame(as: stemsPlayer.current)
-                                    )
+                                    StudioTrackRow(track: track)
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu { StudioTrackMenu(track: track, actions: $trackActions) }

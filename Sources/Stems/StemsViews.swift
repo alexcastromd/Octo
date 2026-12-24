@@ -101,7 +101,7 @@ struct StemsPlayerView: View {
 
     private var stemsDetail: String {
         // Com algo desligado ou com volume alterado, avisa também com a Capa aberta.
-        if player.isReady && player.hasEdits { return "Editada" }
+        if player.isReady && player.hasEdits { return "Mix alterado" }
         let count = player.manifest?.grupos.count ?? 0
         return count > 0 ? "\(count) grupos" : ""
     }
@@ -228,7 +228,7 @@ private struct StemsGroupRow: View {
         case "Voz principal": return "music.mic"
         case "Backing vocals": return "person.2"
         case "Bateria": return "metronome"
-        case "Percussão": return "sparkles"
+        case "Percussão": return "hands.clap"
         case "Baixo": return "waveform"
         case "Guitarras": return "guitars"
         case "Teclados e synth": return "pianokeys"

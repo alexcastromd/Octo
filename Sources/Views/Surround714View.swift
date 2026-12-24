@@ -154,9 +154,12 @@ struct Surround714View: View {
                                 stemsButton(track, in: list)
                             }
                         } header: {
-                            Text("Stems · \(list.count) faixa(s)")
+                            Text(Plural.count(list.count, "música", "músicas"))
+                                .textCase(nil)
                         }
                     }
+                    // O mesmo fundo da visualização por álbuns (e da Biblioteca).
+                    .listStyle(.plain)
                 }
             }
             .navigationTitle("Estúdio")
@@ -220,14 +223,7 @@ struct Surround714View: View {
         Button {
             playStems(track, list)
         } label: {
-            StudioTrackRow(
-                artworkFilename: track.item.artworkFilename,
-                title: track.title,
-                artist: track.artist,
-                badge: .stems,
-                bytes: track.bytes,
-                isCurrent: track.isSame(as: stemsPlayer.current)
-            )
+            StudioTrackRow(track: track)
         }
         .buttonStyle(.plain)
         .confirmDelete("Apagar “\(track.title)” do iPhone?", isPresented: $pendingStemsDelete.isRow(track)) {

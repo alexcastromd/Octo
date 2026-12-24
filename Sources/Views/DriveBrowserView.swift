@@ -92,7 +92,7 @@ private struct DriveFolderView: View {
                 NavigationLink {
                     DriveSongsView(roots: pinnedFolders)
                 } label: {
-                    driveLinkLabel("Músicas do Drive", systemImage: "music.note.list")
+                    driveLinkLabel("Todas as músicas do Drive", systemImage: "music.note.list")
                 }
                 ForEach(pinnedFolders) { folder in
                     Button { open(pinned: folder) } label: {
@@ -290,18 +290,25 @@ private struct DriveFolderView: View {
                     if auth.isAuthenticating {
                         ProgressView()
                     } else if auth.isSignedIn {
-                        Button {
-                            // Abre o seletor de contas; se cancelar, a sessão atual continua.
-                            Task {
-                                await auth.signIn()
-                                if auth.isSignedIn { await loadCurrentFolder() }
+                        // Trocar de conta é raro: num menu, para não ser o botão mais chamativo da tela.
+                        Menu {
+                            Button {
+                                // Abre o seletor de contas; se cancelar, a sessão atual continua.
+                                Task {
+                                    await auth.signIn()
+                                    if auth.isSignedIn { await loadCurrentFolder() }
+                                }
+                            } label: {
+                                Label("Trocar conta", systemImage: "person.crop.circle")
                             }
                         } label: {
-                            Text("Trocar conta")
-                                .font(.subheadline.weight(.semibold))
+                            Image(systemName: "ellipsis")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
+                        .accessibilityLabel("Opções da conta Google")
                     } else if !auth.clientId.isEmpty {
                         Button {
                             Task { await auth.signIn() }
@@ -336,9 +343,9 @@ private struct DriveFolderView: View {
                         .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Enviar pelo navegador")
+                        Text("Enviar do computador")
                             .font(.headline)
-                        Text(wifiServer.isRunning ? "Abra no computador, na mesma rede Wi-Fi" : "Receba músicas do computador pelo Wi-Fi")
+                        Text(wifiServer.isRunning ? "Abra no computador, na mesma rede Wi-Fi" : "Pelo navegador, na mesma rede Wi-Fi")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -398,7 +405,7 @@ private struct DriveFolderView: View {
                     }
 
                     if wifiServer.uploadedCount > 0 {
-                        Text("Recebidos agora: \(wifiServer.uploadedCount) arquivo(s)")
+                        Text("Recebidos agora: \(Plural.count(wifiServer.uploadedCount, "arquivo", "arquivos"))")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Color.accentColor)
                     }
@@ -421,7 +428,7 @@ private struct DriveFolderView: View {
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -435,7 +442,7 @@ private struct DriveFolderView: View {
         List {
             if isAtRoot && searchText.isEmpty {
                 sourcesHeader
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
 

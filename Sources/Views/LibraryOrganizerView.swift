@@ -142,8 +142,8 @@ struct LibraryOrganizerView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Text(copy.location)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }

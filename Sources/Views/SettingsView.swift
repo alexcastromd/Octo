@@ -30,30 +30,28 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: $softPlayerBackground) {
-                    SettingsRow(title: "Fundo do player mais leve", icon: "circle.lefthalf.filled", color: .purple)
+                    SettingsRow(title: "Fundo do player mais leve", icon: "circle.lefthalf.filled", color: .purple,
+                                detail: "Cores da capa com menos preto por cima.")
                 }
-            } footer: {
-                Text("Mantém as cores da capa desfocada, com menos preto por cima.")
-            }
-
-            Section {
                 Toggle(isOn: $edgeCover) {
-                    SettingsRow(title: "Capa do álbum até a borda", icon: "photo.fill", color: .blue)
+                    SettingsRow(title: "Capa do álbum até a borda", icon: "photo.fill", color: .blue,
+                                detail: "Ocupa a largura da tela, e a cor dela cobre a página do álbum.")
                 }
-            } footer: {
-                Text("A capa ocupa a largura da tela e a cor dela cobre a página do álbum. Desligado, a lista de músicas fica com fundo branco (preto no modo escuro).")
             }
 
             // MARK: Som
             Section {
                 Toggle(isOn: $player.gaplessEnabled) {
-                    SettingsRow(title: "Sem pausa entre faixas", icon: "arrow.right.to.line", color: .indigo)
+                    SettingsRow(title: "Sem pausa entre faixas", icon: "arrow.right.to.line", color: .indigo,
+                                detail: "Emenda a próxima música sem silêncio. Só no iPhone e com o mixer sem edição.")
                 }
                 Toggle(isOn: $player.keepMixerBetweenTracks) {
-                    SettingsRow(title: "Manter mixer entre faixas", icon: "slider.vertical.3", color: .orange)
+                    SettingsRow(title: "Manter mixer entre faixas", icon: "slider.vertical.3", color: .orange,
+                                detail: "Canais mudos e volumes continuam na próxima música.")
                 }
                 Toggle(isOn: $player.soloMakeupEnabled) {
-                    SettingsRow(title: "Compensar canal isolado", icon: "speaker.wave.3.fill", color: .red)
+                    SettingsRow(title: "Compensar canal isolado", icon: "speaker.wave.3.fill", color: .red,
+                                detail: "Aumenta 6 dB quando só um canal toca, sem distorcer.")
                 }
                 NavigationLink {
                     AudioDiagnosticsView()
@@ -67,14 +65,13 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Som")
-            } footer: {
-                Text("Sem pausa: a próxima música emenda direto, sem silêncio (álbuns ao vivo, discos contínuos). Vale para músicas no iPhone, com o mixer sem edição.\n\nCanal isolado: quando só um canal fica tocando, aumenta 6 dB com limitador suave para não distorcer.")
             }
 
             // MARK: Biblioteca
             Section {
                 Toggle(isOn: $offline.separateAtmos) {
-                    SettingsRow(title: "Separar Atmos em outro álbum", icon: "square.split.2x1.fill", color: .indigo)
+                    SettingsRow(title: "Separar álbuns Atmos", icon: "square.split.2x1.fill", color: .indigo,
+                                detail: "Álbum com Atmos e outros formatos aparece como dois. Para mudar só um, use o menu … dele.")
                 }
                 Toggle(isOn: $showFileNames) {
                     SettingsRow(title: "Mostrar nome dos arquivos", icon: "doc.text.fill", color: .gray)
@@ -106,8 +103,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Biblioteca")
-            } footer: {
-                Text("Separar Atmos: um álbum com faixas Atmos e de outros formatos (7.1, 5.1, estéreo) aparece como dois. Para mudar só um álbum, use o menu … dele; essa escolha vale mais que a daqui.")
             }
 
             // MARK: Fontes

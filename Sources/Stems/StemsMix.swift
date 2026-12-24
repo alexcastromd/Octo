@@ -130,7 +130,7 @@ struct StemsMix: Codable, Equatable {
     var shortSummary: String? {
         if let solo { return "Só \(Self.shortName(solo))" }
         if muted.count == 1, let group = muted.first { return "Sem \(Self.shortName(group))" }
-        return isEmpty ? nil : "Editada"
+        return isEmpty ? nil : "Mix alterado"
     }
 
     private static func shortName(_ group: String) -> String {

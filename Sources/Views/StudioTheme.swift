@@ -118,7 +118,12 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
 
                             Spacer()
 
-                            StudioBadge(style: badge)
+                            // "Stems" já está no cabeçalho; repetido em cada linha não dizia nada.
+                            if let duration = itemDuration(item), duration.isFinite, duration > 0 {
+                                Text(DurationFormatter.rounded(duration))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
@@ -162,33 +167,36 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
     }
 }
 
-/// Linha de faixa compartilhada nas listas "Músicas" e "Faixas" do Estúdio (7.1.4 e stems).
+/// Linha de uma música do Estúdio (lista "Faixas" e Buscar): artista, duração e o que mudou na mistura.
 struct StudioTrackRow: View {
-    let artworkFilename: String?
-    let title: String
-    let artist: String
-    let badge: StudioBadge.Style
-    let bytes: Int64
-    let isCurrent: Bool
+    @Environment(StemsPlayer.self) private var player
+    let track: StemsTrack
 
     var body: some View {
+        let isCurrent = track.isSame(as: player.current)
+        // A que está aberta vem do player, que avisa a tela quando muda; as outras, do que foi salvo.
+        let mix = isCurrent && player.manifest != nil ? player.mix : StemsMixStore.load(for: track.id)
+        let details = [
+            track.artist,
+            track.duration.flatMap { $0.isFinite && $0 > 0 ? DurationFormatter.rounded($0) : nil } ?? "",
+            mix.shortSummary ?? ""
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
         HStack(spacing: 12) {
-            ArtworkView(filename: artworkFilename, size: .thumb, cornerRadius: 8)
+            ArtworkView(filename: track.item.artworkFilename, size: .thumb, cornerRadius: 8)
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+                Text(track.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    if !artist.isEmpty { Text(artist).lineLimit(1) }
-                    Text(badge.text).fontWeight(.semibold)
-                    if bytes > 0 {
-                        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-                    }
+                    .truncationMode(.middle)
+                if !details.isEmpty {
+                    Text(details)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }

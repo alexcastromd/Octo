@@ -75,8 +75,18 @@ struct TrackDetailsView: View {
                 } else if tags.isEmpty {
                     Text("Nenhuma tag gravada no arquivo.").foregroundStyle(.secondary)
                 } else {
-                    ForEach(Array(tags.enumerated()), id: \.offset) { _, row in
+                    let known = tags.compactMap { tag in FileTagNames.name(for: tag.0).map { ($0, tag.1) } }
+                    let others = tags.filter { FileTagNames.name(for: $0.0) == nil }
+                    ForEach(Array(known.enumerated()), id: \.offset) { _, row in
                         DetailLine(row.0, row.1, copyable: true)
+                    }
+                    if !others.isEmpty {
+                        DisclosureGroup("Avançado (\(others.count))") {
+                            ForEach(Array(others.enumerated()), id: \.offset) { _, row in
+                                DetailLine(row.0, row.1, copyable: true)
+                            }
+                        }
+                        .font(.subheadline)
                     }
                 }
             } header: {
@@ -150,9 +160,9 @@ struct TrackDetailsView: View {
             } else if let n = try? await item.load(.numberValue) {
                 value = n.stringValue
             } else if let d = try? await item.load(.dataValue) {
-                value = key.lowercased().contains("artwork") || key.contains("covr")
+                value = FileTagNames.number(in: d, key: key) ?? (key.lowercased().contains("artwork") || key.contains("covr")
                     ? "Imagem (\(ByteCountFormatter.string(fromByteCount: Int64(d.count), countStyle: .file)))"
-                    : "\(d.count) bytes"
+                    : "\(d.count) bytes")
             }
             rows.append((key, value.isEmpty ? "—" : value))
         }
@@ -185,8 +195,13 @@ struct DetailLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
                 .foregroundStyle(.secondary)
+                .layoutPriority(1)
             Spacer(minLength: 8)
+            // Quebra em mais linhas: esta tela existe para ver o valor inteiro. O limite é só para tags
+            // enormes (a dos stems guarda a lista de instrumentos).
             Text(edited ? "✎ \(value)" : value)
+                .lineLimit(6)
+                .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
         }
@@ -217,5 +232,31 @@ struct TrackDetailsSheet: View {
                     }
                 }
         }
+    }
+}
+
+/// Nomes em português das tags gravadas no arquivo (MP4, ID3 pelo nome comum da Apple, e FLAC).
+enum FileTagNames {
+    private static let names: [String: String] = [
+        "title": "Título", "artist": "Artista", "albumname": "Álbum", "album": "Álbum",
+        "albumartist": "Artista do álbum", "album artist": "Artista do álbum", "itsk/aart": "Artista do álbum",
+        "itsk/trkn": "Faixa", "tracknumber": "Faixa", "itsk/disk": "Disco", "discnumber": "Disco",
+        "itsk/%a9gen": "Gênero", "genre": "Gênero", "type": "Gênero",
+        "itsk/%a9day": "Data", "date": "Data", "creationdate": "Data",
+        "artwork": "Capa", "software": "Gerado por", "encoder": "Gerado por",
+        "creator": "Compositor", "composer": "Compositor", "itsk/%a9wrt": "Compositor",
+        "comment": "Comentário", "itsk/%a9cmt": "Comentário"
+    ]
+
+    static func name(for key: String) -> String? { names[key.lowercased()] }
+
+    /// Faixa e disco no MP4 são bytes: dois vazios, o número e o total (dois bytes cada).
+    static func number(in data: Data, key: String) -> String? {
+        guard ["itsk/trkn", "itsk/disk"].contains(key.lowercased()), data.count >= 6 else { return nil }
+        let bytes = [UInt8](data)
+        let number = Int(bytes[2]) << 8 | Int(bytes[3])
+        let total = Int(bytes[4]) << 8 | Int(bytes[5])
+        guard number > 0 else { return nil }
+        return total > 0 ? "\(number) de \(total)" : "\(number)"
     }
 }

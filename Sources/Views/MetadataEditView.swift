@@ -549,7 +549,7 @@ private struct EditorScaffold<Content: View>: View {
                             dismiss()
                         }
                         .fontWeight(.semibold)
-                        .disabled(saveDisabled)
+                        .disabled(saveDisabled || !hasUnsavedChanges)
                     }
                 }
                 .confirmationDialog(

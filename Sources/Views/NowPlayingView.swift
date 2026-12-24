@@ -637,7 +637,7 @@ struct AudioSignalInspectorSheet: View {
             return "Volume, mudo e solo dos \(player.channelLabels.count) canais"
         }
         var parts: [String] = []
-        if muted > 0 { parts.append("\(muted) mudo(s)") }
+        if muted > 0 { parts.append(Plural.count(muted, "mudo", "mudos")) }
         if changed > 0 { parts.append("\(changed) com volume ajustado") }
         return parts.joined(separator: " · ")
     }
