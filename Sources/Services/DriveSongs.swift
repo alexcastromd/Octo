@@ -24,6 +24,37 @@ enum DriveSongFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Ordem das listas do Drive (a mesma escolha vale para as pastas e para "Músicas do Drive").
+enum DriveSort: String, CaseIterable, Identifiable {
+    case name, recent
+
+    static let storageKey = "drive.sort"
+    var id: String { rawValue }
+    var label: String { self == .name ? "Nome" : "Adicionados recentemente" }
+    var symbol: String { self == .name ? "textformat" : "clock" }
+
+    /// Pastas primeiro. `latest` dá a data da música mais nova dentro de cada pasta, se já contada: a
+    /// pasta antiga que recebeu música hoje também sobe.
+    func sorted(_ items: [DriveItem], latest: [String: Date] = [:]) -> [DriveItem] {
+        items.sorted { a, b in
+            if a.isFolder != b.isFolder { return a.isFolder }
+            if self == .recent {
+                let da = Self.date(a, latest), db = Self.date(b, latest)
+                if da != db { return da > db }
+            }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+
+    private static func date(_ item: DriveItem, _ latest: [String: Date]) -> Date {
+        max(item.driveCreatedAt ?? .distantPast, latest[item.id] ?? .distantPast)
+    }
+
+    static func latest(of tracks: [DriveItem]) -> Date {
+        tracks.compactMap(\.driveCreatedAt).max() ?? .distantPast
+    }
+}
+
 /// Lista da tela "Músicas do Drive": tudo o que há nas pastas fixadas, subpastas incluídas.
 /// Só nas fixadas porque o Drive inteiro traria áudios que não são música.
 enum DriveSongs {
@@ -53,18 +84,34 @@ enum DriveSongs {
         name.range(of: StemsLibrary.tag, options: .caseInsensitive) != nil
     }
 
-    /// `list` devolve o conteúdo de uma pasta. Uma falha interrompe tudo: uma lista
-    /// incompleta faria parecer que não falta baixar nada. A exceção é a pasta que não existe
-    /// mais: uma só, fixada, deixava a tela inteira sem atualizar.
+    /// Uma pasta por pedido (ver a versão em lotes).
     static func collect(
         from roots: [BreadcrumbFolder],
         list: @escaping @Sendable (BreadcrumbFolder) async throws -> [DriveItem]
+    ) async throws -> Found {
+        try await collect(from: roots, batchSize: 1, onProgress: { _, _ in }, list: { batch in
+            var result: [String: [DriveItem]] = [:]
+            for folder in batch { result[folder.id] = try await list(folder) }
+            return result
+        })
+    }
+
+    /// `list` devolve o conteúdo de várias pastas num pedido só: com centenas de pastas, uma por pedido
+    /// levava minutos. `onProgress` recebe o que já foi achado e quantas pastas foram vistas.
+    /// Uma falha interrompe tudo: uma lista incompleta faria parecer que não falta baixar nada. A exceção
+    /// é a pasta que não existe mais: uma só, fixada, deixava a tela inteira sem atualizar.
+    static func collect(
+        from roots: [BreadcrumbFolder],
+        batchSize: Int,
+        onProgress: @escaping @Sendable (Found, Int) async -> Void,
+        list: @escaping @Sendable ([BreadcrumbFolder]) async throws -> [String: [DriveItem]]
     ) async throws -> Found {
         var missing: [BreadcrumbFolder] = []
         // Uma pasta fixada dentro de outra, ou um atalho em círculo, só é aberta uma vez.
         var seenFolders = Set<String>()
         var seenTracks = Set<String>()
         var found: [(visit: Visit, tracks: [DriveItem])] = []
+        var visited = 0
         var level = roots.enumerated().compactMap { index, folder in
             seenFolders.insert(folder.id).inserted ? Visit(folder: folder, path: [folder.name], root: index) : nil
         }
@@ -72,26 +119,24 @@ enum DriveSongs {
         while !level.isEmpty {
             var next: [Visit] = []
             // Poucos pedidos por vez, para o Drive não recusar por excesso.
-            for start in stride(from: 0, to: level.count, by: 6) {
+            let parallel = 4
+            for start in stride(from: 0, to: level.count, by: batchSize * parallel) {
                 try Task.checkCancellation()
-                let batch = Array(level[start..<min(start + 6, level.count)])
-                let results = try await withThrowingTaskGroup(of: (Int, [DriveItem]?).self) { group in
-                    for (index, visit) in batch.enumerated() {
-                        let folder = visit.folder
-                        group.addTask {
-                            do {
-                                return (index, try await list(folder))
-                            } catch where isMissingFolder(error) {
-                                return (index, nil)
-                            }
-                        }
-                    }
-                    var lists = [[DriveItem]?](repeating: nil, count: batch.count)
-                    for try await (index, items) in group { lists[index] = items }
-                    return lists
+                let group = Array(level[start..<min(start + batchSize * parallel, level.count)])
+                let batches = stride(from: 0, to: group.count, by: batchSize).map {
+                    group[$0..<min($0 + batchSize, group.count)].map(\.folder)
                 }
-                for (visit, result) in zip(batch, results) {
-                    guard let items = result else {
+                let listed = try await withThrowingTaskGroup(of: [String: [DriveItem]].self) { tasks in
+                    for batch in batches {
+                        tasks.addTask { try await listBatch(batch, list: list) }
+                    }
+                    var all: [String: [DriveItem]] = [:]
+                    for try await part in tasks { all.merge(part) { a, _ in a } }
+                    return all
+                }
+                for visit in group {
+                    visited += 1
+                    guard let items = listed[visit.folder.id] else {
                         missing.append(visit.folder)
                         continue
                     }
@@ -111,11 +156,37 @@ enum DriveSongs {
                     }
                     if !tracks.isEmpty { found.append((visit, tracks)) }
                 }
+                await onProgress(Found(folders: titled(found), missingFolders: missing), visited)
             }
             level = next
         }
+        return Found(folders: titled(found), missingFolders: missing)
+    }
 
-        let folders = found
+    /// Conteúdo de um lote. O Drive recusa o lote inteiro se uma das pastas não existe mais: aí pede uma
+    /// por uma, e a que falta fica de fora do resultado.
+    private static func listBatch(
+        _ batch: [BreadcrumbFolder],
+        list: @Sendable ([BreadcrumbFolder]) async throws -> [String: [DriveItem]]
+    ) async throws -> [String: [DriveItem]] {
+        do {
+            return try await list(batch)
+        } catch where isMissingFolder(error) {
+            guard batch.count > 1 else { return [:] }
+            var result: [String: [DriveItem]] = [:]
+            for folder in batch {
+                do {
+                    result.merge(try await list([folder])) { a, _ in a }
+                } catch where isMissingFolder(error) {
+                    continue
+                }
+            }
+            return result
+        }
+    }
+
+    private static func titled(_ found: [(visit: Visit, tracks: [DriveItem])]) -> [DriveSongFolder] {
+        found
             .sorted { a, b in
                 if a.visit.root != b.visit.root { return a.visit.root < b.visit.root }
                 let left = a.visit.path.joined(separator: " / "), right = b.visit.path.joined(separator: " / ")
@@ -126,7 +197,6 @@ enum DriveSongs {
                 let names = visit.path.count > 1 ? Array(visit.path.dropFirst()) : visit.path
                 return DriveSongFolder(id: visit.folder.id, title: names.suffix(2).joined(separator: " / "), tracks: tracks)
             }
-        return Found(folders: folders, missingFolders: missing)
     }
 
     /// Músicas de cada subpasta, com tudo o que há dentro dela (id da subpasta → faixas), para

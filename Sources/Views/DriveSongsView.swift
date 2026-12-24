@@ -8,13 +8,13 @@ struct DriveSongsView: View {
 
     let roots: [BreadcrumbFolder]
 
-    @State private var folders: [DriveSongFolder] = []
     @State private var filter = DriveSongFilter.all
-    @State private var isLoading = false
-    @State private var hasLoaded = false
-    @State private var errorMessage: String?
-    /// Pastas fixadas (ou dentro delas) que não existem mais no Drive.
-    @State private var missingFolders: [BreadcrumbFolder] = []
+    @AppStorage(DriveSort.storageKey) private var sort = DriveSort.name
+
+    /// A procura vive fora da tela: continua ao sair daqui.
+    private let loader = DriveSongsLoader.shared
+    private var folders: [DriveSongFolder] { loader.folders }
+    private var isLoading: Bool { loader.isLoading }
 
     var body: some View {
         let visible = visibleFolders
@@ -30,7 +30,19 @@ struct DriveSongsView: View {
                 .listRowSeparator(.hidden)
             }
 
-            if let errorMessage {
+            if isLoading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(loader.visitedFolders == 0
+                        ? "Procurando músicas…"
+                        : "Procurando músicas… \(Plural.count(loader.visitedFolders, "pasta vista", "pastas vistas"))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color.clear)
+            }
+
+            if let errorMessage = loader.errorMessage {
                 DriveErrorSection(message: errorMessage) { await load() }
             }
             if let downloadError = offline.errorMessage {
@@ -41,10 +53,10 @@ struct DriveSongsView: View {
                 }
             }
 
-            if !missingFolders.isEmpty {
+            if !loader.missingFolders.isEmpty {
                 Section {
                     Label(
-                        "Não encontrei no Drive: \(missingFolders.map(\.name).joined(separator: ", ")). Se você fixou, pode desafixar em Fontes.",
+                        "Não encontrei no Drive: \(loader.missingFolders.map(\.name).joined(separator: ", ")). Se você fixou, pode desafixar em Fontes.",
                         systemImage: "folder.badge.questionmark"
                     )
                     .font(.footnote)
@@ -78,21 +90,21 @@ struct DriveSongsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Músicas do Drive")
         .toolbar {
-            // Com a lista guardada na tela, só este sinal mostra que ela está sendo conferida.
-            if isLoading && !folders.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) { ProgressView() }
+            if !folders.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) { DriveSortMenu(sort: $sort) }
             }
         }
         .refreshable { await load() }
-        .task {
-            guard !hasLoaded else { return }
-            if folders.isEmpty { folders = DriveSongsCache.load(for: roots) ?? [] }
-            await load()
-        }
+        .onAppear { loader.open(roots, auth: auth, offline: offline) }
     }
 
     private var visibleFolders: [(folder: DriveSongFolder, tracks: [DriveItem], downloaded: Int)] {
-        folders.compactMap { folder in
+        // Mais recentes: a pasta com a música mais nova primeiro, e dentro dela as mais novas no topo.
+        let ordered = sort == .name ? folders : folders
+            .map { (folder: $0, latest: DriveSort.latest(of: $0.tracks)) }
+            .sorted { $0.latest > $1.latest }
+            .map { DriveSongFolder(id: $0.folder.id, title: $0.folder.title, tracks: sort.sorted($0.folder.tracks)) }
+        return ordered.compactMap { folder in
             var tracks: [DriveItem] = []
             var downloaded = 0
             for track in folder.tracks {
@@ -117,40 +129,31 @@ struct DriveSongsView: View {
                 filter == .missing ? "Tudo baixado" : "Nenhuma música no iPhone",
                 systemImage: filter == .missing ? "checkmark.circle" : "arrow.down.circle"
             )
-        } else if hasLoaded {
+        } else if loader.hasLoaded {
             ContentUnavailableView(
                 "Nenhuma música encontrada",
                 systemImage: "music.note.list",
                 description: Text("As pastas fixadas não têm áudio.")
             )
-        } else if errorMessage == nil {
-            ProgressView("Procurando músicas…")
-                .frame(maxWidth: .infinity)
         }
     }
 
     private func load() async {
-        guard !roots.isEmpty, !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
-        errorMessage = nil
-        do {
-            // Renova a sessão uma vez só, antes dos pedidos em paralelo.
-            _ = try await auth.validAccessToken()
-            let drive = GoogleDriveService(auth: auth)
-            let found = try await DriveSongs.collect(from: roots) { folder in
-                try await drive.listItems(inFolderId: folder.id, folderName: folder.name)
+        await loader.refresh(roots, auth: auth, offline: offline)
+    }
+}
+
+/// Ordem das listas do Drive, na barra de cima.
+struct DriveSortMenu: View {
+    @Binding var sort: DriveSort
+
+    var body: some View {
+        Menu {
+            Picker("Ordenar por", selection: $sort) {
+                ForEach(DriveSort.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
             }
-            folders = found.folders
-            missingFolders = found.missingFolders
-            hasLoaded = true
-            DriveSongsCache.save(found.folders, for: roots)
-            await offline.linkDriveCopies(found.folders.flatMap(\.tracks))
-        } catch {
-            // Sair da tela no meio da procura não é erro para mostrar.
-            if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {
-                errorMessage = error.localizedDescription
-            }
+        } label: {
+            Label("Ordenar", systemImage: "arrow.up.arrow.down")
         }
     }
 }

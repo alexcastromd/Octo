@@ -93,7 +93,7 @@ struct GoogleDriveService {
         var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         components.queryItems = [
             URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,size,md5Checksum,parents,shortcutDetails(targetId,targetMimeType))"),
+            URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,parents,shortcutDetails(targetId,targetMimeType))"),
             URLQueryItem(name: "orderBy", value: "folder,name"),
             // 1000 é o máximo do Drive v3: pastas grandes vêm em bem menos pedidos.
             // O filtro de áudio continua aqui no app (filtrar no Drive perderia os atalhos).
@@ -122,7 +122,15 @@ struct GoogleDriveService {
     private func fetch(_ request: URLRequest, failure: String = "Não foi possível abrir a pasta") async throws -> Data {
         var attempt = 0
         while true {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let data: Data, response: URLResponse
+            do {
+                (data, response) = try await URLSession.shared.data(for: request)
+            } catch let error as URLError where attempt < 2 && [.timedOut, .networkConnectionLost].contains(error.code) {
+                // Queda rápida da rede no meio de muitos pedidos: tenta de novo em vez de perder tudo.
+                attempt += 1
+                try await Task.sleep(for: .seconds(attempt))
+                continue
+            }
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             if (200..<300).contains(code) { return data }
             let isRateLimit = code == 429
@@ -207,6 +215,7 @@ private struct DriveFileDTO: Decodable {
     let mimeType: String
     let size: String?
     let md5Checksum: String?
+    let createdTime: String?
     let parents: [String]?
     let shortcutDetails: ShortcutDetails?
 
@@ -223,7 +232,8 @@ private struct DriveFileDTO: Decodable {
             mimeType: shortcutDetails?.targetMimeType ?? mimeType,
             size: size.flatMap { Int64($0) },
             folderName: folderName,
-            contentMD5: md5Checksum
+            contentMD5: md5Checksum,
+            driveCreatedAt: DriveFileDetails.date(createdTime)
         )
     }
 }

@@ -62,6 +62,8 @@ struct DriveItem: Identifiable, Codable, Hashable {
     var contentMD5: String? = nil
     /// Arquivos do Drive com o mesmo conteúdo desta faixa, que entrou por outro caminho.
     var linkedDriveIDs: [String]? = nil
+    /// Quando o arquivo (ou a pasta) entrou no Google Drive. Só nas listas do Drive.
+    var driveCreatedAt: Date? = nil
 
     /// Reaplica as edições do usuário sobre os campos lidos do arquivo.
     mutating func applyUserEdits() {

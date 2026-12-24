@@ -47,6 +47,7 @@ private struct DriveFolderView: View {
     @State private var subfolderSongs: [String: [DriveItem]]?
     /// Pasta cujas informações estão abertas.
     @State private var folderInfo: DriveItem?
+    @AppStorage(DriveSort.storageKey) private var sort = DriveSort.name
     @AppStorage("pinnedDriveFolders") private var pinnedData = Data()
     @State private var pinnedFolders: [BreadcrumbFolder] = Self.decodePinnedFolders(
         UserDefaults.standard.data(forKey: "pinnedDriveFolders") ?? Data()
@@ -57,8 +58,9 @@ private struct DriveFolderView: View {
     }
 
     private func setItems(_ newItems: [DriveItem]) {
-        items = newItems
-        audioItems = newItems.filter { !$0.isFolder }
+        let latest = (subfolderSongs ?? [:]).mapValues { DriveSort.latest(of: $0) }
+        items = sort.sorted(newItems, latest: latest)
+        audioItems = items.filter { !$0.isFolder }
     }
 
     private func savePinned(_ list: [BreadcrumbFolder]) {
@@ -180,6 +182,9 @@ private struct DriveFolderView: View {
             // Sem botão próprio de voltar: o do sistema aparece sozinho nas pastas.
             // Itens separados: o iOS 26 aplica o agrupamento Liquid Glass automaticamente.
             if auth.isSignedIn {
+                if !isAtRoot || !loadedKey.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) { DriveSortMenu(sort: $sort) }
+                }
                 if !isAtRoot, currentFolder.id != BreadcrumbFolder.driveRoot.id {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { togglePin() } label: {
@@ -212,6 +217,7 @@ private struct DriveFolderView: View {
                 Task { await loadCurrentFolder() }
             }
         }
+        .onChange(of: sort) { _, _ in setItems(items) }
         .onChange(of: pinnedData) { _, newData in
             pinnedFolders = Self.decodePinnedFolders(newData)
         }
@@ -249,6 +255,8 @@ private struct DriveFolderView: View {
         guard !Task.isCancelled, load == loadCount else { return }
         subfolderSongs = songs
         countedLoad = load
+        // Agora se sabe a música mais nova de cada subpasta.
+        if sort == .recent { setItems(items) }
         if let songs { await offline.linkDriveCopies(songs.values.flatMap { $0 }) }
     }
 
