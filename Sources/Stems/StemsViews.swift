@@ -10,6 +10,7 @@ import UIKit
 struct StemsPlayerView: View {
     @Environment(StemsPlayer.self) private var player
     @AppStorage("stems.panel") private var panelRaw = Panel.stems.rawValue
+    @State private var showQueue = false
 
     enum Panel: String, CaseIterable, Identifiable {
         case capa, stems
@@ -61,10 +62,26 @@ struct StemsPlayerView: View {
                         detail: stemsDetail
                     )
                     .layoutPriority(1)
+                    if player.isReady && player.hasEdits {
+                        Button {
+                            withAnimation(.snappy) { player.resetMix() }
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 30, height: 30)
+                                .octoGlass(in: Circle(), interactive: true)
+                                .contentShape(Rectangle().inset(by: -7))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Restaurar a mistura original")
+                    }
                     Spacer(minLength: 0)
+                    modeButtons
                 }
             },
             notices: {
+                SleepTimerNotice()
+
                 if let error = player.errorMessage {
                     Text(error)
                         .font(.caption)
@@ -83,20 +100,46 @@ struct StemsPlayerView: View {
                 EmptyView()
             },
             barTrailing: {
-                Button {
-                    withAnimation(.snappy) { player.resetMix() }
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
+                Button { showQueue = true } label: {
+                    Image(systemName: "list.bullet")
                         .font(.body.weight(.medium))
-                        .foregroundStyle(player.isReady && player.hasEdits ? Color.primary : Color.secondary.opacity(0.5))
+                        .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!player.isReady || !player.hasEdits)
-                .accessibilityLabel("Restaurar a mistura original")
+                .accessibilityLabel("Fila de reprodução")
             }
         )
+        .sheet(isPresented: $showQueue) {
+            NavigationStack { QueueView(player: player) }
+                .preferredColorScheme(.dark)
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    /// Aleatório, repetir e timer na linha do selo: numa linha só deles, como no player principal, a lista
+    /// de instrumentos encolheria e deixaria de mostrar todos.
+    private var modeButtons: some View {
+        HStack(spacing: 4) {
+            Button { player.toggleShuffle() } label: {
+                PlayerModeIcon(name: "shuffle", isOn: player.isShuffled, side: 36)
+            }
+            .accessibilityLabel("Aleatório")
+            .accessibilityValue(player.isShuffled ? "Ligado" : "Desligado")
+
+            Button { player.cycleRepeatMode() } label: {
+                PlayerModeIcon(
+                    name: player.repeatMode == .one ? "repeat.1" : "repeat",
+                    isOn: player.repeatMode != .off, side: 36
+                )
+            }
+            .accessibilityLabel("Repetir")
+
+            SleepTimerMenu(side: 36)
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.medium))
     }
 
     private var stemsDetail: String {

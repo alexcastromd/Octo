@@ -3,19 +3,18 @@ import SwiftUI
 /// Fila de reprodução: faixa atual, "A seguir" com arrastar para reordenar,
 /// deslizar para remover e toque para pular.
 struct QueueView: View {
-    @Environment(AudioPlayerManager.self) private var player
-    @Environment(OfflineManager.self) private var offline
+    let player: any PlayerQueue
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
 
     var body: some View {
         Group {
             List {
-                if let current = player.currentTrack {
+                if let current = player.queueCurrent {
                     Section("Tocando agora") {
                         QueueRow(
                             track: current,
-                            artwork: player.currentArtwork,
+                            artwork: player.queueArtwork,
                             isCurrent: true,
                             isPlaying: player.isPlaying,
                             accent: .primary
@@ -33,7 +32,7 @@ struct QueueView: View {
                             let offset = row.offset
                             let track = row.track
                             Button {
-                                Task { await player.jumpToUpNext(offset: offset) }
+                                player.playUpNext(offset: offset)
                             } label: {
                                 QueueRow(
                                     track: track,
@@ -82,7 +81,7 @@ struct QueueView: View {
             }
             .scrollContentBackground(.hidden)
             .background {
-                ArtworkBlurBackground(artwork: player.currentArtwork)
+                ArtworkBlurBackground(artwork: player.queueArtwork)
             }
             .navigationTitle("Fila")
             .navigationBarTitleDisplayMode(.inline)

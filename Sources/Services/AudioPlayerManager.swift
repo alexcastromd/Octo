@@ -784,11 +784,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         playback.removeUpNext(atOffsets: offsets, currentID: currentTrack?.id)
     }
 
-    /// Tira tudo de "A seguir"; a música atual continua.
-    func clearUpNext() {
-        removeUpNext(atOffsets: IndexSet(integersIn: 0..<upNext.count))
-    }
-
     /// Reordena "A seguir" (offsets relativos à lista upNext).
     func moveUpNext(fromOffsets source: IndexSet, toOffset destination: Int) {
         playback.moveUpNext(fromOffsets: source, toOffset: destination)
@@ -829,6 +824,8 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     /// Abaixa o volume em ~6 s e pausa (menos brusco para quem está pegando no sono).
     private func fadeOutAndPause() async {
         guard let first = player, isPlaying else {
+            // Quem toca é outro player do app (Estúdio, 7.1.4): pausa esse.
+            if let active = router.active, active !== self { active.remotePause() }
             sleepTimerEnd = nil
             sleepTask = nil
             return

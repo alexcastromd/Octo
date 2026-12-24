@@ -116,8 +116,11 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     }
     @ObservationIgnored weak var offline: OfflineManager?
 
-    @ObservationIgnored private var queue: [StemsTrack] = []
-    @ObservationIgnored private var index = 0
+    /// As mesmas regras de fila do player principal (aleatório, repetir, "A seguir").
+    private var playback = PlaybackQueue()
+    private var queueTrack: StemsTrack? {
+        playback.items.indices.contains(playback.currentIndex) ? StemsTrack(item: playback.items[playback.currentIndex]) : nil
+    }
     /// Capa da faixa aberta: a mesma na tela cheia, no mini player e na tela bloqueada.
     var artwork: UIImage? { cover.image }
     @ObservationIgnored private let cover = StudioArtwork()
@@ -241,9 +244,9 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     // MARK: - Reprodução
 
     func play(_ track: StemsTrack, in list: [StemsTrack]) {
-        queue = list.contains(where: { $0.isSame(as: track) }) ? list : [track]
-        index = queue.firstIndex(where: { $0.isSame(as: track) }) ?? 0
-        startLoad(queue[index], autoplay: true)
+        let list = list.contains(where: { $0.isSame(as: track) }) ? list : [track]
+        playback.start(track.item, in: list.map(\.item))
+        startLoad(track, autoplay: true)
     }
 
     func playNext(_ track: StemsTrack) { enqueue(track, atEnd: false) }
@@ -251,17 +254,15 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     func addToQueue(_ track: StemsTrack) { enqueue(track, atEnd: true) }
 
     private func enqueue(_ track: StemsTrack, atEnd: Bool) {
-        guard current != nil, !queue.isEmpty else {
+        guard let current, !playback.isEmpty else {
             play(track, in: [track])
             return
         }
-        guard !track.isSame(as: current) else { return }
-        // Já estava na fila: muda de lugar, sem repetir.
-        if let old = queue.firstIndex(where: { $0.isSame(as: track) }) {
-            queue.remove(at: old)
-            if old < index { index -= 1 }
+        if atEnd {
+            playback.append(track.item, currentID: current.id)
+        } else {
+            playback.insertNext(track.item, currentID: current.id)
         }
-        queue.insert(track, at: atEnd ? queue.count : min(index + 1, queue.count))
     }
 
     func togglePlayPause() {
@@ -335,26 +336,28 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     }
 
     func next() {
-        guard !queue.isEmpty else { return }
-        if index + 1 < queue.count {
-            let autoplay = isPlaying || (isLoading && pendingAutoplay)
-            index += 1
-            startLoad(queue[index], autoplay: autoplay)
-        } else {
+        if let index = playback.nextIndex {
+            go(to: index)
+        } else if !playback.isEmpty {
             pause()
             seek(to: 0)
         }
     }
 
     func previous() {
-        guard !queue.isEmpty else { return }
-        if position > 3 || index == 0 {
-            seek(to: 0)
+        guard !playback.isEmpty else { return }
+        if position <= 3, let index = playback.previousIndex {
+            go(to: index)
         } else {
-            let autoplay = isPlaying || (isLoading && pendingAutoplay)
-            index -= 1
-            startLoad(queue[index], autoplay: autoplay)
+            seek(to: 0)
         }
+    }
+
+    /// Muda de música, tocando se já estava tocando (ou se ia tocar ao terminar de abrir).
+    private func go(to index: Int, autoplay: Bool? = nil) {
+        let autoplay = autoplay ?? (isPlaying || (isLoading && pendingAutoplay))
+        playback.currentIndex = index
+        if let track = queueTrack { startLoad(track, autoplay: autoplay) }
     }
 
     func seek(to seconds: Double) {
@@ -478,9 +481,10 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
             clearNowPlayingIfOwned()
             sessionCoordinator.relinquishOwnership(for: self)
         }
-        if let i = queue.firstIndex(where: { $0.isSame(as: track) }) {
-            queue.remove(at: i)
-            if i < index || index >= queue.count { index = max(0, index - 1) }
+        if let i = playback.items.firstIndex(where: { $0.id == track.id }) {
+            let index = playback.currentIndex
+            playback.filter { $0.id != track.id }
+            if i < index || index >= playback.items.count { playback.currentIndex = max(0, index - 1) }
         }
     }
 
@@ -494,8 +498,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
             cover.clear()
             isFrontmost = false
         }
-        queue.removeAll()
-        index = 0
+        playback.restore(items: [], original: [], index: 0, isShuffled: playback.isShuffled)
     }
 
     // MARK: - Mistura (mesmos gestos do Palco: toque tira, segurar deixa só ele)
@@ -891,9 +894,19 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
               player.currentItem === item else {
             return
         }
-        if index + 1 < queue.count {
-            index += 1
-            startLoad(queue[index], autoplay: true)
+        if let mainPlayer, mainPlayer.sleepAtEndOfTrack {
+            mainPlayer.cancelSleepTimer()
+            // Para, com a próxima já pronta para o play de amanhã.
+            if playback.currentIndex + 1 < playback.items.count {
+                go(to: playback.currentIndex + 1, autoplay: false)
+            } else {
+                pause()
+                seek(to: 0)
+            }
+        } else if playback.repeatMode == .one {
+            go(to: playback.currentIndex, autoplay: true)
+        } else if let next = playback.nextIndex {
+            go(to: next, autoplay: true)
         } else {
             resumeAfterInterruption = false
             isPlaying = false
@@ -1029,6 +1042,29 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     var hasTimeObserverForTesting: Bool { timeObserver != nil }
     var hasActiveTimeObserverForTesting: Bool { timeObserver != nil }
     #endif
+}
+
+extension StemsPlayer: PlayerQueue {
+    var queueCurrent: DriveItem? { current?.item }
+    var queueArtwork: UIImage? { artwork }
+    var upNext: [DriveItem] { playback.upNext }
+    var isShuffled: Bool { playback.isShuffled }
+    var repeatMode: PlaybackQueue.RepeatMode { playback.repeatMode }
+
+    func toggleShuffle() { playback.toggleShuffle(current: current?.item) }
+    func cycleRepeatMode() { playback.cycleRepeatMode() }
+    /// Escolheu na fila: toca, mesmo que estivesse pausado.
+    func playUpNext(offset: Int) {
+        let index = playback.currentIndex + 1 + offset
+        guard playback.items.indices.contains(index) else { return }
+        go(to: index, autoplay: true)
+    }
+    func moveUpNext(fromOffsets source: IndexSet, toOffset destination: Int) {
+        playback.moveUpNext(fromOffsets: source, toOffset: destination)
+    }
+    func removeUpNext(atOffsets offsets: IndexSet) {
+        playback.removeUpNext(atOffsets: offsets, currentID: current?.id)
+    }
 }
 
 /// Guarda a mistura de cada música: ao voltar nela, está como você deixou.

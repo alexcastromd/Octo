@@ -323,12 +323,9 @@ struct FullPlayerLayout<
 
             // Título e subtítulo
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+                MarqueeText(text: title)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .minimumScaleFactor(0.85)
 
                 Text(subtitle)
                     .font(.body)
