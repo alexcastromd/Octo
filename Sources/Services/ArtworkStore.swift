@@ -17,8 +17,8 @@ enum ArtworkSize: Int, CaseIterable, Sendable {
 /// decodificação com downsampling via ImageIO fora da thread principal e deduplicação
 /// de carregamentos simultâneos para a mesma chave (arquivo + tamanho).
 final class ArtworkStore: @unchecked Sendable {
-    /// Limite padrão de memória decodificada em cache (50 MB).
-    static let defaultCostLimit = 50 * 1024 * 1024
+    /// Limite padrão de memória decodificada em cache (80 MB): uma capa de 1400 px ocupa ~8 MB aberta.
+    static let defaultCostLimit = 80 * 1024 * 1024
 
     typealias ThumbnailDecoder = @Sendable (URL, ArtworkSize) -> (image: UIImage, cost: Int)?
 

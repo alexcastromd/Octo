@@ -72,7 +72,7 @@ struct ExtractAlbumView: View {
                     HStack(spacing: 14) {
                         ArtworkView(
                             filename: tracks.compactMap(\.artworkFilename).first ?? artworkFilename,
-                            size: .thumb, cornerRadius: 10, symbolName: "square.stack.fill"
+                            size: .medium, cornerRadius: 10, symbolName: "square.stack.fill"
                         )
                         .frame(width: 64, height: 64)
                         VStack(alignment: .leading, spacing: 3) {

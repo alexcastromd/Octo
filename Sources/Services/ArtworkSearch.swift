@@ -11,7 +11,7 @@ enum ArtworkSearch {
         let source: String
         /// Miniatura para a grade (~300 px).
         let thumbURL: URL
-        /// Capa grande para gravar (1200 px no iTunes, 1000 px no Deezer).
+        /// Capa grande para gravar (até 1400 px no iTunes, 1000 px no Deezer).
         let fullURL: URL
     }
 
@@ -82,7 +82,7 @@ enum ArtworkSearch {
         return response.results.compactMap { item in
             guard let art = item.artworkUrl100,
                   let thumb = URL(string: art.replacingOccurrences(of: "100x100bb", with: "300x300bb")),
-                  let full = URL(string: art.replacingOccurrences(of: "100x100bb", with: "1200x1200bb")) else { return nil }
+                  let full = URL(string: art.replacingOccurrences(of: "100x100bb", with: "1400x1400bb")) else { return nil }
             return Result(
                 id: "itunes-\(item.collectionId ?? art.hashValue)",
                 title: item.collectionName ?? "",

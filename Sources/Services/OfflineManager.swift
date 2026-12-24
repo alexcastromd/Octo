@@ -217,7 +217,8 @@ final class OfflineManager {
     /// v4: relê faixas que o envio Wi-Fi indexou pela metade (sem tags nem capa).
     /// v5: número da faixa/disco do M4A (trkn/disk só vêm como bytes).
     /// v6: capas individuais para faixas sem álbum (antes colidiam por artista).
-    static let currentMetadataVersion = 6
+    /// v7: capas regravadas em 1400 px (antes 600).
+    static let currentMetadataVersion = 7
     /// id do Drive → caminho relativo do arquivo baixado. A lista do Drive traz itens "crus"
     /// (sem localRelativePath), então a checagem de "já baixei" precisa consultar o índice.
     @ObservationIgnored private var relativePathByDriveID: [String: String] = [:]
@@ -251,7 +252,7 @@ final class OfflineManager {
     /// Transferências de uma abertura anterior do app que já terminaram.
     @ObservationIgnored private var finishedOrphanTasks: Set<Int> = []
     @ObservationIgnored private var rewrittenArtwork: Set<String> = []
-    /// Cache limitado de capas (50 MB) com decodificação assíncrona fora da main thread
+    /// Cache limitado de capas com decodificação assíncrona fora da main thread
     /// e limpeza automática em avisos de memória.
     @ObservationIgnored private(set) lazy var artworkStore = ArtworkStore(directory: artworkDirURL)
     /// Varreduras em fila: duas varreduras ao mesmo tempo (ex.: vários envios Wi-Fi
@@ -1619,9 +1620,9 @@ final class OfflineManager {
         }
     }
 
-    /// Grava a capa escolhida (reduzida para 1200 px, JPEG) e devolve o nome do arquivo.
+    /// Grava a capa escolhida (até 1400 px, JPEG) e devolve o nome do arquivo.
     private func saveCustomArtwork(_ image: UIImage) -> String? {
-        let maxSide: CGFloat = 1200
+        let maxSide = CGFloat(ArtworkSize.full.rawValue)
         let size = image.size
         let scale = min(1, maxSide / max(size.width, size.height, 1))
         let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
@@ -1630,7 +1631,7 @@ final class OfflineManager {
         let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
         }
-        guard let data = resized.jpegData(compressionQuality: 0.85) else { return nil }
+        guard let data = resized.jpegData(compressionQuality: 0.9) else { return nil }
         let filename = "custom-\(UUID().uuidString.prefix(12)).jpg"
         do {
             try data.write(to: artworkDir.appendingPathComponent(filename), options: .atomic)
