@@ -784,6 +784,11 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         playback.removeUpNext(atOffsets: offsets, currentID: currentTrack?.id)
     }
 
+    /// Tira tudo de "A seguir"; a música atual continua.
+    func clearUpNext() {
+        removeUpNext(atOffsets: IndexSet(integersIn: 0..<upNext.count))
+    }
+
     /// Reordena "A seguir" (offsets relativos à lista upNext).
     func moveUpNext(fromOffsets source: IndexSet, toOffset destination: Int) {
         playback.moveUpNext(fromOffsets: source, toOffset: destination)

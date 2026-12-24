@@ -26,6 +26,8 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+            } header: {
+                Text("Aparência")
             }
 
             Section {

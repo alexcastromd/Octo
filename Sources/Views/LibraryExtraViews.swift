@@ -525,6 +525,8 @@ struct LibrarySearchView: View {
     /// Músicas do Estúdio: não ficam na Biblioteca, mas a busca tem que achar.
     @State private var stems: [StemsTrack] = []
     @State private var query = ""
+    /// Últimas buscas, uma por linha (a mais nova primeiro).
+    @AppStorage("search.recent") private var recentRaw = ""
     @State private var scope: Scope = .all
     /// Campo de busca ativo (teclado aberto). Não abre sozinho ao entrar na aba: um toque
     /// errado na Busca subia o teclado e travava a tela; agora só abre ao tocar no campo.
@@ -541,6 +543,16 @@ struct LibrarySearchView: View {
     enum Scope: String, CaseIterable, Identifiable {
         case all = "Tudo", albums = "Álbuns", artists = "Artistas", songs = "Músicas"
         var id: String { rawValue }
+    }
+
+    private var recent: [String] { recentRaw.split(separator: "\n").map(String.init) }
+
+    /// Guarda ao confirmar no teclado ou ao tocar num resultado, não a cada letra.
+    private func rememberSearch() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        guard !text.isEmpty else { return }
+        let others = recent.filter { $0.localizedCaseInsensitiveCompare(text) != .orderedSame }
+        recentRaw = ([text] + others).prefix(8).joined(separator: "\n")
     }
 
     private struct SearchKey: Hashable {
@@ -595,6 +607,26 @@ struct LibrarySearchView: View {
 
         NavigationStack {
             List {
+                if query.isEmpty, !recent.isEmpty {
+                    Section {
+                        ForEach(recent, id: \.self) { text in
+                            Button { query = text } label: {
+                                Label(text, systemImage: "clock")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        HStack {
+                            Text("Buscas recentes")
+                            Spacer()
+                            Button("Limpar") { recentRaw = "" }
+                                .font(.subheadline)
+                        }
+                        .textCase(nil)
+                    }
+                }
                 if !query.isEmpty {
                     if !matchedAlbums.isEmpty {
                         Section("Álbuns") {
@@ -638,6 +670,7 @@ struct LibrarySearchView: View {
                         Section("Estúdio") {
                             ForEach(stems.prefix(scope == .songs ? 100 : 6)) { track in
                                 Button {
+                                    rememberSearch()
                                     stemsPlayer.play(track, in: stems)
                                     onOpenStemsPlayer()
                                 } label: {
@@ -652,6 +685,7 @@ struct LibrarySearchView: View {
                         Section("Músicas") {
                             ForEach(matchedSongs.prefix(scope == .songs ? 300 : 30)) { track in
                                 Button {
+                                    rememberSearch()
                                     Task { await player.play(track: track, in: matchedSongs) }
                                 } label: {
                                     LibraryTrackRow(track: track)
@@ -665,19 +699,20 @@ struct LibrarySearchView: View {
             }
             .listStyle(.plain)
             .overlay {
-                if query.isEmpty {
+                if query.isEmpty && recent.isEmpty {
                     ContentUnavailableView(
                         "Buscar na biblioteca",
                         systemImage: "magnifyingglass",
                         description: Text("Álbuns, artistas, músicas, versões e o Estúdio.")
                     )
-                } else if hasNoResults {
+                } else if !query.isEmpty && hasNoResults {
                     ContentUnavailableView.search(text: query)
                 }
             }
             .navigationTitle("Buscar")
             .trackActionSheets($trackActions)
             .searchable(text: $query, isPresented: $searchActive, prompt: "Álbuns, artistas ou músicas")
+            .onSubmit(of: .search) { rememberSearch() }
             .searchScopes($scope) {
                 ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
             }

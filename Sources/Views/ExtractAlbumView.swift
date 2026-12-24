@@ -125,8 +125,8 @@ struct ExtractAlbumView: View {
             var edits = TrackEdits()
             edits.album = name
             edits.albumArtist = albumArtist
-            // A que não tem capa própria mostrava a do álbum: leva essa junto.
-            if track.artworkFilename == nil { edits.artworkFilename = artworkFilename }
+            // Grava a capa mostrada: a que não tem capa própria usava a do álbum, que ficou para trás.
+            edits.artworkFilename = track.artworkFilename ?? artworkFilename
             changes[track.id] = edits
         }
         offline.applyEdits(perTrack: changes)

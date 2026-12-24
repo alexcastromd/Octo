@@ -5,6 +5,8 @@ import SwiftUI
 struct QueueView: View {
     @Environment(AudioPlayerManager.self) private var player
     @Environment(OfflineManager.self) private var offline
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
 
     var body: some View {
         Group {
@@ -57,6 +59,19 @@ struct QueueView: View {
                         if !player.upNext.isEmpty {
                             Text(Plural.count(player.upNext.count, "música", "músicas"))
                                 .textCase(nil)
+                            Button("Limpar") { confirmClear = true }
+                                .font(.subheadline.weight(.semibold))
+                                .textCase(nil)
+                                .padding(.leading, 8)
+                                .confirmationDialog(
+                                    "Tirar todas as músicas de A seguir?",
+                                    isPresented: $confirmClear,
+                                    titleVisibility: .visible
+                                ) {
+                                    Button("Limpar a fila", role: .destructive) { player.clearUpNext() }
+                                } message: {
+                                    Text("A música atual continua tocando. Nada é apagado do iPhone.")
+                                }
                         }
                     }
                 } footer: {
@@ -72,7 +87,10 @@ struct QueueView: View {
             .navigationTitle("Fila")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         player.toggleShuffle()
                     } label: {
@@ -143,6 +161,12 @@ private struct QueueRow: View {
             }
 
             Spacer(minLength: 4)
+
+            if let badge = track.channelBadge {
+                Text(badge)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
 
             if isCurrent && isPlaying {
                 Image(systemName: "waveform")

@@ -880,7 +880,7 @@ struct OfflineLibraryView: View {
                 songRow(track, queue: songs)
                     .confirmDeleteTrack($pendingDelete, for: track)
                     .contextMenu {
-                        TrackContextMenu(track: track, actions: $trackActions)
+                        TrackContextMenu(track: track, actions: $trackActions, onDelete: { pendingDelete = track })
                     }
                     .swipeActions(edge: .trailing) {
                         // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
@@ -1123,7 +1123,7 @@ struct AlbumDetailView: View {
                         if trackIDs.isEmpty { dismiss() }
                     }
                     .contextMenu {
-                        TrackContextMenu(track: track, actions: $trackActions, onHide: { hideTrack(track) })
+                        TrackContextMenu(track: track, actions: $trackActions, onHide: { hideTrack(track) }, onDelete: { pendingDelete = track })
                     }
                     .swipeActions(edge: .trailing) {
                         if !isSelecting {
@@ -1687,6 +1687,8 @@ fileprivate struct TrackContextMenu: View {
     let track: DriveItem
     @Binding var actions: TrackActionState
     var onHide: (() -> Void)? = nil
+    /// Pede a confirmação na linha. nil = a lista não apaga.
+    var onDelete: (() -> Void)? = nil
 
     var body: some View {
         QueueContextMenu(track: track)
@@ -1724,6 +1726,7 @@ fileprivate struct TrackContextMenu: View {
         } label: {
             Label("Editar informações", systemImage: "pencil")
         }
+        if let onDelete { StudioDeleteButton(action: onDelete) }
     }
 }
 

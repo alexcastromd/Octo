@@ -389,10 +389,10 @@ private struct MiniPlayerBar: View {
                 } else if !showsBadge {
                     // Sem artista: o formato entra no lugar, mas só uma vez
                     // (antes aparecia "7.1 (8 ch) • 7.1 (8 ch)").
-                    Text(player.streamInfo.shortChannelBadge)
+                    Text(player.streamInfo.compactChannelBadge)
                 }
                 if showsBadge {
-                    Text(track.metaArtist != nil ? "• \(player.streamInfo.shortChannelBadge)" : player.streamInfo.shortChannelBadge)
+                    Text(track.metaArtist != nil ? "• \(player.streamInfo.compactChannelBadge)" : player.streamInfo.compactChannelBadge)
                         .fontWeight(.semibold)
                 }
             }

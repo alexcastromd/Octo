@@ -388,7 +388,8 @@ final class OfflineManager {
             }
         }
         driveIndexCache = nil
-        stemsTracks = StemsLibrary.tracks(from: downloadedTracks)
+        let albumCovers = Self.albumCovers(downloadedTracks)
+        stemsTracks = StemsLibrary.tracks(from: downloadedTracks.map { Self.withAlbumCover($0, albumCovers) })
         stemsAlbums = StemsLibrary.albums(from: stemsTracks)
         let surround = Surround714Library.pairs(from: downloadedTracks)
         surroundPairs = surround.pairs
@@ -409,7 +410,7 @@ final class OfflineManager {
             }
             return item
         }
-        libraryTracks = regularTracks + surroundLibraryTracks
+        libraryTracks = (regularTracks + surroundLibraryTracks).map { Self.withAlbumCover($0, albumCovers) }
         duplicateCache = nil
         albumArtistByTrackID = LibraryGrouping.albumArtists(for: libraryTracks)
         albums = LibraryGrouping.buildAlbums(from: libraryTracks, albumArtists: albumArtistByTrackID) {
@@ -433,6 +434,31 @@ final class OfflineManager {
         }
         // Agenda a atualização dos parâmetros da Siri fora do caminho crítico de abertura.
         syncAppShortcutsIfNeeded()
+    }
+
+    /// Uma capa por álbum (álbum + artista), das faixas que têm.
+    private static func albumCovers(_ tracks: [DriveItem]) -> [String: String] {
+        var covers: [String: String] = [:]
+        for track in tracks {
+            guard let art = track.artworkFilename, let key = albumCoverKey(track), covers[key] == nil else { continue }
+            covers[key] = art
+        }
+        return covers
+    }
+
+    private static func albumCoverKey(_ track: DriveItem) -> String? {
+        guard let album = track.metaAlbum?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else { return nil }
+        let artist = track.metaAlbumArtist ?? LibraryGrouping.primaryArtist(track.displayArtist)
+        return LibraryGrouping.albumKey(album: album, artist: artist)
+    }
+
+    /// Arquivo sem capa mostra a de outra música do mesmo álbum (comum nos stems, que nem sempre trazem a
+    /// capa da original). Só na lista: o que está gravado da faixa não muda.
+    private static func withAlbumCover(_ track: DriveItem, _ covers: [String: String]) -> DriveItem {
+        guard track.artworkFilename == nil, let key = albumCoverKey(track), let art = covers[key] else { return track }
+        var copy = track
+        copy.artworkFilename = art
+        return copy
     }
 
     /// Atualiza os parâmetros da Siri de forma assíncrona apenas quando a lista de álbuns

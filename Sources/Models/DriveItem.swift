@@ -350,6 +350,11 @@ struct AudioStreamInfo: Equatable {
         }
     }
 
+    /// "7.1", "Atmos 5.1": sem o "(8 ch)", como nos selos das listas.
+    var compactChannelBadge: String {
+        shortChannelBadge.replacingOccurrences(of: #" \(\d+ ch\)$"#, with: "", options: .regularExpression)
+    }
+
     var shortChannelBadge: String {
         guard isInspected, sourceChannels > 0 else { return "Analisando..." }
         // Atmos (JOC): o arquivo traz uma base 5.1/7.1 + objetos.
