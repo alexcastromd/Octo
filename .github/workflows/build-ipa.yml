@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       maquina:
-        description: 'Máquina do GitHub (macos-26 usa o Xcode 26: só se a xcode-27 ficar presa na fila)'
+        description: 'Máquina do GitHub (as macos-26 usam o Xcode 26: só se a xcode-27 ficar presa na fila)'
         required: false
         type: choice
-        options: [xcode-27, macos-26]
+        options: [xcode-27, macos-26, macos-26-intel]
         default: xcode-27
 
 concurrency:
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build-ipa:
     runs-on: ${{ inputs.maquina || 'xcode-27' }}
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
