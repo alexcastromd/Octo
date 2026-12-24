@@ -12,6 +12,7 @@ struct Surround714View: View {
     @State private var trackActions = TrackActionState()
     @State private var sortedAlbums: [StemsAlbum] = []
     @State private var sortedStemsTracks: [StemsTrack] = []
+    @State private var searchText = ""
     @AppStorage("s714.grouping") private var groupingRaw: String = Grouping.albums.rawValue
     @AppStorage("studio.sort") private var sort: StudioSort = .recent
 
@@ -56,13 +57,30 @@ struct Surround714View: View {
         let revision: Int
         let sort: StudioSort
         let grouping: Grouping
+        let query: String
     }
 
     private var studioListKey: StudioListKey {
-        StudioListKey(revision: offline.libraryRevision, sort: sort, grouping: grouping)
+        StudioListKey(revision: offline.libraryRevision, sort: sort, grouping: grouping, query: query)
+    }
+
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Cada palavra pode estar num campo diferente ("jao santo" acha "Santo", de Jão).
+    private func matches(_ track: StemsTrack) -> Bool {
+        let fields = [track.title, track.artist, track.albumTitle, track.item.name]
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            fields.contains { $0.localizedStandardContains(word) }
+        }
     }
 
     private func refreshStudioLists() {
+        // Buscando, sempre a lista de músicas: a prateleira mostra só duas ou três de cada álbum e a
+        // encontrada podia ficar escondida em "Mais N".
+        guard query.isEmpty else {
+            sortedStemsTracks = makeSortedStemsTracks().filter(matches)
+            return
+        }
         switch grouping {
         case .albums:
             sortedAlbums = makeSortedAlbums()
@@ -129,7 +147,7 @@ struct Surround714View: View {
             Group {
                 if isEmpty {
                     List { emptySection }
-                } else if grouping == .albums {
+                } else if grouping == .albums && query.isEmpty {
                     ScrollView {
                         LazyVStack(spacing: 28) {
                             ForEach(sortedAlbums) { album in
@@ -154,12 +172,22 @@ struct Surround714View: View {
                                 stemsButton(track, in: list)
                             }
                         } header: {
-                            Text(Plural.count(list.count, "música", "músicas"))
-                                .textCase(nil)
+                            if !list.isEmpty { Text(Plural.count(list.count, "música", "músicas")).textCase(nil) }
                         }
                     }
                     // O mesmo fundo da visualização por álbuns (e da Biblioteca).
                     .listStyle(.plain)
+                }
+            }
+            // Sempre à vista. Na gaveta de cima: sem isso o iOS 26 põe o campo junto do mini player.
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Música, artista ou álbum"
+            )
+            .overlay {
+                if !query.isEmpty && !offline.stemsTracks.contains(where: matches) {
+                    ContentUnavailableView.search(text: query)
                 }
             }
             .navigationTitle("Estúdio")
