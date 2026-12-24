@@ -168,10 +168,8 @@ struct OfflineLibraryView: View {
             $0.title.localizedStandardContains(searchText)
                 || $0.artist.localizedStandardContains(searchText)
         }
-        // O "Sem Álbum" gigante sai daqui: essas faixas ficam em "Minhas versões".
-        if !offline.versionGroups.isEmpty {
-            list.removeAll { $0.title == DriveItem.noAlbumTitle }
-        }
+        // O "Sem Álbum" gigante não é um álbum: essas faixas ficam em Músicas.
+        list.removeAll { $0.title == DriveItem.noAlbumTitle }
         if onlySpatial { list = list.filter { $0.tracks.contains(where: \.isMultichannel) } }
         return LibrarySorting.albums(list, by: albumSort)
     }
@@ -182,7 +180,7 @@ struct OfflineLibraryView: View {
         var list = searchText.isEmpty ? offline.artists : offline.artists.filter {
             $0.name.localizedStandardContains(searchText)
         }
-        // "Artista Desconhecido" não é um artista: essas faixas estão em Minhas versões / Sem informações.
+        // "Artista Desconhecido" não é um artista: essas faixas estão em Músicas e em Sem informações.
         list.removeAll { LibraryGrouping.normalize($0.name) == Self.unknownArtist }
         if onlySpatial { list = list.filter { $0.tracks.contains(where: \.isMultichannel) } }
         return LibrarySorting.artists(list, by: artistSort)
@@ -1328,7 +1326,7 @@ struct AlbumDetailView: View {
                     tracksLeft(chosen)
                 }
             } message: {
-                Text("Os arquivos continuam no iPhone e passam para Minhas versões. Para voltar, use Mudar álbum ou Restaurar informações do arquivo.")
+                Text("Os arquivos continuam no iPhone e aparecem em Músicas. Para voltar, use Mudar álbum ou Restaurar informações do arquivo.")
             }
             batchButton("Versões", icon: "square.on.square", disabled: empty) {
                 batchAction = .versions
@@ -1648,7 +1646,10 @@ struct TrackActionState {
     var editing: DriveItem?
     var details: DriveItem?
     var compare: DriveItem?
+    /// Música sem outras versões ainda: escolher com qual juntar.
     var version: DriveItem?
+    /// Música com versões: mostra todas.
+    var versions: VersionGroupRef?
     /// Músicas para enviar ao Drive, à espera da confirmação.
     var upload: [DriveItem]?
 }
@@ -1668,7 +1669,10 @@ fileprivate struct TrackActionSheets: ViewModifier {
                 CompareFlowView(first: track)
             }
             .sheet(item: $actions.version) { track in
-                VersionPickerView(tracks: [track])
+                VersionGroupComposerView(initialTracks: [track])
+            }
+            .sheet(item: $actions.versions) { ref in
+                VersionsSheet(groupID: ref.id)
             }
             .driveUploadPrompt($actions.upload)
     }
@@ -1702,11 +1706,7 @@ fileprivate struct TrackContextMenu: View {
         } label: {
             Label("Comparar com…", systemImage: "arrow.left.arrow.right")
         }
-        Button {
-            actions.version = track
-        } label: {
-            Label("Agrupar versões…", systemImage: "square.on.square")
-        }
+        VersionsMenuButton(track: track, actions: $actions)
         Button {
             actions.upload = [track]
         } label: {

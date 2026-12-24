@@ -47,8 +47,10 @@ final class OfflineManager {
     private(set) var twinLabels: [String: String] = [:]
     /// Faixas sem artista ou sem álbum (decide se o filtro "Sem informações" aparece).
     private(set) var untaggedCount = 0
-    /// Faixas sem álbum juntas pelo nome da música ("Minhas versões").
+    /// Músicas com duas ou mais versões, na Biblioteca e no Estúdio ("Minhas versões").
     private(set) var versionGroups: [SongVersionGroup] = []
+    /// id da faixa → posição em `versionGroups` (os menus de cada linha perguntam por ela).
+    private var versionGroupIndex: [String: Int] = [:]
 
     /// Faixas ocultas: continuam no iPhone, mas saem da Biblioteca, da busca e das
     /// versões. Voltam por Ajustes › Músicas ocultas (ou pela Biblioteca).
@@ -108,8 +110,8 @@ final class OfflineManager {
     private var manualVersionNames: [String: String] =
         UserDefaults.standard.dictionary(forKey: OfflineManager.manualVersionNamesKey) as? [String: String] ?? [:]
 
-    /// Cria uma música nova em "Minhas versões" com as faixas escolhidas (soltas ou de álbum;
-    /// as de álbum continuam no álbum). Devolve o id do grupo.
+    /// Junta à mão as faixas escolhidas como versões da mesma música (elas continuam nos
+    /// álbuns delas). Devolve o id do grupo.
     @discardableResult
     func createVersionGroup(named name: String, tracks: [DriveItem]) -> String {
         let id = SongVersions.newManualKey()
@@ -128,7 +130,7 @@ final class OfflineManager {
 
     /// Grupo em que a faixa está agora (automático ou manual).
     func versionGroup(containing track: DriveItem) -> SongVersionGroup? {
-        versionGroups.first { g in g.all.contains { $0.id == track.id } }
+        versionGroupIndex[track.id].flatMap { versionGroups.indices.contains($0) ? versionGroups[$0] : nil }
     }
 
     /// A faixa foi agrupada ou separada à mão.
@@ -141,7 +143,7 @@ final class OfflineManager {
         updateManualVersions { map in for t in tracks { map[t.id] = groupID } }
     }
 
-    /// Tira a faixa do grupo: ela vira um grupo sozinha.
+    /// "Não é esta música": a faixa sai de Minhas versões até ser juntada a outra.
     func separateVersion(_ track: DriveItem) {
         updateManualVersions { $0[track.id] = SongVersions.soloKey(for: track.id) }
     }
@@ -149,6 +151,18 @@ final class OfflineManager {
     /// Esquece a escolha manual: a faixa volta para o grupo do nome.
     func resetVersionGroup(_ track: DriveItem) {
         updateManualVersions { $0[track.id] = nil }
+    }
+
+    private func rebuildVersionGroups() {
+        versionGroups = SongVersions.build(
+            from: libraryTracks + stemsTracks.map(\.item),
+            overrides: manualVersionGroups, names: manualVersionNames
+        )
+        var index: [String: Int] = [:]
+        for (i, group) in versionGroups.enumerated() {
+            for track in group.tracks { index[track.id] = i }
+        }
+        versionGroupIndex = index
     }
 
     private func updateManualVersions(
@@ -161,17 +175,17 @@ final class OfflineManager {
         let known = Set(downloadedTracks.map(\.id))
         manualVersionGroups = manualVersionGroups.filter { known.contains($0.key) }
         UserDefaults.standard.set(manualVersionGroups, forKey: Self.manualVersionsKey)
-        versionGroups = SongVersions.build(from: libraryTracks, overrides: manualVersionGroups, names: manualVersionNames)
+        rebuildVersionGroups()
         untaggedCount = libraryTracks.filter(needsInfo).count
-        // Nome de grupo que ficou sem faixas é esquecido.
-        let live = Set(versionGroups.map(\.id))
-        manualVersionNames = manualVersionNames.filter { live.contains($0.key) }
+        // Nome de grupo que ficou sem faixas é esquecido (os do app antigo continuam valendo).
+        let live = Set(versionGroups.map(\.id)).union(manualVersionGroups.values)
+        manualVersionNames = manualVersionNames.filter { live.contains($0.key) || SongVersions.isLegacyKey($0.key) }
         UserDefaults.standard.set(manualVersionNames, forKey: Self.manualVersionNamesKey)
         libraryRevision &+= 1
     }
 
     /// Faixa que precisa de informação (filtro "Sem informações"): sem artista, ou sem álbum
-    /// sem que a pessoa tenha escolhido isso. Tirada do álbum à mão ou posta numa música de
+    /// sem que a pessoa tenha escolhido isso. Tirada do álbum à mão ou juntada à mão em
     /// "Minhas versões" já foi organizada: antes ficava pedindo para arrumar para sempre.
     func needsInfo(_ t: DriveItem) -> Bool {
         let blank = { (s: String?) in (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -423,7 +437,7 @@ final class OfflineManager {
         artists = LibraryGrouping.buildArtists(from: libraryTracks, albums: albums, albumArtists: albumArtistByTrackID)
         twinLabels = TwinLabels.build(for: libraryTracks)
         untaggedCount = libraryTracks.filter(needsInfo).count
-        versionGroups = SongVersions.build(from: libraryTracks, overrides: manualVersionGroups, names: manualVersionNames)
+        rebuildVersionGroups()
         libraryRevision &+= 1
         // Uma gêmea pode ter chegado (ou saído) com a faixa atual tocando.
         player?.refreshTwinLabel()

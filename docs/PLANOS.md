@@ -57,6 +57,8 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 
 - **Busca nas listas da Biblioteca**: puxar Álbuns, Artistas, Músicas, Minhas versões ou Sem informações para
   baixo mostra a busca; os filtros também aparecem ao lado de Ordenar.
+- **Minhas versões refeita** (24/12): só músicas com duas ou mais versões, achadas em toda a coleção (álbuns, sem
+  álbum e Estúdio) pelo nome e pelo artista (`SongVersions`); junta e separa à mão; "Ver as N versões" no menu.
 - **Buscar e apagar** (Organizar biblioteca): todos os arquivos do iPhone, com busca, para marcar vários e
   apagar juntos. Tudo o que se apaga em Organizar biblioteca pede um código de 4 números criado por você
   (`DeleteCode`: evita engano, não é senha).

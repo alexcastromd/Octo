@@ -347,7 +347,7 @@ struct StudioTrackRow: View {
     }
 }
 
-/// Segurar uma música no Estúdio: as ações da Biblioteca que valem para stems. Comparar, agrupar versões e
+/// Segurar uma música no Estúdio: as ações da Biblioteca que valem para stems. Comparar e
 /// ocultar ficam de fora: são das listas da Biblioteca e do player comum.
 struct StudioTrackMenu: View {
     @Environment(StemsPlayer.self) private var player
@@ -367,6 +367,7 @@ struct StudioTrackMenu: View {
         Button { actions.details = track.item } label: {
             Label("Ver detalhes", systemImage: "info.circle")
         }
+        VersionsMenuButton(track: track.item, actions: $actions)
         Button { actions.upload = [track.item] } label: {
             Label("Enviar para o Drive…", systemImage: "icloud.and.arrow.up")
         }

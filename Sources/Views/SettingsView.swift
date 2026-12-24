@@ -302,8 +302,8 @@ private struct LibraryExportView: View {
         let hidden = offline.hiddenTrackIDs
         let albumArtists = Dictionary(tracks.map { ($0.id, offline.albumArtist(for: $0)) }, uniquingKeysWith: { a, _ in a })
         var versions: [String: String] = [:]
-        for group in offline.versionGroups where group.count > 1 {
-            for track in group.all { versions[track.id] = group.title }
+        for group in offline.versionGroups {
+            for track in group.tracks { versions[track.id] = group.title }
         }
         let versionNames = versions
         // Ler a lista do Drive e montar o texto fora da thread da tela.
