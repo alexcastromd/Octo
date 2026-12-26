@@ -57,7 +57,7 @@ struct GoogleDriveService {
     /// Todos os áudios que são seus no Drive inteiro, para saber o que do iPhone ainda não tem cópia.
     /// Pede só os tipos em que um áudio pode estar guardado (há áudio que o Drive chama de "arquivo
     /// genérico" ou de vídeo): listar o Drive inteiro demorava demais.
-    func myAudioFiles(onProgress: @MainActor (Int) -> Void) async throws -> [DriveItem] {
+    func myAudioFiles(onProgress: @escaping @MainActor (Int) -> Void) async throws -> [DriveItem] {
         let token = try await auth.validAccessToken()
         let query = "'me' in owners and (mimeType contains 'audio/' or mimeType = 'video/mp4'"
             + " or mimeType = 'application/octet-stream') and trashed = false"

@@ -48,12 +48,12 @@ struct DriveBackupView: View {
                 EmptyView()
             } else if albums.isEmpty {
                 if unread.isEmpty {
-                ContentUnavailableView(
-                    "Tudo guardado",
-                    systemImage: "checkmark.icloud",
-                    description: Text("Todas as músicas do iPhone têm cópia no seu Drive.")
-                )
-                .listRowBackground(Color.clear)
+                    ContentUnavailableView(
+                        "Tudo guardado",
+                        systemImage: "checkmark.icloud",
+                        description: Text("Todas as músicas do iPhone têm cópia no seu Drive.")
+                    )
+                    .listRowBackground(Color.clear)
                 }
             } else {
                 Section {
