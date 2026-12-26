@@ -8,6 +8,7 @@ struct StudioShelf<AlbumPage: View>: View {
     let zoomNamespace: Namespace.ID
     let onPlay: (StemsTrack) -> Void
     let onDelete: (StemsTrack) -> Void
+    @Binding var actions: TrackActionState
     @ViewBuilder let albumPage: () -> AlbumPage
 
     private let coverSide: CGFloat = 124
@@ -28,7 +29,7 @@ struct StudioShelf<AlbumPage: View>: View {
                     .padding(.bottom, 2)
 
                 ForEach(visibleTracks) { track in
-                    StudioShelfTrack(track: track) { onPlay(track) } onDelete: { onDelete(track) }
+                    StudioShelfTrack(track: track, actions: $actions) { onPlay(track) } onDelete: { onDelete(track) }
                 }
 
                 let hidden = album.tracks.count - visibleTracks.count
@@ -73,7 +74,7 @@ struct StudioShelf<AlbumPage: View>: View {
         .frame(width: coverSide, height: coverSide)
         .matchedTransitionSource(id: album.id, in: zoomNamespace)
         // O fundo da página do álbum já fica pronto antes de ela abrir.
-        .task { _ = await offline.loadBackdropImage(for: album.artworkFilename) }
+        .task { _ = await offline.loadAlbumTint(for: album.artworkFilename) }
         .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
     }
 }
@@ -81,8 +82,11 @@ struct StudioShelf<AlbumPage: View>: View {
 /// Uma música da prateleira: o nome e, só quando você mexeu nela, o que mudou ("Sem voz").
 private struct StudioShelfTrack: View {
     @Environment(StemsPlayer.self) private var player
+    @State private var confirmDelete = false
     let track: StemsTrack
+    @Binding var actions: TrackActionState
     let onPlay: () -> Void
+    /// Já confirmado: a pergunta aparece aqui, em cima da música.
     let onDelete: () -> Void
 
     var body: some View {
@@ -116,10 +120,10 @@ private struct StudioShelfTrack: View {
         .buttonStyle(.plain)
         .accessibilityLabel(track.title)
         .accessibilityValue(change ?? "")
+        .confirmDelete("Apagar “\(track.title)” do iPhone?", isPresented: $confirmDelete, action: onDelete)
         .contextMenu {
-            Button(role: .destructive, action: onDelete) {
-                Label("Apagar", systemImage: "trash")
-            }
+            StudioTrackMenu(track: track, actions: $actions)
+            StudioDeleteButton { confirmDelete = true }
         }
     }
 }

@@ -145,15 +145,11 @@ struct NowPlayingView: View {
                 .animation(.snappy, value: player.streamInfo.appSpatialOff)
             },
             notices: {
-                if sleepActive {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Label(sleepLabel(now: context.date), systemImage: "moon.fill")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.top, 6)
+                if stageHasEdits && canShowStage && !showStage {
+                    StageEditsNotice(mutedCount: stageMuted.count) { panelRaw = Panel.palco.rawValue }
                 }
+
+                SleepTimerNotice()
 
                 if let error = player.errorMessage {
                     Text(error)
@@ -216,7 +212,7 @@ struct NowPlayingView: View {
         }
         .sheet(isPresented: $showQueue) {
             NavigationStack {
-                QueueView()
+                QueueView(player: player)
             }
             .preferredColorScheme(.dark)
             .presentationDragIndicator(.visible)
@@ -226,17 +222,6 @@ struct NowPlayingView: View {
 
     /// Algum canal mudo, em solo ou com volume diferente de 100%.
 
-
-    private var sleepActive: Bool {
-        player.sleepTimerEnd != nil || player.sleepAtEndOfTrack
-    }
-
-    private func sleepLabel(now: Date) -> String {
-        if player.sleepAtEndOfTrack { return "Para no fim desta faixa" }
-        guard let end = player.sleepTimerEnd else { return "" }
-        let remaining = max(Int(end.timeIntervalSince(now)), 0)
-        return String(format: "Para em %d:%02d", remaining / 60, remaining % 60)
-    }
 
     private func syncMetering(_ shouldMeter: Bool) {
         if shouldMeter && !isMetering {
@@ -264,11 +249,7 @@ struct NowPlayingView: View {
             Button {
                 player.toggleShuffle()
             } label: {
-                Image(systemName: "shuffle")
-                    .foregroundStyle(Color.white.opacity(player.isShuffled ? 1 : 0.8))
-                    .frame(width: 40, height: 40)
-                    .background(player.isShuffled ? Color.white.opacity(0.24) : .clear, in: Circle())
-                    .contentShape(Circle())
+                PlayerModeIcon(name: "shuffle", isOn: player.isShuffled)
             }
             .accessibilityLabel("Aleatório")
 
@@ -277,44 +258,13 @@ struct NowPlayingView: View {
             Button {
                 player.cycleRepeatMode()
             } label: {
-                Image(systemName: repeatIcon)
-                    .foregroundStyle(Color.white.opacity(player.repeatMode == .off ? 0.8 : 1))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 40, height: 40)
-                    .background(player.repeatMode == .off ? .clear : Color.white.opacity(0.24), in: Circle())
-                    .contentShape(Circle())
+                PlayerModeIcon(name: repeatIcon, isOn: player.repeatMode != .off)
             }
             .accessibilityLabel("Repetir")
 
             Spacer()
 
-            Menu {
-                if sleepActive {
-                    Button(role: .destructive) {
-                        player.cancelSleepTimer()
-                    } label: {
-                        Label("Desligar timer", systemImage: "moon.zzz")
-                    }
-                }
-                Button {
-                    player.setSleepAtEndOfTrack()
-                } label: {
-                    Label("No fim desta faixa", systemImage: "text.line.last.and.arrowtriangle.forward")
-                }
-                ForEach([5, 15, 30, 45, 60, 90], id: \.self) { minutes in
-                    Button("\(minutes) minutos") {
-                        player.setSleepTimer(minutes: minutes)
-                    }
-                }
-            } label: {
-                Image(systemName: sleepActive ? "moon.fill" : "moon")
-                    .foregroundStyle(Color.white.opacity(sleepActive ? 1 : 0.8))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 40, height: 40)
-                    .background(sleepActive ? Color.white.opacity(0.24) : .clear, in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("Timer para dormir")
+            SleepTimerMenu()
         }
         .font(.body.weight(.medium))
         .padding(.horizontal, 28)
@@ -633,7 +583,7 @@ struct AudioSignalInspectorSheet: View {
             return "Volume, mudo e solo dos \(player.channelLabels.count) canais"
         }
         var parts: [String] = []
-        if muted > 0 { parts.append("\(muted) mudo(s)") }
+        if muted > 0 { parts.append(Plural.count(muted, "mudo", "mudos")) }
         if changed > 0 { parts.append("\(changed) com volume ajustado") }
         return parts.joined(separator: " · ")
     }

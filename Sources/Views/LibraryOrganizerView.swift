@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// "Organizar biblioteca": músicas repetidas e metades de pares 7.1.4 sem o outro arquivo.
+/// "Organizar biblioteca": buscar e apagar vários arquivos, músicas repetidas e metades de pares 7.1.4 sem o outro arquivo.
 struct LibraryOrganizerView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(AudioPlayerManager.self) private var player
     @Environment(Surround714Player.self) private var surround714
-    @State private var confirmDeleteExtras = false
-    @State private var pendingCopy: DuplicateCopy?
+    @Environment(StemsPlayer.self) private var stems
+    /// Apagar várias de uma vez passa pelo código (ver `LibraryCleanupView.swift`).
+    @State private var request: DeleteRequest?
+    @State private var pendingOrphan: DriveItem?
 
     var body: some View {
         let groups = offline.duplicateGroups
@@ -17,49 +19,56 @@ struct LibraryOrganizerView: View {
 
         List {
             Section {
+                NavigationLink {
+                    LibraryCleanupView()
+                } label: {
+                    Label("Buscar e apagar", systemImage: "checklist")
+                }
+            } footer: {
+                Text("Todos os arquivos do iPhone: busque, marque vários e apague juntos.")
+            }
+
+            Section {
                 if groups.isEmpty {
                     Label("Nenhuma música repetida", systemImage: "checkmark.circle")
                         .foregroundStyle(.secondary)
                 } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(groups.count) música(s) repetida(s)")
-                            .font(.headline)
-                        Text("\(extraCount) cópia(s) a mais · \(ByteCountFormatter.string(fromByteCount: extraBytes, countStyle: .file)) podem ser liberados")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
-
+                    // As que podem sair sem ouvir, separadas das que precisam ser conferidas: um total só
+                    // ("18 repetidas · 2 cópias a mais") parecia conta errada.
                     if extraCount > 0 {
-                        Button(role: .destructive) {
-                            confirmDeleteExtras = true
-                        } label: {
-                            Label("Apagar as cópias a mais", systemImage: "trash")
+                        summary(
+                            Plural.count(extraCount, "cópia igual", "cópias iguais"),
+                            "Mesmo nome de arquivo. Apagar libera \(ByteCountFormatter.string(fromByteCount: extraBytes, countStyle: .file))."
+                        )
+                        DeleteCopiesButton(copies: safeGroups.flatMap(\.extras), request: $request) {
+                            Label(extraCount == 1 ? "Apagar a cópia a mais" : "Apagar as cópias a mais", systemImage: "trash")
+                                .foregroundStyle(.red)
                         }
                     }
                     if safeGroups.count < groups.count {
-                        Label("\(groups.count - safeGroups.count) grupo(s) com nomes de arquivo diferentes: podem ser mixagens diferentes. Ouça e apague uma a uma.", systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+                        summary(
+                            Plural.count(groups.count - safeGroups.count, "música para conferir", "músicas para conferir"),
+                            "Os nomes dos arquivos são diferentes: podem ser outras mixagens. Ouça e apague uma a uma."
+                        )
                     }
                 }
             } header: {
                 Text("Duplicadas")
             } footer: {
-                Text("Mesmo título, artista, canais e duração. Versões estéreo e multicanal da mesma música não contam como repetidas. Fica a melhor cópia (sem perda e maior); toque numa cópia para ouvir.")
+                Text("Mesmo título, artista, canais e duração. Versões estéreo e multicanal da mesma música não contam como repetidas. Nas cópias iguais, fica a melhor (sem perda e maior). Toque numa cópia para ouvir.")
             }
 
             ForEach(groups) { group in
                 Section {
                     ForEach(group.copies) { copy in
-                        copyRow(copy, isKeeper: copy.id == group.keeper.id)
+                        copyRow(copy, isKeeper: group.namesMatch && copy.id == group.keeper.id)
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(group.keeper.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text(group.namesMatch ? group.keeper.artist : "\(group.keeper.artist) · nomes diferentes, confira")
+                        Text(group.namesMatch ? group.keeper.artist : "\(group.keeper.artist) · confira antes de apagar")
                             .font(.caption)
                     }
                     .textCase(nil)
@@ -73,12 +82,17 @@ struct LibraryOrganizerView: View {
                             Text(item.name).font(.footnote).lineLimit(2)
                             Text(DuplicateFinder.location(of: item)).font(.caption2).foregroundStyle(.secondary)
                         }
+                        .confirmDelete("Apagar “\(item.name)” do iPhone?", isPresented: $pendingOrphan.isRow(item)) {
+                            offline.deleteCopies([DuplicateFinder.copy(of: item)], surround714: surround714, stems: stems)
+                        }
                         .swipeActions {
-                            Button(role: .destructive) {
-                                offline.delete(item)
+                            // Sem role .destructive: a linha só pode sair depois da confirmação.
+                            Button {
+                                pendingOrphan = item
                             } label: {
                                 Label("Apagar", systemImage: "trash")
                             }
+                            .tint(.red)
                         }
                     }
                 } header: {
@@ -90,29 +104,17 @@ struct LibraryOrganizerView: View {
         }
         .navigationTitle("Organizar biblioteca")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "Apagar \(extraCount) cópia(s) a mais do iPhone?",
-            isPresented: $confirmDeleteExtras,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar e manter a melhor de cada", role: .destructive) {
-                delete(safeGroups.flatMap(\.extras))
-            }
-            Button("Cancelar", role: .cancel) {}
-        } message: {
-            Text("Os arquivos são apagados do iPhone. No Drive nada muda.")
+        .deleteWithCode($request)
+    }
+
+    private func summary(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.headline)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .confirmationDialog(
-            "Apagar esta cópia do iPhone?",
-            isPresented: Binding(get: { pendingCopy != nil }, set: { if !$0 { pendingCopy = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingCopy
-        ) { copy in
-            Button("Apagar \(copy.formatLabel)", role: .destructive) {
-                delete([copy])
-                pendingCopy = nil
-            }
-        }
+        .padding(.vertical, 2)
     }
 
     private func copyRow(_ copy: DuplicateCopy, isKeeper: Bool) -> some View {
@@ -140,8 +142,8 @@ struct LibraryOrganizerView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Text(copy.location)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -151,12 +153,10 @@ struct LibraryOrganizerView: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                pendingCopy = copy
-            } label: {
+            DeleteCopiesButton(copies: [copy], request: $request) {
                 Image(systemName: "trash")
                     .foregroundStyle(.red)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -177,13 +177,12 @@ struct LibraryOrganizerView: View {
     private func play(_ copy: DuplicateCopy) {
         if let pair = copy.pair {
             surround714.play(pair, in: [pair])
+        } else if StemsLibrary.isStemsFile(copy.main) {
+            // No player comum só soaria a primeira faixa do arquivo (a voz).
+            let track = StemsTrack(item: copy.main)
+            stems.play(track, in: [track])
         } else {
             Task { await player.play(track: copy.main, in: [copy.main]) }
         }
-    }
-
-    private func delete(_ copies: [DuplicateCopy]) {
-        for pair in copies.compactMap(\.pair) { surround714.forget(pair) }
-        offline.delete(copies.flatMap(\.files))
     }
 }

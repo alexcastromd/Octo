@@ -2,14 +2,23 @@ name: Build iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      maquina:
+        description: 'Máquina do GitHub (as macos-26 usam o Xcode 26: só se a xcode-27 ficar presa na fila)'
+        required: false
+        type: choice
+        options: [xcode-27, macos-26, macos-26-intel]
+        default: xcode-27
 
 concurrency:
-  group: build-ipa-${{ github.ref }}
+  # Com a máquina no nome, tentar na outra não cancela a que já está na fila.
+  group: build-ipa-${{ github.ref }}-${{ inputs.maquina || 'xcode-27' }}
   cancel-in-progress: true
 
 jobs:
   build-ipa:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.maquina || 'xcode-27' }}
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -19,9 +28,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: build
-          key: build-ipa-derived-v2-${{ hashFiles('project.yml', 'Sources/**') }}
+          key: build-ipa-derived-v3-${{ inputs.maquina || 'xcode-27' }}-${{ hashFiles('project.yml', 'Sources/**') }}
           restore-keys: |
-            build-ipa-derived-v2-
+            build-ipa-derived-v3-${{ inputs.maquina || 'xcode-27' }}-
 
       - name: Install XcodeGen
         env:

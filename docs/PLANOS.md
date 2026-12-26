@@ -1,7 +1,7 @@
 # Octo — implementações e ideias
 
 Arquivo vivo com o que já foi feito, o que está esperando e as ideias para depois.
-Última atualização: 19/12/2026.
+Última atualização: 22/12/2026.
 
 ---
 
@@ -29,6 +29,14 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   lista nativa.
 - **Faixas gêmeas**: mesmo título+artista+álbum → rótulo com o que difere (formato/canais, pasta,
   arquivo, data) nas listas e no player.
+- **Drive × biblioteca** (branch `drive-biblioteca`): cada música do Drive mostra se está no iPhone, só no
+  Drive, com versão nova ou talvez repetida. A que entrou por Wi-Fi/AirDrop é reconhecida pelo conteúdo
+  (MD5). Pastas mostram "8 de 12 no iPhone" e "Baixar as que faltam" inclui as subpastas. Downloads seguem
+  com o app em segundo plano, e o índice da biblioteca tem cópia de segurança.
+- **Enviar para o Drive** (branch `drive-envio`): música ou álbum vão para a pasta "Octo" do Drive, um por vez e só
+  no Wi-Fi por padrão. O arquivo do iPhone só é lido. O envio continua de onde parou, e "Salva no Drive" só aparece
+  depois de o MD5 conferir. Sem sincronização automática: apagar de um lado não apaga do outro.
+- **Informações no Drive** (ⓘ em cada música; segurar ou deslizar numa pasta): datas, dono, pasta e comparação com o iPhone.
 - **Pastas vinculadas do iCloud Drive / Arquivos** na aba Fontes: navegar, "N faixas novas",
   importar uma ou todas (baixa do iCloud se preciso).
 - **Abrir com Octo** (Compartilhar → Octo no Arquivos, AirDrop, anexos), um arquivo por vez, com
@@ -45,10 +53,37 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   apagadas; confirmação visual ao copiar endereço do Wi-Fi; "Tocar a seguir" sem duplicar faixa;
   melhorias de performance na Biblioteca.
 
+## 1.1 Feito em 22/12/2026 (ainda sem teste no iPhone)
+
+- **Busca nas listas da Biblioteca**: puxar Álbuns, Artistas, Músicas, Minhas versões ou Sem informações para
+  baixo mostra a busca; os filtros também aparecem ao lado de Ordenar.
+- **Minhas versões refeita** (24/12): só músicas com duas ou mais versões, achadas em toda a coleção (álbuns, sem
+  álbum e Estúdio) pelo nome e pelo artista (`SongVersions`); junta e separa à mão; "Ver as N versões" no menu.
+- **Buscar e apagar** (Organizar biblioteca): todos os arquivos do iPhone, com busca, para marcar vários e
+  apagar juntos. Tudo o que se apaga em Organizar biblioteca pede um código de 4 números criado por você
+  (`DeleteCode`: evita engano, não é senha).
+- **Confirmação de apagar em cima da música**: no iOS 26 o balão aponta para a view em que está preso; agora
+  fica na linha (ou no botão) tocada, na Biblioteca, nos álbuns, nas ocultas, no Estúdio e em Armazenamento.
+- **Painel dos stems sem salto de cor** ao abrir: escurece o fundo da capa em vez de usar um material.
+- **Menu ao segurar uma música no Estúdio**: fila, detalhes, enviar para o Drive, editar e apagar.
+- **Stems no Drive**: a lista mostra o selo "Stems". Se a música já está no iPhone, abre no player do Estúdio;
+  se não, oferece baixar e tocar. Antes ia para o player comum, que só toca a primeira faixa do arquivo.
+- **Ícone do Estúdio**: guitarras no lugar dos controles deslizantes, que pareciam Ajustes.
+- **Separar Atmos dos outros formatos**: chave geral em Ajustes › Biblioteca (desligada por padrão) e
+  escolha por álbum no menu … dele, que vale mais que a geral. O álbum vira dois com o mesmo título
+  (`AlbumGroup.part`); os arquivos e as tags não mudam. Renomear o álbum esquece a escolha dele.
+- **Exportar informações da biblioteca** (Ajustes › Biblioteca): JSON para agentes de IA ou planilha CSV, com o
+  que veio do Drive, o que foi importado e o que está só no Drive (última lista de Músicas do Drive).
+  Montado em `LibraryExport`.
+
 ## 2. Pendências conhecidas
 
 - **Erro do Google Drive `invalid_client`**: Client ID do OAuth apagado no Google Cloud ou que não
   bate com o bundle `com.mixandmaster.drive71player`.
+- **Testar no iPhone o envio para o Drive** (branch `drive-envio`; os testes automáticos usam um Drive simulado):
+  permissão nova do Google, envio com a tela bloqueada, continuar depois de fechar o app e "Já estava no Drive" ao reenviar.
+- **Drive × biblioteca**: estados e download com a tela bloqueada testados no iPhone em 22/12/2026. Falta só ver a
+  seta laranja ("Versão nova no Drive") trocar o arquivo, quando houver uma música assim.
 - **Exportação 7.1 em AAC (no pipeline de upmix)**: os M4A saem como 7.1 MPEG-B (C Lc Rc L R Ls Rs LFE).
   Se os canais 7–8 são traseiros, o iOS toca na frente. Exportar como 7.1 surround
   (ex.: `afconvert -l MPEG_7_1_C`) ou em ALAC/FLAC.
@@ -78,8 +113,8 @@ Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arqui
   `AVAudioMix` com o volume de cada uma; pausa os outros players (`.stemsWillPlay`), tela bloqueada,
   mini player e mistura lembrada por música (`StemsMixStore`).
 - `StemsPlayerView`: mesma cara do Tocando agora, com **Capa | Stems** na barra de baixo. Lista dos
-  grupos: tocar tira/coloca, segurar deixa só ele; o ícone de controles abre a folha com o volume do
-  grupo e de cada stem.
+  grupos: tocar tira/coloca, segurar deixa só ele. O ícone de controles abre uma janela com os stems
+  do grupo: tocar liga/desliga, deslizar para os lados muda o volume.
 - Falta: medidor de nível real por grupo (hoje o ícone só anima enquanto toca); se a troca de volume
   tiver atraso ou estalo, passar para `AVAudioEngine` com um `AVAudioPlayerNode` por faixa.
 
@@ -103,6 +138,30 @@ Ouvir uma música e ir tirando instrumentos, sem que ela vire "um monte de arqui
 - **Volume igual entre faixas** (ReplayGain / medição ao baixar).
 - **Exportar binaural** de uma faixa 7.1 para compartilhar.
 - **Mixer salvo por faixa individual** (hoje pode ser mantido entre faixas pelo nome do canal).
+
+### Compartilhar mais código entre os players (anotado em 21/12/2026, sem data para fazer)
+**Por que há três players:** cada um abre um tipo de arquivo. Biblioteca (`AudioPlayerManager`): um
+arquivo com todos os canais. 7.1.4 (`Surround714Player`): dois FLACs (base de 8 canais + alturas de 4),
+porque FLAC aceita no máximo 8 canais. Stems (`StemsPlayer`): um `.m4a` com uma faixa por stem. Para
+quem usa, biblioteca e 7.1.4 são quase iguais (canais, Palco, mudo, solo, volume, predefinições).
+
+**Já compartilhado:** `FullPlayerLayout`, `PlaybackClock`, `NowPlayingCenterHelper` e `PlaybackRouter`
+(os três); `LiveChannelStage`, `ChannelPresetButton` e `ChannelMeter` (biblioteca e 7.1.4).
+
+**Daria para unir, do melhor custo-benefício para o pior:**
+1. **Regras do mixer** (biblioteca + 7.1.4): o `Surround714Player` reescreve mudo, solo, volume,
+   predefinição e restaurar; usar o `ChannelMix`, já testado. Abre caminho para o 7.1.4 lembrar o mixer.
+2. **Ligações, fone desconectado e reinício do áudio** (os três): o `Surround714Player` ainda escuta o
+   iOS sozinho em `observe()`; passar para `AudioSessionLifecycleParticipant`, como os outros.
+3. **Fila** (os três): só a biblioteca usa `PlaybackQueue`, que só aceita `DriveItem`. Se aceitasse
+   qualquer tipo de faixa, 7.1.4 e Stems poderiam ganhar aleatório e repetir. Só vale se fizer falta.
+
+**Manter separado:** o motor de som e o carregamento de cada um, e o mixer dos Stems (controla
+instrumentos e grupos, não caixas de som).
+
+**Ideia maior, não pedida por enquanto:** o par 7.1.4 virar uma música normal na biblioteca, com a
+mesma tela e uma fila só, mantendo os dois motores por baixo. Pode haver uma pequena pausa na troca
+entre uma faixa comum e uma 7.1.4.
 
 ### Importação e biblioteca
 - **Extensão de compartilhamento** para mandar várias músicas de uma vez (pode não instalar com conta grátis).

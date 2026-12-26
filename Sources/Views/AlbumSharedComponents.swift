@@ -1,30 +1,126 @@
 import Foundation
 import SwiftUI
+import UIKit
 
-/// Botão de vidro em pílula usado no cabeçalho de álbuns (Biblioteca e Estúdio).
-struct AlbumHeaderButton: View {
-    let title: String
-    let icon: String
-    var foreground: Color = .white
-    let action: () -> Void
-
-    init(_ title: String, icon: String, foreground: Color = .white, action: @escaping () -> Void) {
-        self.title = title
-        self.icon = icon
-        self.foreground = foreground
-        self.action = action
-    }
+/// Botões do cabeçalho do álbum (Biblioteca e Estúdio): voltar, tocar, aleatório e, se houver, "Mais".
+/// Voltar e editar ficam aqui, e não no alto da tela, para a capa poder ser maior.
+struct AlbumHeaderActions<MenuItems: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let isEmpty: Bool
+    let onPlay: () -> Void
+    let onShuffle: () -> Void
+    @ViewBuilder let menuItems: () -> MenuItems
 
     var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(foreground)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
+        OctoGlassContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Button { dismiss() } label: { icon("chevron.left", label: "Voltar") }
+                    .buttonBorderShape(.circle)
+
+                Button(action: onPlay) {
+                    Label("Reproduzir", systemImage: "play.fill")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                }
+                .buttonBorderShape(.capsule)
+                .disabled(isEmpty)
+
+                Button(action: onShuffle) { icon("shuffle", label: "Aleatório") }
+                    .buttonBorderShape(.circle)
+                    .disabled(isEmpty)
+
+                if MenuItems.self != EmptyView.self {
+                    Menu { menuItems() } label: { icon("ellipsis", label: "Mais") }
+                        .menuStyle(.button)
+                        .buttonBorderShape(.circle)
+                        .disabled(isEmpty)
+                }
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.primary)
+            .buttonStyle(.glass)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
+    }
+
+    private func icon(_ name: String, label: String) -> some View {
+        Image(systemName: name)
+            .frame(width: 30, height: 36)
+            .accessibilityLabel(label)
+    }
+}
+
+/// Conteúdo dos botões da barra de seleção (ícone e nome embaixo), na Biblioteca e no Estúdio.
+struct BatchBarLabel: View {
+    let title: String
+    let icon: String
+    var isDestructive = false
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(height: 22)
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(isDestructive ? Color.red : Color.primary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
+        .contentShape(Rectangle())
+    }
+}
+
+extension AlbumHeaderActions where MenuItems == EmptyView {
+    init(isEmpty: Bool, onPlay: @escaping () -> Void, onShuffle: @escaping () -> Void) {
+        self.init(isEmpty: isEmpty, onPlay: onPlay, onShuffle: onShuffle) { EmptyView() }
+    }
+}
+
+extension View {
+    /// Esconde o voltar da barra (há outro no cabeçalho) sem perder o gesto de voltar pela borda, que o
+    /// iOS desliga junto com o botão.
+    func albumBackButton(isHidden: Bool, allowsSwipe: Bool) -> some View {
+        navigationBarBackButtonHidden(isHidden)
+            .background { SwipeBackKeeper(isEnabled: allowsSwipe).accessibilityHidden(true) }
+    }
+}
+
+private struct SwipeBackKeeper: UIViewControllerRepresentable {
+    let isEnabled: Bool
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.allowsSwipe = isEnabled
+    }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var allowsSwipe = true
+        private weak var navigation: UINavigationController?
+        private weak var original: UIGestureRecognizerDelegate?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let gesture = navigationController?.interactivePopGestureRecognizer,
+                  gesture.delegate !== self else { return }
+            navigation = navigationController
+            original = gesture.delegate
+            gesture.delegate = self
+        }
+
+        /// As outras telas voltam a usar a regra do sistema.
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard let gesture = navigation?.interactivePopGestureRecognizer, gesture.delegate === self else { return }
+            gesture.delegate = original
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            allowsSwipe && (navigation?.viewControllers.count ?? 0) > 1
+        }
     }
 }
 

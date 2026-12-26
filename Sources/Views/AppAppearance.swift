@@ -22,6 +22,8 @@ struct SettingsRow: View {
     let icon: String
     let color: Color
     var value: String? = nil
+    /// O que a opção faz, logo abaixo dela (no rodapé da seção não dava para saber de qual era).
+    var detail: String? = nil
 
     var body: some View {
         if let value {
@@ -37,7 +39,14 @@ struct SettingsRow: View {
 
     private var label: some View {
         Label {
-            Text(title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         } icon: {
             SettingsIcon(systemName: icon, color: color)
         }

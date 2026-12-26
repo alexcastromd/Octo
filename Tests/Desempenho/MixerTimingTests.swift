@@ -499,6 +499,7 @@ final class MixerTimingTests: PlaybackTimingTestCase {
         }
 
         let firstGroup = try XCTUnwrap(stemsPlayer.manifest?.grupos.first)
+        let firstStem = try XCTUnwrap(firstGroup.stems.first)
         XCTAssertEqual(stemsPlayer.manifest?.grupos.count, 6)
 
         TimingBench.measure("Stems 24 faixas · mudo, solo e restaurar tocando", repetitions: 15) {
@@ -509,11 +510,11 @@ final class MixerTimingTests: PlaybackTimingTestCase {
             stemsPlayer.resetMix()
         }
 
-        TimingBench.measure("Stems 24 faixas · arrastar fader 60 passos + commitMix", repetitions: 15) {
+        TimingBench.measure("Stems 24 faixas · arrastar fader 60 passos e soltar", repetitions: 15) {
             for step in 0..<60 {
-                stemsPlayer.setGroupGain(Float(step) / 60, for: firstGroup, persist: false)
+                stemsPlayer.previewStemGain(Float(step) / 60, for: firstStem, in: firstGroup)
             }
-            stemsPlayer.commitMix()
+            stemsPlayer.setStemGain(0.5, for: firstStem, in: firstGroup)
         }
 
         await TimingBench.measureAsync("Stems 24 faixas · 5 seeks com chase-seek", repetitions: 5) {

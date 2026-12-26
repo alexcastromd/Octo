@@ -122,6 +122,21 @@ final class StudioPlayerTests: PlayerTestCase {
         XCTAssertEqual(player.mix, savedB)
     }
 
+    func testStemsQueueInsertsWithoutRepeating() {
+        let a = stems("A"), b = stems("B"), c = stems("C"), d = stems("D")
+        player.play(a, in: [a, b, c])
+        player.playNext(d)
+        player.playNext(c)   // já estava na fila: só muda de lugar
+        player.addToQueue(b) // idem
+        player.addToQueue(a) // a atual não se repete
+        var order: [String] = []
+        for _ in 0..<3 {
+            player.next()
+            order.append(player.current?.title ?? "")
+        }
+        XCTAssertEqual(order, ["C", "D", "B"])
+    }
+
     func testStemsLoadFailureShowsErrorAndDoesNotPlay() async {
         let track = stems("Quebrada")
         player.play(track, in: [track])

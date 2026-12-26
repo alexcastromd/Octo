@@ -9,8 +9,10 @@ struct Surround714View: View {
     @Namespace private var albumZoom
     var onOpenStemsPlayer: () -> Void = {}
     @State private var pendingStemsDelete: StemsTrack?
+    @State private var trackActions = TrackActionState()
     @State private var sortedAlbums: [StemsAlbum] = []
     @State private var sortedStemsTracks: [StemsTrack] = []
+    @State private var searchText = ""
     @AppStorage("s714.grouping") private var groupingRaw: String = Grouping.albums.rawValue
     @AppStorage("studio.sort") private var sort: StudioSort = .recent
 
@@ -55,13 +57,30 @@ struct Surround714View: View {
         let revision: Int
         let sort: StudioSort
         let grouping: Grouping
+        let query: String
     }
 
     private var studioListKey: StudioListKey {
-        StudioListKey(revision: offline.libraryRevision, sort: sort, grouping: grouping)
+        StudioListKey(revision: offline.libraryRevision, sort: sort, grouping: grouping, query: query)
+    }
+
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Cada palavra pode estar num campo diferente ("jao santo" acha "Santo", de Jão).
+    private func matches(_ track: StemsTrack) -> Bool {
+        let fields = [track.title, track.artist, track.albumTitle, track.item.name]
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            fields.contains { $0.localizedStandardContains(word) }
+        }
     }
 
     private func refreshStudioLists() {
+        // Buscando, sempre a lista de músicas: a prateleira mostra só duas ou três de cada álbum e a
+        // encontrada podia ficar escondida em "Mais N".
+        guard query.isEmpty else {
+            sortedStemsTracks = makeSortedStemsTracks().filter(matches)
+            return
+        }
         switch grouping {
         case .albums:
             sortedAlbums = makeSortedAlbums()
@@ -128,7 +147,7 @@ struct Surround714View: View {
             Group {
                 if isEmpty {
                     List { emptySection }
-                } else if grouping == .albums {
+                } else if grouping == .albums && query.isEmpty {
                     ScrollView {
                         LazyVStack(spacing: 28) {
                             ForEach(sortedAlbums) { album in
@@ -136,7 +155,8 @@ struct Surround714View: View {
                                     album: album,
                                     zoomNamespace: albumZoom,
                                     onPlay: { playStems($0, album.tracks) },
-                                    onDelete: { pendingStemsDelete = $0 },
+                                    onDelete: deleteStems,
+                                    actions: $trackActions,
                                     albumPage: { albumPage(album) }
                                 )
                             }
@@ -152,9 +172,22 @@ struct Surround714View: View {
                                 stemsButton(track, in: list)
                             }
                         } header: {
-                            Text("Stems · \(list.count) faixa(s)")
+                            if !list.isEmpty { Text(Plural.count(list.count, "música", "músicas")).textCase(nil) }
                         }
                     }
+                    // O mesmo fundo da visualização por álbuns (e da Biblioteca).
+                    .listStyle(.plain)
+                }
+            }
+            // Sempre à vista. Na gaveta de cima: sem isso o iOS 26 põe o campo junto do mini player.
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Música, artista ou álbum"
+            )
+            .overlay {
+                if !query.isEmpty && !offline.stemsTracks.contains(where: matches) {
+                    ContentUnavailableView.search(text: query)
                 }
             }
             .navigationTitle("Estúdio")
@@ -176,18 +209,7 @@ struct Surround714View: View {
         .onChange(of: studioListKey, initial: true) { _, _ in
             refreshStudioLists()
         }
-        .confirmationDialog(
-            "Apagar esta música em stems do iPhone?",
-            isPresented: Binding(get: { pendingStemsDelete != nil }, set: { if !$0 { pendingStemsDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingStemsDelete
-        ) { track in
-            Button("Apagar \(track.title)", role: .destructive) {
-                stemsPlayer.forget(track)
-                offline.delete([track.item])
-                pendingStemsDelete = nil
-            }
-        }
+        .trackActionSheets($trackActions)
     }
 
     private func albumPage(_ album: StemsAlbum) -> some View {
@@ -203,15 +225,22 @@ struct Surround714View: View {
                     items: live?.tracks ?? []
                 )
             },
+            itemFile: \.item,
             itemTitle: \.title,
             itemTrackNumber: \.item.trackNumber,
             itemDuration: \.duration,
             isCurrent: { $0.isSame(as: activeStemsPlayer.current) },
             isPlaying: { activeStemsPlayer.isPlaying },
             onPlay: playStems,
-            onDelete: { pendingStemsDelete = $0 }
+            itemMenu: { StudioTrackMenu(track: $0, actions: $trackActions) },
+            onDelete: deleteStems
         )
         .navigationTransition(.zoom(sourceID: album.id, in: albumZoom))
+    }
+
+    private func deleteStems(_ track: StemsTrack) {
+        stemsPlayer.forget(track)
+        offline.delete([track.item])
     }
 
     private func playStems(_ track: StemsTrack, _ list: [StemsTrack]) {
@@ -223,29 +252,32 @@ struct Surround714View: View {
         Button {
             playStems(track, list)
         } label: {
-            StudioTrackRow(
-                artworkFilename: track.item.artworkFilename,
-                title: track.title,
-                artist: track.artist,
-                badge: .stems,
-                bytes: track.bytes,
-                isCurrent: track.isSame(as: stemsPlayer.current)
-            )
+            StudioTrackRow(track: track)
         }
         .buttonStyle(.plain)
+        .confirmDelete("Apagar “\(track.title)” do iPhone?", isPresented: $pendingStemsDelete.isRow(track)) {
+            deleteStems(track)
+        }
+        .contextMenu {
+            StudioTrackMenu(track: track, actions: $trackActions)
+            StudioDeleteButton { pendingStemsDelete = track }
+        }
         .swipeActions {
-            Button(role: .destructive) {
+            // Sem role .destructive: ele tira a linha da lista na hora, mas a faixa só sai dos
+            // dados depois da confirmação; a lista fica fora de sincronia e o app pode fechar.
+            Button {
                 pendingStemsDelete = track
             } label: {
                 Label("Apagar", systemImage: "trash")
             }
+            .tint(.red)
         }
     }
 
     private var emptySection: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Nenhum stem no Estúdio ainda", systemImage: "slider.horizontal.3")
+                Label("Nenhum stem no Estúdio ainda", systemImage: "guitars.fill")
                     .font(.headline)
                 Text("**Stems:** no Mac, rode `tools/octo-stems.py` na pasta dos stems. Ele gera um \"… [stems].m4a\" por música. Envie para o app.")
                     .font(.callout)
@@ -343,6 +375,10 @@ struct Surround714PlayerView: View {
                 }
             },
             notices: {
+                if player.isMixerTouched && panel != .palco {
+                    StageEditsNotice(mutedCount: player.mutedChannels.count) { panelRaw = Panel.palco.rawValue }
+                }
+
                 if player.fellBackFrom3D {
                     Label("O modo 3D falhou na última vez e foi trocado por Sistema.", systemImage: "exclamationmark.triangle")
                         .font(.caption)

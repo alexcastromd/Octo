@@ -474,7 +474,7 @@ private final class HTTPConnectionHandler {
         async function uploadFiles(items) {
           const skipped = items.filter(i => !isAudio(i.file.name)).length;
           items = items.filter(i => isAudio(i.file.name));
-          if (skipped > 0) alertRow(`${skipped} arquivo(s) que não são áudio foram ignorados.`);
+          if (skipped > 0) alertRow(skipped === 1 ? "1 arquivo que não é áudio foi ignorado." : `${skipped} arquivos que não são áudio foram ignorados.`);
           if (items.length === 0) return;
           const pin = encodeURIComponent(pinInput.value.trim());
           try {

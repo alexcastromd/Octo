@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import ImageIO
 import UIKit
 
 struct ExtractedTrackMetadata {
@@ -190,22 +191,22 @@ enum MetadataExtractor {
         return (n > 0 ? n : nil, atmos)
     }
 
+    /// Capa gravada no app: até 1400 px, o tamanho em que o player a mostra. Com 600 px ela era ampliada
+    /// quase duas vezes no player e na página do álbum e parecia borrada.
     static func compressArtwork(_ data: Data) -> Data {
-        guard let image = UIImage(data: data) else { return data }
-        let maxSide: CGFloat = 600
-        let size = image.size
-        let scale = min(maxSide / max(size.width, 1), maxSide / max(size.height, 1), 1.0)
-        if scale < 1.0 {
-            let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-            // Sem scale = 1 o renderer usa a escala da tela e a "capa de 600" sai com 1800 px.
-            let format = UIGraphicsImageRendererFormat.default()
-            format.scale = 1
-            let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
-            let resized = renderer.image { _ in
-                image.draw(in: CGRect(origin: .zero, size: newSize))
-            }
-            return resized.jpegData(compressionQuality: 0.85) ?? data
-        }
-        return image.jpegData(compressionQuality: 0.88) ?? data
+        let maxSide = ArtworkSize.full.rawValue
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int,
+              let height = info[kCGImagePropertyPixelHeight] as? Int else { return data }
+        // Já cabe e já é JPEG: guarda como veio, sem perder qualidade comprimindo de novo.
+        if max(width, height) <= maxSide, (CGImageSourceGetType(source) as String?) == "public.jpeg" { return data }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: min(maxSide, max(width, height))
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return data }
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.9) ?? data
     }
 }

@@ -3,17 +3,18 @@ import SwiftUI
 /// Fila de reprodução: faixa atual, "A seguir" com arrastar para reordenar,
 /// deslizar para remover e toque para pular.
 struct QueueView: View {
-    @Environment(AudioPlayerManager.self) private var player
-    @Environment(OfflineManager.self) private var offline
+    let player: any PlayerQueue
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
 
     var body: some View {
         Group {
             List {
-                if let current = player.currentTrack {
+                if let current = player.queueCurrent {
                     Section("Tocando agora") {
                         QueueRow(
                             track: current,
-                            artwork: player.currentArtwork,
+                            artwork: player.queueArtwork,
                             isCurrent: true,
                             isPlaying: player.isPlaying,
                             accent: .primary
@@ -31,7 +32,7 @@ struct QueueView: View {
                             let offset = row.offset
                             let track = row.track
                             Button {
-                                Task { await player.jumpToUpNext(offset: offset) }
+                                player.playUpNext(offset: offset)
                             } label: {
                                 QueueRow(
                                     track: track,
@@ -55,8 +56,21 @@ struct QueueView: View {
                         Text("A seguir")
                         Spacer()
                         if !player.upNext.isEmpty {
-                            Text("\(player.upNext.count) faixa(s)")
+                            Text(Plural.count(player.upNext.count, "música", "músicas"))
                                 .textCase(nil)
+                            Button("Limpar") { confirmClear = true }
+                                .font(.subheadline.weight(.semibold))
+                                .textCase(nil)
+                                .padding(.leading, 8)
+                                .confirmationDialog(
+                                    "Tirar todas as músicas de A seguir?",
+                                    isPresented: $confirmClear,
+                                    titleVisibility: .visible
+                                ) {
+                                    Button("Limpar a fila", role: .destructive) { player.clearUpNext() }
+                                } message: {
+                                    Text("A música atual continua tocando. Nada é apagado do iPhone.")
+                                }
                         }
                     }
                 } footer: {
@@ -67,12 +81,15 @@ struct QueueView: View {
             }
             .scrollContentBackground(.hidden)
             .background {
-                ArtworkBlurBackground(artwork: player.currentArtwork)
+                ArtworkBlurBackground(artwork: player.queueArtwork)
             }
             .navigationTitle("Fila")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         player.toggleShuffle()
                     } label: {
@@ -135,6 +152,7 @@ private struct QueueRow: View {
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? accent : .primary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Text(track.displayArtist)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -142,6 +160,12 @@ private struct QueueRow: View {
             }
 
             Spacer(minLength: 4)
+
+            if let badge = track.channelBadge {
+                Text(badge)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
 
             if isCurrent && isPlaying {
                 Image(systemName: "waveform")
