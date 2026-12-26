@@ -10,10 +10,12 @@ struct CompareFlowView: View {
     var suggested: [DriveItem]? = nil
     @State private var search = ""
 
-    /// Outras versões da música: mesmo título, artista e álbum (sem acento/maiúscula),
-    /// o mesmo critério das faixas gêmeas. Duas "Saudade" de artistas diferentes não entram.
+    /// Outras versões da música: as de "Minhas versões"; sem elas, mesmo título, artista e
+    /// álbum, o critério das faixas gêmeas. Duas "Saudade" de artistas diferentes não entram.
     private var sameSong: [DriveItem] {
         if let suggested { return suggested.filter { $0.id != first.id } }
+        let known = offline.versionGroup(containing: first)?.library.filter { $0.id != first.id } ?? []
+        if !known.isEmpty { return known }
         return offline.libraryTracks.filter { $0.id != first.id && Self.isSameSong(first, $0) }
     }
 
@@ -60,7 +62,7 @@ struct CompareFlowView: View {
                             NavigationLink {
                                 CompareView(a: first, b: track, onClose: { dismiss() })
                             } label: {
-                                CompareTrackRow(track: track, detail: offline.twinLabel(for: track) ?? Self.where_(track))
+                                CompareTrackRow(track: track, detail: versionDetail(track))
                             }
                         }
                     }
@@ -85,6 +87,15 @@ struct CompareFlowView: View {
                 }
             }
         }
+    }
+
+    /// "v12 Rear · 7.1 · Ariana Remixed": o que muda de uma versão para a outra.
+    private func versionDetail(_ track: DriveItem) -> String {
+        guard offline.versionGroup(containing: first)?.tracks.contains(where: { $0.id == track.id }) == true else {
+            return offline.twinLabel(for: track) ?? Self.where_(track)
+        }
+        return [SongVersions.label(for: track), SongVersions.badge(for: track), SongVersions.detail(for: track, among: [first] + sameSong)]
+            .joined(separator: " · ")
     }
 
     private static func normalized(_ s: String) -> String {

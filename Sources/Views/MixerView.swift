@@ -173,16 +173,17 @@ struct ChannelPresetButton: View {
                 Text("Nenhuma predefinição muda algo nesta faixa")
             } else {
                 Picker("Predefinição", selection: selection) {
-                    if !builtIns.isEmpty {
-                        Section("Prontas") {
-                            ForEach(builtIns) { preset in
+                    // As suas primeiro: no fim da lista era preciso rolar para chegar nelas.
+                    if !mine.isEmpty {
+                        Section("Minhas") {
+                            ForEach(mine) { preset in
                                 Label(preset.name, systemImage: preset.symbol).tag(preset.id as String?)
                             }
                         }
                     }
-                    if !mine.isEmpty {
-                        Section("Minhas") {
-                            ForEach(mine) { preset in
+                    if !builtIns.isEmpty {
+                        Section("Prontas") {
+                            ForEach(builtIns) { preset in
                                 Label(preset.name, systemImage: preset.symbol).tag(preset.id as String?)
                             }
                         }
@@ -285,32 +286,41 @@ private struct ChannelStripRow: View {
                 .frame(width: 36, alignment: .leading)
                 .foregroundStyle(isMuted ? .secondary : .primary)
 
-            Slider(
-                value: Binding(
-                    get: { shownValue },
-                    set: { newValue in
-                        dragValue = newValue
-                        let now = ProcessInfo.processInfo.systemUptime
-                        if throttle.shouldSend(value: newValue, now: now, baseline: Double(gain)) {
-                            (onLiveGain ?? onGain)(Float(newValue))
-                        }
-                    }
-                ),
-                in: 0...1,
-                onEditingChanged: { editing in
-                    if editing {
-                        throttle.reset()
-                    } else {
-                        if let value = dragValue {
-                            onGain(Float(value))
-                            dragValue = nil
-                        }
-                        throttle.reset()
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                if let name = ChannelNames.name(for: label) {
+                    Text(name)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-            )
-            .disabled(isMuted)
-            .accessibilityLabel("Volume do canal \(label)")
+                Slider(
+                    value: Binding(
+                        // Mudo aparece vazio; o volume guardado volta ao religar.
+                        get: { isMuted ? 0 : shownValue },
+                        set: { newValue in
+                            dragValue = newValue
+                            let now = ProcessInfo.processInfo.systemUptime
+                            if throttle.shouldSend(value: newValue, now: now, baseline: Double(gain)) {
+                                (onLiveGain ?? onGain)(Float(newValue))
+                            }
+                        }
+                    ),
+                    in: 0...1,
+                    onEditingChanged: { editing in
+                        if editing {
+                            throttle.reset()
+                        } else {
+                            if let value = dragValue {
+                                onGain(Float(value))
+                                dragValue = nil
+                            }
+                            throttle.reset()
+                        }
+                    }
+                )
+                .disabled(isMuted)
+                .accessibilityLabel("Volume do canal \(ChannelNames.name(for: label) ?? label)")
+            }
 
             Text(isMuted ? "mudo" : "\(Int((shownValue * 100).rounded()))%")
                 .font(.caption.monospacedDigit())

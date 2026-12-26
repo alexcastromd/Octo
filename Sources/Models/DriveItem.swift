@@ -57,6 +57,13 @@ struct DriveItem: Identifiable, Codable, Hashable {
     /// Edições feitas no app (nome, álbum, capa...). Ficam por cima das tags do arquivo e
     /// sobrevivem a uma nova leitura das tags; o arquivo de música não é alterado.
     var userEdits: TrackEdits? = nil
+    /// MD5 do conteúdo: na lista do Drive vem do Google; na biblioteca é lido do arquivo do
+    /// iPhone. Iguais = mesma música, mesmo que tenha entrado por Wi-Fi ou AirDrop.
+    var contentMD5: String? = nil
+    /// Arquivos do Drive com o mesmo conteúdo desta faixa, que entrou por outro caminho.
+    var linkedDriveIDs: [String]? = nil
+    /// Quando o arquivo (ou a pasta) entrou no Google Drive. Só nas listas do Drive.
+    var driveCreatedAt: Date? = nil
 
     /// Reaplica as edições do usuário sobre os campos lidos do arquivo.
     mutating func applyUserEdits() {
@@ -184,12 +191,30 @@ struct DriveItem: Identifiable, Codable, Hashable {
 }
 
 struct AlbumGroup: Identifiable, Hashable {
+    /// Metade de um álbum mostrado em dois: as faixas Atmos ou todas as outras (7.1, 5.1, estéreo).
+    enum Part: Hashable {
+        case atmos, others
+    }
+
     /// Chave normalizada (artista do álbum + título), igual à usada no agrupamento.
+    /// A metade Atmos de um álbum separado ganha um sufixo; a outra fica com a chave original.
     let id: String
     let title: String
     let artist: String
     let artworkFilename: String?
     let tracks: [DriveItem]
+    /// nil = álbum inteiro. O título é o mesmo nas duas metades (é o que a edição grava nas faixas).
+    var part: Part? = nil
+
+    /// Chave do álbum inteiro, igual nas duas metades.
+    var baseID: String {
+        part == .atmos ? String(id.dropLast(LibraryGrouping.atmosSuffix.count)) : id
+    }
+
+    /// Tem Atmos junto com outro formato: dá para separar.
+    var mixesAtmos: Bool {
+        LibraryGrouping.mixesAtmos(tracks)
+    }
 }
 
 struct ArtistGroup: Identifiable, Hashable {
@@ -323,6 +348,11 @@ struct AudioStreamInfo: Equatable {
         case 12: return "7.1.4"
         default: return "\(n) ch"
         }
+    }
+
+    /// "7.1", "Atmos 5.1": sem o "(8 ch)", como nos selos das listas.
+    var compactChannelBadge: String {
+        shortChannelBadge.replacingOccurrences(of: #" \(\d+ ch\)$"#, with: "", options: .regularExpression)
     }
 
     var shortChannelBadge: String {

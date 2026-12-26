@@ -11,6 +11,7 @@ struct OctoApp: App {
     @State private var surround714: Surround714Player
     @State private var stems: StemsPlayer
     @State private var presetStore: ChannelPresetStore
+    @State private var driveUploads: DriveUploadManager
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
 
@@ -27,9 +28,18 @@ struct OctoApp: App {
         let offline = OfflineManager(scanOnInit: !isDemoLibrary)
         if isDemoLibrary {
             offline.loadUITestDemoLibrary()
+        } else {
+            offline.resumeBackgroundDownloads()
         }
         #else
         let offline = OfflineManager()
+        offline.resumeBackgroundDownloads()
+        #endif
+        let uploads = DriveUploadManager(auth: auth, offline: offline)
+        #if DEBUG
+        if !isDemoLibrary { uploads.resume() }
+        #else
+        uploads.resume()
         #endif
         let player = AudioPlayerManager()
         let surround = Surround714Player()
@@ -54,12 +64,14 @@ struct OctoApp: App {
         player.surround714Player = surround
         stemsPlayer.offline = offline
         stemsPlayer.mainPlayer = player
+        player.stemsPlayer = stemsPlayer
         _authService = State(initialValue: auth)
         _offlineManager = State(initialValue: offline)
         _playerManager = State(initialValue: player)
         _surround714 = State(initialValue: surround)
         _stems = State(initialValue: stemsPlayer)
         _presetStore = State(initialValue: presets)
+        _driveUploads = State(initialValue: uploads)
 
         // O que as ações (App Intents) recebem por @Dependency.
         AppDependencyManager.shared.add { player }
@@ -80,6 +92,7 @@ struct OctoApp: App {
                 .environment(surround714)
                 .environment(stems)
                 .environment(presetStore)
+                .environment(driveUploads)
                 .preferredColorScheme(selectedTheme.colorScheme)
                 .onAppear {
                     // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo"
@@ -90,6 +103,10 @@ struct OctoApp: App {
                 .onOpenURL { url in
                     guard url.isFileURL else { return }
                     Task { await offlineManager.importExternalFiles([url]) }
+                }
+                // Entrou de novo no Google: os envios parados continuam.
+                .onChange(of: authService.canUpload) { _, canUpload in
+                    if canUpload { driveUploads.start() }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     // O app fica vivo em segundo plano tocando música; não deixa
@@ -103,6 +120,14 @@ struct OctoApp: App {
                         wifiServer.stop()
                     }
                 }
+        }
+        // Os downloads do Drive terminaram com o app suspenso ou fechado.
+        .backgroundTask(.urlSession(OfflineManager.downloadSessionID)) {
+            await offlineManager.finishBackgroundDownloads()
+        }
+        // Um envio ao Drive terminou com o app suspenso ou fechado.
+        .backgroundTask(.urlSession(DriveUploadManager.sessionID)) {
+            await driveUploads.finishBackgroundEvents()
         }
     }
 }

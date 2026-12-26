@@ -37,13 +37,13 @@ struct DuplicateGroup: Identifiable, Hashable {
 /// Mesma música = mesmo título (sem maiúsculas/acentos e sem "(1)" de cópia do Finder),
 /// mesmo artista principal (sem "feat."), mesmo tipo de canais (estéreo, 5.1, Atmos, 7.1.4…)
 /// e duração parecida (até 2 s de diferença). Versões estéreo e multicanal da mesma música
-/// NÃO contam como repetidas: são mixagens diferentes.
+/// NÃO contam como repetidas: são mixagens diferentes. Stems só são comparados com stems.
 enum DuplicateFinder {
     static let durationTolerance: Double = 2
 
     static func find(tracks: [DriveItem], pairs: [Surround714Pair]) -> [DuplicateGroup] {
         var copies: [DuplicateCopy] = []
-        for track in tracks where !Surround714Library.isPairFile(track) && !StemsLibrary.isStemsFile(track) {
+        for track in tracks where !Surround714Library.isPairFile(track) {
             copies.append(copy(of: track))
         }
         for pair in pairs {
@@ -73,9 +73,11 @@ enum DuplicateFinder {
 
     // MARK: - Copies
 
-    private static func copy(of track: DriveItem) -> DuplicateCopy {
+    static func copy(of track: DriveItem) -> DuplicateCopy {
         var format = track.formatBadge
         if let badge = track.channelBadge { format += " · " + badge }
+        // "M4A" não dizia que é um arquivo de stems, e não uma cópia comum da música.
+        if StemsLibrary.isStemsFile(track) { format = "Stems" }
         return DuplicateCopy(
             id: track.id,
             files: [track],
@@ -90,7 +92,7 @@ enum DuplicateFinder {
         )
     }
 
-    private static func copy(of pair: Surround714Pair) -> DuplicateCopy {
+    static func copy(of pair: Surround714Pair) -> DuplicateCopy {
         DuplicateCopy(
             id: pair.id,
             files: [pair.base, pair.heights],
@@ -130,6 +132,7 @@ enum DuplicateFinder {
         let title = track.displayTitle
         let hasTag = !(track.metaTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard !hasTag else { return title }
+        if StemsLibrary.isStemsFile(track) { return StemsLibrary.nameWithoutTag(track.name) }
         let patterns = [#"\s*\(\d{1,2}\)$"#, #"\s+(copy|cópia|copia)( \d+)?$"#, #"\s+-\s+(copy|cópia|copia)$"#]
         var result = title
         for p in patterns {
@@ -145,6 +148,7 @@ enum DuplicateFinder {
     private static func channelKind(_ copy: DuplicateCopy) -> String {
         if copy.pair != nil { return "714" }
         let track = copy.main
+        if StemsLibrary.isStemsFile(track) { return "stems" }
         if track.isAtmos == true { return "atmos" }
         let n = track.channelCount ?? 2
         return n <= 2 ? "st" : "\(n)ch"

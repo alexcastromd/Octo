@@ -36,7 +36,7 @@ final class ScreenshotsUITests: XCTestCase {
             albumButton.tap()
             sleep(1)
             capture("06-album-detail", in: app)
-            let backButton = app.navigationBars.buttons.element(boundBy: 0)
+            let backButton = app.buttons["Voltar"].firstMatch
             if backButton.waitForExistence(timeout: 3) {
                 backButton.tap()
                 sleep(1)
@@ -45,7 +45,7 @@ final class ScreenshotsUITests: XCTestCase {
             albumLabel.tap()
             sleep(1)
             capture("06-album-detail", in: app)
-            let backButton = app.navigationBars.buttons.element(boundBy: 0)
+            let backButton = app.buttons["Voltar"].firstMatch
             if backButton.waitForExistence(timeout: 3) {
                 backButton.tap()
                 sleep(1)

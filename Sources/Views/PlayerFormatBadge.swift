@@ -48,3 +48,31 @@ struct GlassBadgeLabel: View {
         .octoGlass(in: Capsule(), interactive: interactive)
     }
 }
+
+/// Aviso na Capa de que o Palco está alterado. O mixer continua valendo nas próximas músicas, e sem
+/// isto dava para ouvir várias com canais mudos sem perceber. Tocar abre o Palco.
+struct StageEditsNotice: View {
+    let mutedCount: Int
+    let onOpenStage: () -> Void
+
+    var body: some View {
+        Button(action: onOpenStage) {
+            HStack(spacing: 6) {
+                Image(systemName: mutedCount > 0 ? "speaker.slash.fill" : "slider.vertical.3")
+                Text(mutedCount > 0
+                    ? Plural.count(mutedCount, "canal mudo", "canais mudos")
+                    : "Volume dos canais alterado")
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Abre o Palco")
+        .padding(.top, 6)
+    }
+}

@@ -37,7 +37,7 @@ struct ContentView: View {
             Tab("Biblioteca", systemImage: "square.stack.fill", value: 0) {
                 OfflineLibraryView()
             }
-            Tab("Estúdio", systemImage: "slider.horizontal.3", value: 3) {
+            Tab("Estúdio", systemImage: "guitars.fill", value: 3) {
                 Surround714View(
                     onOpenStemsPlayer: { presentPlayer(.stems) }
                 )
@@ -47,7 +47,7 @@ struct ContentView: View {
                 DriveBrowserView()
             }
             Tab("Buscar", systemImage: "magnifyingglass", value: 4, role: .search) {
-                LibrarySearchView()
+                LibrarySearchView(onOpenStemsPlayer: { presentPlayer(.stems) })
             }
         }
         // Mini player no lugar do sistema (acima da barra de abas), como no app Música:
@@ -389,10 +389,10 @@ private struct MiniPlayerBar: View {
                 } else if !showsBadge {
                     // Sem artista: o formato entra no lugar, mas só uma vez
                     // (antes aparecia "7.1 (8 ch) • 7.1 (8 ch)").
-                    Text(player.streamInfo.shortChannelBadge)
+                    Text(player.streamInfo.compactChannelBadge)
                 }
                 if showsBadge {
-                    Text(track.metaArtist != nil ? "• \(player.streamInfo.shortChannelBadge)" : player.streamInfo.shortChannelBadge)
+                    Text(track.metaArtist != nil ? "• \(player.streamInfo.compactChannelBadge)" : player.streamInfo.compactChannelBadge)
                         .fontWeight(.semibold)
                 }
             }
