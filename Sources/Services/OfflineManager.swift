@@ -667,17 +667,35 @@ final class OfflineManager {
 
     /// Reconhece, pelo conteúdo, músicas do Drive que já estão no iPhone por outro caminho.
     /// Só lê os arquivos com o mesmo tamanho de algum do Drive, e cada um uma vez só.
-    func linkDriveCopies(_ driveItems: [DriveItem], includingCopies: Bool = false) async {
-        var found: [String: (md5: String, path: String, size: Int64?)] = [:]
+    /// - Parameter onProgress: ids ainda não lidos e o total a ler. Grava aos poucos: são centenas
+    ///   de megas por música, e fechar o app no meio não pode perder o que já foi lido.
+    func linkDriveCopies(
+        _ driveItems: [DriveItem], includingCopies: Bool = false,
+        onProgress: ((_ unread: Set<String>, _ total: Int) -> Void)? = nil
+    ) async {
         let unread = DriveLibraryIndex.needingMD5(
             tracks: downloadedTracks, driveItems: driveItems, includingCopies: includingCopies
         )
+        var left = Set(unread.map(\.id))
+        onProgress?(left, unread.count)
+        var found: [String: (md5: String, path: String, size: Int64?)] = [:]
         for track in unread {
             guard !Task.isCancelled else { break }
-            guard let path = track.localRelativePath, let url = localURL(for: track) else { continue }
-            let md5 = await Task.detached(priority: .utility) { DriveLibraryIndex.md5(of: url) }.value
-            if let md5 { found[track.id] = (md5, path, track.size) }
+            if let path = track.localRelativePath, let url = localURL(for: track) {
+                let md5 = await Task.detached(priority: .userInitiated) { DriveLibraryIndex.md5(of: url) }.value
+                if let md5 { found[track.id] = (md5, path, track.size) }
+            }
+            left.remove(track.id)
+            if found.count >= 25 {
+                applyDriveLinks(found, driveItems)
+                found = [:]
+            }
+            onProgress?(left, unread.count)
         }
+        applyDriveLinks(found, driveItems)
+    }
+
+    private func applyDriveLinks(_ found: [String: (md5: String, path: String, size: Int64?)], _ driveItems: [DriveItem]) {
         var tracks = downloadedTracks
         for idx in tracks.indices where tracks[idx].contentMD5 == nil {
             // O arquivo pode ter sido trocado enquanto era lido.

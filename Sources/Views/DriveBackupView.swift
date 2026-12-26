@@ -8,6 +8,10 @@ struct DriveBackupView: View {
 
     /// Áudios do Drive inteiro. nil = ainda não comparado.
     @State private var driveItems: [DriveItem]?
+    /// Ainda não conferidas: ficam fora da lista até se saber se têm cópia.
+    @State private var unread = Set<String>()
+    @State private var toRead = 0
+    @State private var listed = 0
     @State private var albums: [BackupAlbum] = []
     @State private var selected = Set<String>()
     @State private var expanded = Set<String>()
@@ -23,16 +27,34 @@ struct DriveBackupView: View {
             } else if driveItems == nil {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Comparando com o Drive…").font(.footnote).foregroundStyle(.secondary)
+                    Text(listed == 0 ? "Lendo o Drive…" : "Lendo o Drive… \(Plural.count(listed, "arquivo", "arquivos"))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
+            }
+
+            if auth.isSignedIn, errorMessage == nil, driveItems != nil, !unread.isEmpty {
+                Section {
+                    ProgressView(value: Double(toRead - unread.count), total: Double(max(toRead, 1))) {
+                        Text("Conferindo \(toRead - unread.count) de \(toRead) músicas").font(.footnote)
+                    }
+                } footer: {
+                    Text("Só na primeira vez. Deixe o app aberto; a lista vai aparecendo.")
+                }
+            }
+
+            if !auth.isSignedIn || errorMessage != nil || driveItems == nil {
+                EmptyView()
             } else if albums.isEmpty {
+                if unread.isEmpty {
                 ContentUnavailableView(
                     "Tudo guardado",
                     systemImage: "checkmark.icloud",
                     description: Text("Todas as músicas do iPhone têm cópia no seu Drive.")
                 )
                 .listRowBackground(Color.clear)
+                }
             } else {
                 Section {
                     ForEach(albums) { album in
@@ -170,11 +192,16 @@ struct DriveBackupView: View {
     private func load() async {
         errorMessage = nil
         do {
-            let items = try await GoogleDriveService(auth: auth).myAudioFiles()
-            await offline.linkDriveCopies(items, includingCopies: true)
+            let items = try await GoogleDriveService(auth: auth).myAudioFiles { listed = $0 }
             guard !Task.isCancelled else { return }
-            driveItems = items
-            rebuild()
+            await offline.linkDriveCopies(items, includingCopies: true) { left, total in
+                let isFirst = driveItems == nil
+                unread = left
+                toRead = total
+                driveItems = items
+                // Refazer a cada música pesaria: a lista anda de dez em dez.
+                if isFirst || left.count % 10 == 0 { rebuild() }
+            }
         } catch {
             // Saiu da tela no meio: não é um erro para mostrar.
             if !Task.isCancelled { errorMessage = error.localizedDescription }
@@ -185,7 +212,7 @@ struct DriveBackupView: View {
         guard let driveItems else { return }
         let done = finishedIDs
         let missing = DriveLibraryIndex.notInDrive(tracks: offline.downloadedTracks, driveItems: driveItems)
-            .filter { !done.contains($0.id) }
+            .filter { !done.contains($0.id) && !unread.contains($0.id) }
         // Mesmo agrupamento das pastas criadas no Drive.
         let groups = Dictionary(grouping: missing) { track in
             DriveUploadEngine.folderName(album: track.displayAlbum, artist: offline.albumArtist(for: track)) ?? ""

@@ -55,11 +55,13 @@ struct GoogleDriveService {
     }
 
     /// Todos os áudios que são seus no Drive inteiro, para saber o que do iPhone ainda não tem cópia.
-    /// Sem filtro de tipo no pedido: há áudio que o Drive guarda como "arquivo genérico".
-    func myAudioFiles() async throws -> [DriveItem] {
+    /// Pede só os tipos em que um áudio pode estar guardado (há áudio que o Drive chama de "arquivo
+    /// genérico" ou de vídeo): listar o Drive inteiro demorava demais.
+    func myAudioFiles(onProgress: @MainActor (Int) -> Void) async throws -> [DriveItem] {
         let token = try await auth.validAccessToken()
-        let query = "'me' in owners and mimeType != 'application/vnd.google-apps.folder' and trashed = false"
-        return try await files(matching: query, token: token)
+        let query = "'me' in owners and (mimeType contains 'audio/' or mimeType = 'video/mp4'"
+            + " or mimeType = 'application/octet-stream') and trashed = false"
+        return try await files(matching: query, token: token, ordered: false, onProgress: onProgress)
             .map { $0.item(folderName: nil) }
             .filter(\.isSupportedAudio)
     }
@@ -99,18 +101,22 @@ struct GoogleDriveService {
     }
 
     /// Todos os arquivos de uma consulta, página por página.
-    private func files(matching query: String, token: String) async throws -> [DriveFileDTO] {
+    private func files(
+        matching query: String, token: String, ordered: Bool = true, onProgress: (@MainActor (Int) -> Void)? = nil
+    ) async throws -> [DriveFileDTO] {
         var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         components.queryItems = [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,parents,shortcutDetails(targetId,targetMimeType))"),
-            URLQueryItem(name: "orderBy", value: "folder,name"),
             // 1000 é o máximo do Drive v3: pastas grandes vêm em bem menos pedidos.
             // O filtro de áudio continua aqui no app (filtrar no Drive perderia os atalhos).
             URLQueryItem(name: "pageSize", value: "1000"),
             URLQueryItem(name: "supportsAllDrives", value: "true"),
             URLQueryItem(name: "includeItemsFromAllDrives", value: "true")
         ]
+
+        // Ordenar o Drive inteiro deixa cada página bem mais lenta.
+        if ordered { components.queryItems?.append(URLQueryItem(name: "orderBy", value: "folder,name")) }
 
         var allFiles: [DriveFileDTO] = []
         var pageToken: String?
@@ -122,6 +128,7 @@ struct GoogleDriveService {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let page = try JSONDecoder().decode(DriveFileListResponse.self, from: try await fetch(request))
             allFiles.append(contentsOf: page.files)
+            await onProgress?(allFiles.count)
             pageToken = page.nextPageToken
             pages += 1
         } while pageToken != nil && pages < 200
