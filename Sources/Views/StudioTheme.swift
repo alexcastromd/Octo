@@ -155,6 +155,8 @@ struct StudioAlbumDetailView<Item: Identifiable>: View {
                     .buttonStyle(.plain)
                     .confirmDelete("Apagar “\(itemTitle(item))” do iPhone?", isPresented: $pendingDelete.isRow(item)) {
                         onDelete(item)
+                        // Era a última: fecha em vez de deixar a página vazia, como na Biblioteca.
+                        if liveAlbum(offline).items.isEmpty { dismiss() }
                     }
                     .contextMenu {
                         itemMenu(item)

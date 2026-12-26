@@ -137,17 +137,18 @@ struct DriveBackupView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if isChecking {
+            // Lendo o Drive de novo, a conferência anterior está parada: a barra dela ficaria congelada.
+            if loader.isListing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Atualizando a lista do Drive…").font(.caption).foregroundStyle(.secondary)
+                }
+            } else if isChecking {
                 let done = loader.toRead - loader.unread.count
                 ProgressView(value: Double(done), total: Double(max(loader.toRead, 1)))
                 Text("Conferindo \(done) de \(loader.toRead) músicas. A lista vai aparecendo.")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-            } else if loader.isListing {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Atualizando a lista do Drive…").font(.caption).foregroundStyle(.secondary)
-                }
             }
         }
         .padding(.vertical, 6)

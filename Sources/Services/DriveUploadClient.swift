@@ -106,7 +106,12 @@ actor DriveUploadClient: DriveUploadAPI {
     /// Acha pela marca do Octo, e não pelo nome: uma pasta "Octo" criada à mão não aceita
     /// arquivos do app, e a do app pode ser renomeada ou mudada de lugar sem criar outra.
     private func folder(named name: String, key: String, parent: String?) async throws -> String {
-        if let known = folders[key] { return known }
+        if let known = folders[key] {
+            // A pasta pode ter sido apagada no Drive com o app aberto: sem conferir, todos os envios
+            // seguintes falhariam até fechar o Octo.
+            if try await file(id: known) != nil { return known }
+            folders[key] = nil
+        }
         var query = "mimeType = '\(Self.folderMIME)' and appProperties has { key='octoPasta' and value='\(key)' }"
             + " and 'me' in owners and trashed = false"
         if let parent { query += " and '\(parent)' in parents" }

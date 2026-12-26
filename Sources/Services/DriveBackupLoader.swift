@@ -30,6 +30,8 @@ final class DriveBackupLoader {
     private var cache: Cache?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var taskLoginID = ""
+    /// Enviadas enquanto o Drive era lido: a página em que elas estariam pode já ter passado.
+    @ObservationIgnored private var addedWhileListing: [DriveItem] = []
     private let url = URL.applicationSupportDirectory.appending(path: "drive-backup.json")
 
     /// Mostra a lista guardada; só lê o Drive de novo se não há nenhuma ou ela é de outro dia.
@@ -42,6 +44,12 @@ final class DriveBackupLoader {
     /// Pedido pela pessoa: lê o Drive de novo.
     func refresh(auth: GoogleAuthService, offline: OfflineManager) async {
         use(auth.loginID)
+        // Só conferindo os arquivos do iPhone (pode levar minutos): para e lê o Drive de novo. Antes,
+        // puxar para atualizar nessa hora não fazia nada. O que já foi conferido fica guardado.
+        if !isListing {
+            task?.cancel()
+            task = nil
+        }
         start(auth: auth, offline: offline, listsDrive: true)
         await task?.value
     }
@@ -49,6 +57,7 @@ final class DriveBackupLoader {
     /// Música recém-enviada: entra na lista guardada sem precisar ler o Drive outra vez.
     func add(_ item: DriveItem, loginID: String) {
         use(loginID)
+        if isListing { addedWhileListing.append(item) }
         guard cache != nil else { return }
         cache?.items.removeAll { $0.id == item.id }
         cache?.items.append(item)
@@ -80,14 +89,20 @@ final class DriveBackupLoader {
                 if listsDrive {
                     isListing = true
                     listed = 0
-                    let found = try await GoogleDriveService(auth: auth).myAudioFiles { self.listed = $0 }
+                    addedWhileListing = []
+                    var found = try await GoogleDriveService(auth: auth).myAudioFiles { self.listed = $0 }
                     try Task.checkCancellation()
+                    let known = Set(found.map(\.id))
+                    found += addedWhileListing.filter { !known.contains($0.id) }
+                    addedWhileListing = []
                     cache = Cache(loginID: loginID, date: .now, items: found)
                     save()
                     isListing = false
                 }
                 if let items {
                     await offline.linkDriveCopies(items, includingCopies: true) { left, total in
+                        // Trocada por uma leitura nova: o andamento agora é o dela.
+                        guard !Task.isCancelled else { return }
                         let isFirst = self.toRead != total || left.count == total
                         self.unread = left
                         self.toRead = total
