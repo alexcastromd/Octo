@@ -15,6 +15,10 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Sem pausa entre faixas** (`AVQueuePlayer`, ligado por padrão): essencial para álbuns ao vivo.
 - **Mixer entre faixas**: opção para manter mute/solo/ganho pelo nome do canal ao trocar de faixa
   (`SavedChannelMix`), mesmo quando a ordem dos canais muda entre codecs.
+- **Mixer em pé**: um controle por canal com o medidor dentro, M e S, predefinições em botões no topo
+  (salvar em "+ Salvar", apagar em "…") e gaveta com a cor da capa. Falta testar no iPhone.
+- **Fundo que respira** (Ajustes → Aparência: Desligado, Suave ou Forte; desligado de fábrica): luzes com
+  as cores da capa seguem o nível dos canais no player principal. Falta testar no iPhone.
 - **Sessão persistente**: reabre o app na última faixa e posição (pausada).
 - **Editar no app** (sem mexer nos arquivos): faixa (nome, artista, álbum, nº, disco, capa) e álbum
   inteiro; "Restaurar" volta às tags do arquivo.

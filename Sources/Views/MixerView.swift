@@ -1,51 +1,37 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Mixer de canais, aberto como gaveta (sheet) por cima do player: o Palco continua visível
-/// atrás, então não é repetido aqui. Volumes primeiro; opções no fim.
+/// atrás, então não é repetido aqui. Um controle em pé por canal, com o som subindo dentro dele;
+/// o reforço de volume e as opções aparecem ao puxar a gaveta para cima.
 struct MixerView: View {
+    /// Altura da gaveta recolhida: deixa o Palco inteiro à vista.
+    static let compactHeight: CGFloat = 430
+    /// A partir desta altura cabem os controles e as opções juntos.
+    private static let optionsMinHeight: CGFloat = 520
+
     @Environment(AudioPlayerManager.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var showSavePreset = false
     @State private var newPresetName = ""
+    @State private var backdrop: ArtworkBackdrop?
 
     private var hasEdits: Bool { !player.mutedChannels.isEmpty || !player.channelGains.isEmpty }
 
     var body: some View {
-        @Bindable var player = player
-        List {
-            if player.channelLabels.isEmpty {
-                Section {
+        GeometryReader { geo in
+            // Pela altura, e não pelo tamanho escolhido: as opções surgem enquanto o dedo ainda puxa.
+            let showsOptions = geo.size.height > Self.optionsMinHeight
+            VStack(spacing: 10) {
+                if player.channelLabels.isEmpty {
                     Text("Os canais aparecem quando a faixa começar a tocar.")
                         .foregroundStyle(.secondary)
-                }
-            } else {
-                Section {
-                    ForEach(Array(player.channelLabels.enumerated()), id: \.offset) { idx, label in
-                        ChannelStripRow(
-                            label: label,
-                            gain: player.channelGains[idx] ?? 1,
-                            isMuted: player.mutedChannels.contains(idx),
-                            onGain: { player.setGain($0, channel: idx) },
-                            onLiveGain: { player.setGain($0, channel: idx, remember: false) },
-                            onMute: { player.toggleMute(channel: idx); StageTip.done() },
-                            onSolo: { player.solo(channel: idx); StageTip.done() }
-                        )
-                    }
-                } header: {
-                    Text("Volume por canal")
-                } footer: {
-                    if player.spatialSuspendedForMixer {
-                        Text("Espacial desligado enquanto houver edição: em Atmos o iOS renderiza por fora do mixer. Escolher Espacial no player limpa as edições por canal e religa o Atmos.")
-                    }
-                }
-            }
-
-            Section {
-                HStack {
-                    Text("Predefinição")
-                    Spacer()
-                    ChannelPresetButton(
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    MixerPresetChips(
                         labels: player.channelLabels,
                         activeID: player.activePreset?.id,
                         hasEdits: hasEdits,
@@ -54,26 +40,42 @@ struct MixerView: View {
                         onSave: {
                             newPresetName = ""
                             showSavePreset = true
-                        },
-                        canSave: hasEdits
-                    )
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Reforço de volume")
-                    Picker("Reforço de volume", selection: $player.volumeBoostDB) {
-                        ForEach(AudioPlayerManager.boostSteps, id: \.self) { db in
-                            Text(db == 0 ? "Desl." : "+\(db) dB").tag(db)
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    )
+                    strips(width: geo.size.width)
                 }
-                .padding(.vertical, 2)
-                Toggle("Manter ao trocar de faixa", isOn: $player.keepMixerBetweenTracks)
-            } footer: {
-                Text("O reforço passa do volume máximo do iPhone; acima de +3 dB pode distorcer.")
+                if showsOptions {
+                    options
+                        .transition(.opacity)
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .animation(.easeOut(duration: 0.2), value: showsOptions)
+            .background {
+                // Cor da capa sobre o vidro do sistema. Aberta até o topo, a gaveta do iOS fica
+                // cinza e opaca: ali a cor cobre quase tudo.
+                (backdrop?.base ?? Color(white: 0.12))
+                    .opacity(showsOptions ? 0.92 : 0.38)
+                    .ignoresSafeArea()
+                    .animation(.easeOut(duration: 0.25), value: showsOptions)
             }
         }
+        // Seis a oito colunas não têm para onde crescer com letras gigantes.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .task(id: player.currentArtwork.map { ObjectIdentifier($0) }) {
+            guard let artwork = player.currentArtwork else {
+                backdrop = nil
+                return
+            }
+            let ready = await ArtworkBackdrop.prepare(artwork)
+            guard !Task.isCancelled else { return }
+            backdrop = ready
+        }
+        // Conta própria no medidor: o Mixer também abre pelo "Sinal de áudio", sem o Palco.
+        .onAppear { player.beginMetering() }
+        .onDisappear { player.endMetering() }
         .alert("Nova predefinição", isPresented: $showSavePreset) {
             TextField("Nome", text: $newPresetName)
             Button("Salvar") { player.saveCurrentMixAsPreset(named: newPresetName) }
@@ -95,6 +97,64 @@ struct MixerView: View {
             }
         }
     }
+
+    /// Até 8 canais dividem a largura; com mais (alturas), rola para o lado.
+    @ViewBuilder
+    private func strips(width: CGFloat) -> some View {
+        let labels = player.channelLabels
+        let available = max(width - 20, 1)
+        let column = max(available / CGFloat(max(labels.count, 1)), 42)
+        let row = HStack(spacing: 0) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { idx, label in
+                MixerChannelStrip(
+                    label: label,
+                    index: idx,
+                    meter: player.meter,
+                    accent: backdrop?.accent ?? .white,
+                    gain: player.channelGains[idx] ?? 1,
+                    isMuted: player.mutedChannels.contains(idx),
+                    isSolo: labels.count > 1 && player.mutedChannels.count == labels.count - 1
+                        && !player.mutedChannels.contains(idx),
+                    onGain: { player.setGain($0, channel: idx) },
+                    onLiveGain: { player.setGain($0, channel: idx, remember: false) },
+                    onMute: { player.toggleMute(channel: idx); StageTip.done() },
+                    onSolo: { player.solo(channel: idx); StageTip.done() }
+                )
+                .frame(width: min(column, 84))
+            }
+        }
+        if column * CGFloat(labels.count) > available + 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                row.padding(.horizontal, 10)
+            }
+        } else {
+            row.frame(maxWidth: .infinity)
+        }
+    }
+
+    private var options: some View {
+        @Bindable var player = player
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Reforço de volume")
+            Picker("Reforço de volume", selection: $player.volumeBoostDB) {
+                ForEach(AudioPlayerManager.boostSteps, id: \.self) { db in
+                    Text(db == 0 ? "Desl." : "+\(db) dB").tag(db)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Toggle("Manter ao trocar de faixa", isOn: $player.keepMixerBetweenTracks)
+                .padding(.top, 4)
+            Text(player.spatialSuspendedForMixer
+                ? "Espacial desligado enquanto houver edição por canal. Restaurar liga de novo."
+                : "O reforço passa do volume máximo do iPhone; acima de +3 dB pode distorcer.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 extension View {
@@ -106,10 +166,120 @@ extension View {
             }
             .environment(player)
             .preferredColorScheme(.dark)
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.height(MixerView.compactHeight), .large])
             .presentationDragIndicator(.visible)
-            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            .presentationBackgroundInteraction(.enabled(upThrough: .height(MixerView.compactHeight)))
         }
+    }
+}
+
+/// Predefinições em botões no topo do Mixer: um toque aplica. O "…" guarda restaurar, salvar e apagar.
+private struct MixerPresetChips: View {
+    @Environment(ChannelPresetStore.self) private var store
+    let labels: [String]
+    let activeID: String?
+    let hasEdits: Bool
+    let onApply: (ChannelPreset) -> Void
+    let onClear: () -> Void
+    let onSave: () -> Void
+
+    var body: some View {
+        let mine = store.custom.filter { $0.changesSomething(on: labels) }
+        let builtIns = ChannelPreset.builtIn.filter { $0.changesSomething(on: labels) }
+        ScrollView(.horizontal, showsIndicators: false) {
+            OctoGlassContainer(spacing: 4) {
+                HStack(spacing: 8) {
+                    menu
+                    if hasEdits && activeID == nil {
+                        Button(action: onSave) {
+                            chip(Label("Salvar", systemImage: "plus"), isOn: false)
+                        }
+                        .accessibilityLabel("Salvar como predefinição")
+                    }
+                    Button { animated(onClear) } label: {
+                        chip(Text("Tudo"), isOn: !hasEdits)
+                    }
+                    .accessibilityLabel("Tudo: todos os canais a 100%")
+                    .accessibilityAddTraits(hasEdits ? [] : .isSelected)
+                    // As suas primeiro, com a estrela.
+                    ForEach(mine) { preset in
+                        button(for: preset, title: Label(preset.name, systemImage: "star.fill"))
+                    }
+                    ForEach(builtIns) { preset in
+                        button(for: preset, title: Text(Self.shortName(preset.name)))
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+            }
+        }
+        // O brilho do vidro passa um pouco da borda.
+        .scrollClipDisabled()
+        .frame(height: 38)
+    }
+
+    private var menu: some View {
+        Menu {
+            Button { animated(onClear) } label: {
+                Label("Restaurar todos os canais", systemImage: "arrow.counterclockwise")
+            }
+            .disabled(!hasEdits)
+            Button(action: onSave) {
+                Label("Salvar como predefinição…", systemImage: "plus")
+            }
+            .disabled(!hasEdits)
+            if !store.custom.isEmpty {
+                Menu {
+                    ForEach(store.custom) { preset in
+                        Button(role: .destructive) {
+                            if preset.id == activeID { onClear() }
+                            store.remove(id: preset.id)
+                        } label: {
+                            Text(preset.name)
+                        }
+                    }
+                } label: {
+                    Label("Apagar predefinição", systemImage: "trash")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 42, height: 36)
+                .contentShape(Capsule())
+                .octoGlass(in: Capsule(), interactive: true)
+        }
+        .accessibilityLabel("Salvar e apagar predefinições")
+    }
+
+    private func button<Title: View>(for preset: ChannelPreset, title: Title) -> some View {
+        let isOn = preset.id == activeID
+        return Button { animated { onApply(preset) } } label: {
+            chip(title, isOn: isOn)
+        }
+        .accessibilityLabel(preset.name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func chip<Title: View>(_ title: Title, isOn: Bool) -> some View {
+        title
+            .font(.subheadline.weight(isOn ? .semibold : .medium))
+            .lineLimit(1)
+            .foregroundStyle(isOn ? Color.black : Color.white)
+            .padding(.horizontal, 15)
+            .frame(height: 36)
+            .background(Color.white.opacity(isOn ? 1 : 0), in: Capsule())
+            .contentShape(Capsule())
+            .octoGlass(in: Capsule(), isActive: !isOn, interactive: true)
+    }
+
+    private func animated(_ action: () -> Void) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { action() }
+    }
+
+    /// Sem a explicação entre parênteses, que não cabe num botão.
+    private static func shortName(_ name: String) -> String {
+        name.components(separatedBy: " (").first ?? name
     }
 }
 
@@ -136,7 +306,7 @@ struct StageResetButton: View {
 
 /// Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição,
 /// "Ajuste manual" ou "Predefinições") e abre uma lista de escolha com o ✓ do sistema,
-/// mais "Restaurar todos os canais".
+/// mais "Restaurar todos os canais". Salvar e apagar ficam no Mixer (`MixerPresetChips`).
 struct ChannelPresetButton: View {
     @Environment(ChannelPresetStore.self) private var store
     let labels: [String]
@@ -145,9 +315,6 @@ struct ChannelPresetButton: View {
     var hasEdits = false
     let onApply: (ChannelPreset) -> Void
     let onClear: () -> Void
-    /// Mostra "Salvar o mixer atual…" e "Apagar uma minha" (só no Mixer).
-    var onSave: (() -> Void)? = nil
-    var canSave = false
 
     private var all: [ChannelPreset] { ChannelPreset.builtIn + store.custom }
 
@@ -199,27 +366,6 @@ struct ChannelPresetButton: View {
                     Label("Restaurar todos os canais", systemImage: "arrow.counterclockwise")
                 }
                 .disabled(!hasEdits)
-
-                if let onSave {
-                    Button(action: onSave) {
-                        Label("Salvar como predefinição…", systemImage: "plus")
-                    }
-                    .disabled(!canSave)
-                    if !store.custom.isEmpty {
-                        Menu {
-                            ForEach(store.custom) { preset in
-                                Button(role: .destructive) {
-                                    if preset.id == activeID { onClear() }
-                                    store.remove(id: preset.id)
-                                } label: {
-                                    Text(preset.name)
-                                }
-                            }
-                        } label: {
-                            Label("Apagar predefinição", systemImage: "trash")
-                        }
-                    }
-                }
             }
         } label: {
             Label(active?.name ?? (hasEdits ? "Ajuste manual" : "Predefinições"),
@@ -264,83 +410,231 @@ struct ChannelGainThrottle {
     }
 }
 
-private struct ChannelStripRow: View {
+/// Um canal do Mixer: nome, controle em pé com o medidor dentro, porcentagem, M (mudo) e S (solo).
+private struct MixerChannelStrip: View {
     let label: String
+    let index: Int
+    let meter: ChannelMeter
+    let accent: Color
     let gain: Float
     let isMuted: Bool
+    let isSolo: Bool
     let onGain: (Float) -> Void
-    var onLiveGain: ((Float) -> Void)? = nil
+    let onLiveGain: (Float) -> Void
     let onMute: () -> Void
     let onSolo: () -> Void
 
-    /// Valor local enquanto arrasta, para o slider não depender de cada atualização do player.
+    /// Valor local enquanto arrasta, para o controle não depender de cada atualização do player.
     @State private var dragValue: Double?
+    @State private var dragStart: Double = 1
     @State private var throttle = ChannelGainThrottle()
 
+    private static let thumbHeight: CGFloat = 28
+
     private var shownValue: Double { dragValue ?? Double(gain) }
+    private var fullName: String { ChannelNames.name(for: label) ?? label }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(.system(.subheadline, design: .rounded).weight(.bold))
-                .frame(width: 36, alignment: .leading)
-                .foregroundStyle(isMuted ? .secondary : .primary)
-
-            VStack(alignment: .leading, spacing: 0) {
-                if let name = ChannelNames.name(for: label) {
-                    Text(name)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                Slider(
-                    value: Binding(
-                        // Mudo aparece vazio; o volume guardado volta ao religar.
-                        get: { isMuted ? 0 : shownValue },
-                        set: { newValue in
-                            dragValue = newValue
-                            let now = ProcessInfo.processInfo.systemUptime
-                            if throttle.shouldSend(value: newValue, now: now, baseline: Double(gain)) {
-                                (onLiveGain ?? onGain)(Float(newValue))
-                            }
-                        }
-                    ),
-                    in: 0...1,
-                    onEditingChanged: { editing in
-                        if editing {
-                            throttle.reset()
-                        } else {
-                            if let value = dragValue {
-                                onGain(Float(value))
-                                dragValue = nil
-                            }
-                            throttle.reset()
-                        }
-                    }
-                )
-                .disabled(isMuted)
-                .accessibilityLabel("Volume do canal \(ChannelNames.name(for: label) ?? label)")
+        VStack(spacing: 6) {
+            VStack(spacing: 0) {
+                Text(label)
+                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                Text(ChannelNames.shortName(for: label) ?? " ")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .accessibilityHidden(true)
+
+            fader
 
             Text(isMuted ? "mudo" : "\(Int((shownValue * 100).rounded()))%")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 40, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityHidden(true)
 
-            Button(action: onMute) {
-                Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .frame(width: 32, height: 32)
+            toggle("M", isOn: isMuted, color: .red, textOn: .white, action: onMute)
+                .accessibilityLabel(isMuted ? "Ativar: \(fullName)" : "Mutar: \(fullName)")
+            toggle("S", isOn: isSolo, color: .yellow, textOn: .black, action: onSolo)
+                .accessibilityLabel("Ouvir só: \(fullName)")
+        }
+    }
+
+    private var fader: some View {
+        GeometryReader { geo in
+            let travel = max(geo.size.height - Self.thumbHeight, 1)
+            ZStack(alignment: .bottom) {
+                ZStack(alignment: .bottom) {
+                    Rectangle().fill(.black.opacity(0.3))
+                    Rectangle()
+                        .fill(.white.opacity(0.12))
+                        .frame(height: Self.thumbHeight / 2 + travel * shownValue)
+                    MixerLevelBar(meter: meter, index: index, accent: accent, height: geo.size.height)
+                }
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.7))
+                .padding(.horizontal, 7)
+
+                thumb
+                    .offset(y: -travel * shownValue)
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(isMuted ? Color.red : Color.accentColor)
-            .accessibilityLabel(isMuted ? "Ativar canal \(label)" : "Mutar canal \(label)")
+            .frame(width: geo.size.width, height: geo.size.height)
+            .opacity(isMuted ? 0.45 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { onGain(1) }
+            }
+            .gesture(
+                MixerFaderPan(
+                    onBegan: {
+                        dragStart = Double(gain)
+                        dragValue = dragStart
+                        throttle.reset()
+                    },
+                    onChanged: { translation in
+                        // A partir de onde estava, sem pular até o dedo.
+                        let value = min(max(dragStart - Double(translation / travel), 0), 1)
+                        dragValue = value
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if throttle.shouldSend(value: value, now: now, baseline: dragStart) {
+                            onLiveGain(Float(value))
+                        }
+                    },
+                    onEnded: {
+                        if let value = dragValue { onGain(Float(value)) }
+                        dragValue = nil
+                        throttle.reset()
+                    }
+                )
+            )
+        }
+        .frame(maxWidth: 58)
+        .frame(minHeight: 120)
+        .accessibilityElement()
+        .accessibilityLabel("Volume: \(fullName)")
+        .accessibilityValue(isMuted ? "mudo" : "\(Int((shownValue * 100).rounded()))%")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onGain(min(gain + 0.05, 1))
+            case .decrement: onGain(max(gain - 0.05, 0))
+            @unknown default: break
+            }
+        }
+    }
 
-            Button("S", action: onSolo)
-                .font(.caption.weight(.bold))
-                .frame(width: 28, height: 28)
-                .background(Color(.tertiarySystemFill), in: Circle())
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Solo no canal \(label)")
+    /// Branco parado; vira vidro enquanto o dedo segura, como os controles do iOS.
+    private var thumb: some View {
+        let isDragging = dragValue != nil
+        return Capsule()
+            .fill(.white.opacity(isDragging ? 0.15 : 1))
+            .overlay {
+                Capsule()
+                    .fill(isDragging ? Color.white : Color.black.opacity(0.35))
+                    .frame(width: 18, height: 2)
+            }
+            .frame(height: Self.thumbHeight)
+            .octoGlass(in: Capsule(), isActive: isDragging)
+            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            .padding(.horizontal, 2)
+            .scaleEffect(isDragging ? 1.15 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.75), value: isDragging)
+    }
+
+    private func toggle(_ title: String, isOn: Bool, color: Color, textOn: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(isOn ? textOn : .white)
+                .frame(maxWidth: 48)
+                .frame(height: 32)
+                .background(isOn ? color : Color.white.opacity(0.15), in: Capsule())
+                .padding(.horizontal, 2)
+                .contentShape(Rectangle().inset(by: -3))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// O som de um canal subindo dentro do controle. View à parte: só ela é refeita a cada leitura
+/// do medidor (15x/s), e não o Mixer inteiro.
+private struct MixerLevelBar: View {
+    let meter: ChannelMeter
+    let index: Int
+    let accent: Color
+    let height: CGFloat
+    /// Ponto mais alto recente, que desce devagar.
+    @State private var peak: CGFloat = 0
+
+    var body: some View {
+        let levels = meter.levels
+        let level = index < levels.count ? CGFloat(levels[index]) : 0
+        ZStack(alignment: .bottom) {
+            // Degradê do tamanho do controle todo: a cor de cada altura não muda com o nível.
+            LinearGradient(colors: [accent, accent.mix(with: .white, by: 0.65)], startPoint: .bottom, endPoint: .top)
+                .mask(alignment: .bottom) { Rectangle().frame(height: height * level) }
+            Rectangle()
+                .fill(.white.opacity(peak > 0.03 ? 0.9 : 0))
+                .frame(height: 2)
+                .offset(y: -height * peak)
+        }
+        .animation(.linear(duration: 0.08), value: level)
+        .animation(.linear(duration: 0.08), value: peak)
+        .onChange(of: level) { _, new in
+            peak = new <= 0 ? 0 : max(new, peak - 0.02)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Arrastar para cima e para baixo. Gesto do UIKit porque a gaveta também se move na vertical:
+/// com `DragGesture` as duas disputavam o dedo. Aqui a gaveta espera, e um gesto para o lado
+/// continua rolando os canais.
+private struct MixerFaderPan: UIGestureRecognizerRepresentable {
+    let onBegan: () -> Void
+    let onChanged: (CGFloat) -> Void
+    let onEnded: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began:
+            onBegan()
+            onChanged(recognizer.translation(in: recognizer.view).y)
+        case .changed:
+            onChanged(recognizer.translation(in: recognizer.view).y)
+        case .ended, .cancelled, .failed:
+            onEnded()
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.y) >= abs(velocity.x)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer
         }
     }
 }

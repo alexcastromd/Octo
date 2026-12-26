@@ -110,6 +110,11 @@ final class ArtworkBackdrop: Sendable {
     let blurred: UIImage?
     /// Mesmo desfoque com menos preto: as áreas escuras da capa puxam para a cor dela.
     let soft: UIImage?
+    /// Cor viva da capa, para o medidor do Mixer.
+    let accent: Color
+    /// Seis luzes do fundo vivo, tiradas da região da capa onde cada uma acende
+    /// (na ordem de `LivingBackgroundLight`).
+    let lights: [SIMD3<Double>]
 
     private static let side: CGFloat = 128
     /// 70 pt sobre a capa ampliada para cobrir a tela (~1180 pt), na escala da miniatura.
@@ -123,6 +128,40 @@ final class ArtworkBackdrop: Sendable {
         let blurredImage = Self.blur(image)
         blurred = blurredImage.map { UIImage(cgImage: $0) }
         soft = blurredImage.flatMap { Self.soften($0, tint: tint) }.map { UIImage(cgImage: $0) }
+        accent = tint.map { ArtworkTint.washColor($0) } ?? .white
+        lights = Self.lights(blurredImage, tint: tint)
+    }
+
+    /// Média da capa em 3 x 3 pedaços, puxada para a cor marcante. O brilho tem teto para o texto
+    /// branco do player continuar legível por cima da luz acesa.
+    private static func lights(_ image: CGImage?, tint: UIColor?) -> [SIMD3<Double>] {
+        let cells = [0, 1, 2, 3, 5, 7]
+        var grid = [UInt8](repeating: 90, count: 9 * 4)
+        if let image {
+            grid.withUnsafeMutableBytes { buffer in
+                guard let ctx = CGContext(
+                    data: buffer.baseAddress, width: 3, height: 3, bitsPerComponent: 8, bytesPerRow: 12,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return }
+                ctx.interpolationQuality = .high
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: 3, height: 3))
+            }
+        }
+        var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0, a: CGFloat = 0
+        let hasTint = tint?.getRed(&tr, green: &tg, blue: &tb, alpha: &a) ?? false
+        let tintRGB = SIMD3(Double(tr), Double(tg), Double(tb))
+        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+
+        return cells.map { cell in
+            var c = SIMD3(Double(grid[cell * 4]), Double(grid[cell * 4 + 1]), Double(grid[cell * 4 + 2])) / 255
+            if hasTint { c = c * 0.5 + tintRGB * 0.5 }
+            // Mais cor, sem passar dos limites.
+            let gray = (c.x + c.y + c.z) / 3
+            c = (SIMD3(repeating: gray) + (c - SIMD3(repeating: gray)) * 1.3).clamped(lowerBound: SIMD3(repeating: 0.02), upperBound: SIMD3(repeating: 1))
+            let luminance = 0.2126 * linear(c.x) + 0.7152 * linear(c.y) + 0.0722 * linear(c.z)
+            let scale = pow(0.28 / max(luminance, 0.001), 1 / 2.2)
+            return (c * scale).clamped(lowerBound: SIMD3(repeating: 0), upperBound: SIMD3(repeating: 1))
+        }
     }
 
     static func cached(for image: UIImage) -> ArtworkBackdrop? {

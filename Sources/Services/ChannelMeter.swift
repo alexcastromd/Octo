@@ -9,8 +9,11 @@ import Observation
 @Observable
 final class ChannelMeter {
     private(set) var levels: [Float] = []
+    /// Última leitura, sem avisar a tela: o fundo vivo tem relógio próprio e só consulta.
+    @ObservationIgnored private(set) var latest: [Float] = []
 
     func update(_ newLevels: [Float]) {
+        latest = newLevels
         // Ignora mudanças imperceptíveis para não redesenhar à toa
         if newLevels.count == levels.count {
             var changed = false
@@ -24,6 +27,7 @@ final class ChannelMeter {
     }
 
     func reset() {
+        latest = []
         if !levels.isEmpty { levels = [] }
     }
 }

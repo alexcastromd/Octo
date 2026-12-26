@@ -256,6 +256,8 @@ struct FullPlayerLayout<
     let panelTitles: [String]
     let selectedPanelIndex: Int
     let onSelectPanel: (Int) -> Void
+    /// Luzes que se movem com a música (só o player principal tem; opcional nos Ajustes).
+    var livingBackground: LivingBackground? = nil
     @ViewBuilder let alternatePanel: () -> AlternatePanel
     @ViewBuilder let underStage: () -> UnderStage
     @ViewBuilder let formatRow: () -> FormatRow
@@ -380,8 +382,11 @@ struct FullPlayerLayout<
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PlayerLayerFade(layer: \.controls))
         .background {
-            ArtworkBlurBackground(artwork: artwork)
-                .modifier(PlayerLayerFade(layer: \.background))
+            ZStack {
+                ArtworkBlurBackground(artwork: artwork)
+                livingBackground
+            }
+            .modifier(PlayerLayerFade(layer: \.background))
         }
         .tint(.white)
     }

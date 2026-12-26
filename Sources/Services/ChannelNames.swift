@@ -13,4 +13,17 @@ enum ChannelNames {
     ]
 
     static func name(for label: String) -> String? { names[label] }
+
+    /// Uma palavra só, para as colunas estreitas do Mixer.
+    static func shortName(for label: String) -> String? {
+        switch label {
+        case "L", "R", "Lc", "Rc": return "Frente"
+        case "C": return "Centro"
+        case "LFE", "LFE2": return "Graves"
+        case "Ls", "Rs", "Lsd", "Rsd", "Lw", "Rw": return "Lado"
+        case "Rls", "Rrs", "Cs": return "Trás"
+        case "Ltf", "Rtf", "Ctf", "Ltm", "Rtm", "Ltb", "Rtb", "Ctb", "Ts": return "Teto"
+        default: return nil
+        }
+    }
 }

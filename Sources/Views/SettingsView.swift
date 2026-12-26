@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
     @AppStorage("libraryShowFileNames") private var showFileNames = false
     @AppStorage(ArtworkBlurBackground.softKey) private var softPlayerBackground = false
+    @AppStorage(LivingBackgroundMode.key) private var livingBackgroundRaw = LivingBackgroundMode.off.rawValue
     @AppStorage(AlbumPageBackdrop.edgeCoverKey) private var edgeCover = false
 
     var body: some View {
@@ -35,6 +36,15 @@ struct SettingsView: View {
                     SettingsRow(title: "Fundo do player mais leve", icon: "circle.lefthalf.filled", color: .purple,
                                 detail: "Cores da capa com menos preto por cima.")
                 }
+                Picker(selection: $livingBackgroundRaw) {
+                    ForEach(LivingBackgroundMode.allCases) { mode in
+                        Text(mode.title).tag(mode.rawValue)
+                    }
+                } label: {
+                    SettingsRow(title: "Fundo que respira", icon: "waveform", color: .pink,
+                                detail: "Luzes com as cores da capa se movem com a música. Gasta um pouco mais de bateria.")
+                }
+                .pickerStyle(.menu)
                 Toggle(isOn: $edgeCover) {
                     SettingsRow(title: "Capa do álbum até a borda", icon: "photo.fill", color: .blue,
                                 detail: "Ocupa a largura da tela, e a cor dela cobre a página do álbum.")

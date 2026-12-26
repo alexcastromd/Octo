@@ -25,6 +25,14 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var showMixer = false
     @State private var isMetering = false
+    @AppStorage(LivingBackgroundMode.key) private var livingBackgroundRaw = LivingBackgroundMode.off.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// O medidor só roda para quem usa: o Palco aberto ou o fundo que respira ligado.
+    private var needsMeter: Bool {
+        (showStage && canShowStage)
+            || (livingBackgroundRaw != LivingBackgroundMode.off.rawValue && !reduceMotion)
+    }
 
     /// Canais da última faixa lida: na troca de faixa a lista fica vazia por um instante,
     /// e sem isto o Palco piscava para a capa a cada música.
@@ -78,6 +86,12 @@ struct NowPlayingView: View {
             onSelectPanel: { index in
                 panelRaw = Panel.allCases[index].rawValue
             },
+            livingBackground: LivingBackground(
+                artwork: player.currentArtwork,
+                meter: player.meter,
+                labels: stageLabels,
+                isPlaying: player.isPlaying
+            ),
             alternatePanel: {
                 LiveChannelStage(
                     meter: player.meter,
@@ -188,7 +202,7 @@ struct NowPlayingView: View {
         .onChange(of: player.channelGains.isEmpty) { _, isEmpty in
             if !player.channelLabels.isEmpty { stageHadGains = !isEmpty }
         }
-        .onChange(of: showStage && canShowStage) { _, shouldMeter in
+        .onChange(of: needsMeter) { _, shouldMeter in
             syncMetering(shouldMeter)
         }
         .onAppear {
@@ -198,7 +212,7 @@ struct NowPlayingView: View {
                 lastStageMuted = player.mutedChannels
                 stageHadGains = !player.channelGains.isEmpty
             }
-            syncMetering(showStage && canShowStage)
+            syncMetering(needsMeter)
         }
         .onDisappear {
             syncMetering(false)
