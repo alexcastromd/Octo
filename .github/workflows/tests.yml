@@ -96,13 +96,13 @@ jobs:
           echo "filtro=$FILTRO" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen (fast)
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+            unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen-pkg
+            mkdir -p "$HOME/.local"
+            /tmp/xcodegen-pkg/xcodegen/install.sh "$HOME/.local"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           fi
 
       - name: Generate Xcode project
