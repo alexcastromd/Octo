@@ -10,7 +10,7 @@ struct MixerView: View {
     /// Altura da gaveta recolhida: deixa o Palco inteiro à vista.
     static let compactHeight: CGFloat = 430
     /// Aberta: a altura justa para as opções, sem sobrar espaço vazio.
-    static let expandedHeight: CGFloat = 626
+    static let expandedHeight: CGFloat = 580
     /// Fixa, para os controles não esticarem enquanto a gaveta é puxada.
     private static let stripHeight: CGFloat = 284
 
@@ -131,14 +131,12 @@ struct MixerView: View {
         @Bindable var player = player
         return VStack(alignment: .leading, spacing: 10) {
             Text("Reforço de volume")
-            Picker("Reforço de volume", selection: $player.volumeBoostDB) {
-                ForEach(AudioPlayerManager.boostSteps, id: \.self) { db in
-                    Text(db == 0 ? "Desl." : "+\(db) dB").tag(db)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+                .accessibilityHidden(true)
+            // Seletor e chave desenhados em SwiftUI: os do sistema são views do UIKit e, com a
+            // gaveta em movimento, andavam separados do resto e passavam por cima do M e do S.
+            MixerBoostPicker(selection: $player.volumeBoostDB)
             Toggle("Manter ao trocar de faixa", isOn: $player.keepMixerBetweenTracks)
+                .toggleStyle(MixerSwitchStyle())
                 .padding(.top, 4)
             Text(player.spatialSuspendedForMixer
                 ? "Espacial desligado enquanto houver edição por canal. Restaurar liga de novo."
@@ -149,6 +147,63 @@ struct MixerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Reforço de volume em botões lado a lado, com o visual do seletor do sistema.
+private struct MixerBoostPicker: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(AudioPlayerManager.boostSteps, id: \.self) { db in
+                let isOn = db == selection
+                Button { selection = db } label: {
+                    Text(db == 0 ? "Desl." : "+\(db) dB")
+                        .font(.subheadline.weight(isOn ? .semibold : .regular))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(Color.white.opacity(isOn ? 0.28 : 0), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(db == 0 ? "Reforço de volume desligado" : "Reforço de volume: mais \(db) decibéis")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Color.black.opacity(0.22), in: Capsule())
+        .animation(.snappy(duration: 0.2), value: selection)
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// Chave liga/desliga igual à do sistema, mas só em SwiftUI (ver `MixerView.options`).
+private struct MixerSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack {
+                configuration.label
+                Spacer(minLength: 12)
+                Capsule()
+                    .fill(configuration.isOn ? Color.green : Color.white.opacity(0.2))
+                    .frame(width: 58, height: 28)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Capsule()
+                            .fill(.white)
+                            .frame(width: 34, height: 24)
+                            .padding(2)
+                    }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.2), value: configuration.isOn)
+        .sensoryFeedback(.selection, trigger: configuration.isOn)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "ligado" : "desligado")
     }
 }
 
@@ -213,7 +268,7 @@ private struct MixerPresetChips: View {
                     Button { animated(onClear) } label: {
                         chip(Text("Tudo"), isOn: !hasEdits)
                     }
-                    .accessibilityLabel("Tudo: todos os canais a 100%")
+                    .accessibilityLabel("Tudo: todos os canais no volume original")
                     .accessibilityAddTraits(hasEdits ? [] : .isSelected)
                     // As suas primeiro, com a estrela.
                     ForEach(mine) { preset in
@@ -424,7 +479,7 @@ struct ChannelGainThrottle {
     }
 }
 
-/// Um canal do Mixer: nome, controle em pé com o medidor dentro, porcentagem, M (mudo) e S (solo).
+/// Um canal do Mixer: nome, controle em pé com o medidor dentro, volume em dB, M (mudo) e S (solo).
 private struct MixerChannelStrip: View {
     let label: String
     let index: Int
@@ -438,14 +493,17 @@ private struct MixerChannelStrip: View {
     let onMute: () -> Void
     let onSolo: () -> Void
 
-    /// Valor local enquanto arrasta, para o controle não depender de cada atualização do player.
+    /// Altura do botão (0...1) enquanto arrasta, para não depender de cada atualização do player.
     @State private var dragValue: Double?
     @State private var dragStart: Double = 1
     @State private var throttle = ChannelGainThrottle()
 
     private static let thumbHeight: CGFloat = 28
 
-    private var shownValue: Double { dragValue ?? Double(gain) }
+    private var position: Double { dragValue ?? ChannelFaderScale.position(gain: Double(gain)) }
+    private var shownGain: Double { dragValue.map(ChannelFaderScale.gain(position:)) ?? Double(gain) }
+    /// Mudo e parado. Durante o arraste o controle aparece normal, para se ver o volume escolhido.
+    private var looksMuted: Bool { isMuted && dragValue == nil }
     private var fullName: String { ChannelNames.name(for: label) ?? label }
 
     var body: some View {
@@ -463,7 +521,7 @@ private struct MixerChannelStrip: View {
 
             fader
 
-            Text(isMuted ? "mudo" : "\(Int((shownValue * 100).rounded()))%")
+            Text(looksMuted ? "mudo" : ChannelFaderScale.text(gain: shownGain))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.white.opacity(0.85))
                 .lineLimit(1)
@@ -484,26 +542,25 @@ private struct MixerChannelStrip: View {
                 ZStack(alignment: .bottom) {
                     Rectangle().fill(.black.opacity(0.3))
                     Rectangle()
-                        .fill(.white.opacity(0.12))
-                        .frame(height: Self.thumbHeight / 2 + travel * shownValue)
+                        .fill(.white.opacity(looksMuted ? 0 : 0.12))
+                        .frame(height: Self.thumbHeight / 2 + travel * position)
                     MixerLevelBar(
                         meter: meter,
                         index: index,
                         accent: accent,
-                        gain: isMuted ? 0 : shownValue,
-                        height: geo.size.height,
-                        ceiling: Self.thumbHeight / 2 + travel * shownValue
+                        base: Self.thumbHeight / 2,
+                        travel: travel
                     )
+                    marks(travel: travel)
                 }
                 .clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.7))
                 .padding(.horizontal, 7)
 
                 thumb
-                    .offset(y: -travel * shownValue)
+                    .offset(y: -travel * position)
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .opacity(isMuted ? 0.45 : 1)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { onGain(1) }
@@ -511,7 +568,7 @@ private struct MixerChannelStrip: View {
             .gesture(
                 MixerFaderPan(
                     onBegan: {
-                        dragStart = Double(gain)
+                        dragStart = ChannelFaderScale.position(gain: Double(gain))
                         dragValue = dragStart
                         throttle.reset()
                     },
@@ -521,11 +578,11 @@ private struct MixerChannelStrip: View {
                         dragValue = value
                         let now = ProcessInfo.processInfo.systemUptime
                         if throttle.shouldSend(value: value, now: now, baseline: dragStart) {
-                            onLiveGain(Float(value))
+                            onLiveGain(Float(ChannelFaderScale.gain(position: value)))
                         }
                     },
                     onEnded: {
-                        if let value = dragValue { onGain(Float(value)) }
+                        if let value = dragValue { onGain(Float(ChannelFaderScale.gain(position: value))) }
                         dragValue = nil
                         throttle.reset()
                     }
@@ -536,29 +593,50 @@ private struct MixerChannelStrip: View {
         .frame(minHeight: 120)
         .accessibilityElement()
         .accessibilityLabel("Volume: \(fullName)")
-        .accessibilityValue(isMuted ? "mudo" : "\(Int((shownValue * 100).rounded()))%")
+        .accessibilityValue(isMuted ? "mudo" : ChannelFaderScale.spokenText(gain: shownGain))
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: onGain(min(gain + 0.05, 1))
-            case .decrement: onGain(max(gain - 0.05, 0))
+            case .increment: onGain(Float(ChannelFaderScale.gain(position: min(position + 0.05, 1))))
+            case .decrement: onGain(Float(ChannelFaderScale.gain(position: max(position - 0.05, 0))))
             @unknown default: break
             }
         }
     }
 
-    /// Branco parado; vira vidro enquanto o dedo segura, como os controles do iOS.
+    /// Riscos de 10 em 10 dB na borda: mostram que a escala é a mesma em todos os canais.
+    private func marks(travel: CGFloat) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.clear
+            ForEach(ChannelFaderScale.marks, id: \.self) { db in
+                Rectangle()
+                    .fill(.white.opacity(0.3))
+                    .frame(width: 7, height: 1)
+                    .offset(y: -(Self.thumbHeight / 2 + travel * ChannelFaderScale.position(db: db)))
+            }
+        }
+    }
+
+    /// Branco parado; vira vidro enquanto o dedo segura, como os controles do iOS. Mudo, fica
+    /// vazado e com o alto-falante cortado: ali está só o volume guardado, não o que se ouve.
     private var thumb: some View {
         let isDragging = dragValue != nil
         return Capsule()
-            .fill(.white.opacity(isDragging ? 0.15 : 1))
+            .fill(looksMuted ? Color.black.opacity(0.35) : Color.white.opacity(isDragging ? 0.15 : 1))
+            .strokeBorder(.white.opacity(looksMuted ? 0.45 : 0), lineWidth: 1)
             .overlay {
-                Capsule()
-                    .fill(isDragging ? Color.white : Color.black.opacity(0.35))
-                    .frame(width: 18, height: 2)
+                if looksMuted {
+                    Image(systemName: "speaker.slash.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                } else {
+                    Capsule()
+                        .fill(isDragging ? Color.white : Color.black.opacity(0.35))
+                        .frame(width: 18, height: 2)
+                }
             }
             .frame(height: Self.thumbHeight)
             .octoGlass(in: Capsule(), isActive: isDragging)
-            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            .shadow(color: .black.opacity(looksMuted ? 0 : 0.25), radius: 4, y: 2)
             .padding(.horizontal, 2)
             .scaleEffect(isDragging ? 1.15 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.75), value: isDragging)
@@ -580,30 +658,31 @@ private struct MixerChannelStrip: View {
     }
 }
 
-/// O som de um canal subindo dentro do controle. View à parte: só ela é refeita a cada leitura
-/// do medidor (15x/s), e não o Mixer inteiro.
+/// O som que sai de um canal, já com volume e reforço, na mesma escala em dB do controle e de
+/// todos os outros canais (e com a mesma leitura do Palco). Como baixar o volume tira os mesmos
+/// dB do som, a barra desce junto com o botão; só passa dele quando o reforço está ligado.
+/// View à parte: só ela é refeita a cada leitura do medidor (15x/s), e não o Mixer inteiro.
 private struct MixerLevelBar: View {
     let meter: ChannelMeter
     let index: Int
     let accent: Color
-    let gain: Double
-    let height: CGFloat
-    /// Meio do botão branco: o som enche o controle só até ali.
-    let ceiling: CGFloat
+    /// Meio do botão branco quando ele está embaixo de tudo.
+    let base: CGFloat
+    let travel: CGFloat
     /// Ponto mais alto recente, que desce devagar.
-    @State private var peak: CGFloat = 0
+    @State private var peak: Double = 0
 
     var body: some View {
         let levels = meter.levels
-        let level = Self.level(index < levels.count ? Double(levels[index]) : 0, before: gain)
+        let level = ChannelFaderScale.position(meterLevel: index < levels.count ? Double(levels[index]) : 0)
         ZStack(alignment: .bottom) {
             // Degradê do tamanho do controle todo: a cor de cada altura não muda com o nível.
             LinearGradient(colors: [accent, accent.mix(with: .white, by: 0.65)], startPoint: .bottom, endPoint: .top)
-                .mask(alignment: .bottom) { Rectangle().frame(height: ceiling * level) }
+                .mask(alignment: .bottom) { Rectangle().frame(height: height(level)) }
             Rectangle()
                 .fill(.white.opacity(peak > 0.03 ? 0.9 : 0))
                 .frame(height: 2)
-                .offset(y: -ceiling * peak)
+                .offset(y: -height(peak))
         }
         .animation(.linear(duration: 0.08), value: level)
         .animation(.linear(duration: 0.08), value: peak)
@@ -613,11 +692,9 @@ private struct MixerLevelBar: View {
         .accessibilityHidden(true)
     }
 
-    /// O medidor lê o som já com o volume do canal, numa escala de 60 dB. Aqui o volume é
-    /// descontado, porque a posição do botão já o mostra: sem isso, um canal a 40% passava do botão.
-    private static func level(_ measured: Double, before gain: Double) -> CGFloat {
-        guard measured > 0, gain > 0.005 else { return 0 }
-        return CGFloat(min(max(measured - 20 * log10(gain) / 60, 0), 1))
+    /// Alinhada ao meio do botão; perto do silêncio encolhe até sumir, em vez de sobrar um toco.
+    private func height(_ position: Double) -> CGFloat {
+        base * CGFloat(min(position / 0.05, 1)) + travel * CGFloat(position)
     }
 }
 

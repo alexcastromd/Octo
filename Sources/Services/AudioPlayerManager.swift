@@ -69,7 +69,16 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     /// Volume de cada canal no mixer (0...1). Canal ausente = 100%.
     var channelGains: [Int: Float] { mix.gains }
     /// A/B: quando falso, o iOS não espacializa (o 7.1 vira estéreo comum).
-    private(set) var spatialAllowed: Bool = true
+    private(set) var spatialAllowed: Bool = true {
+        didSet {
+            // O selo lê do `streamInfo`. Ao abrir uma faixa com o mixer guardado, o Espacial é
+            // suspenso antes de haver item no player, sem `refreshRouteInfo`: o selo ficava em
+            // "Dolby Atmos" com o seletor em estéreo.
+            if streamInfo.appSpatialOff == spatialAllowed {
+                streamInfo.appSpatialOff = !spatialAllowed
+            }
+        }
+    }
     /// Verdadeiro quando o app desligou o Spatial sozinho porque mudo/ganho por canal
     /// não funciona no caminho Atmos do iOS (o tap não enxerga o render espacial).
     private(set) var spatialSuspendedForMixer: Bool = false
@@ -912,12 +921,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         }
         spatialSuspendedForMixer = false
         spatialAllowed = wantSpatial
-        // Atualiza o selo imediatamente (sem esperar os ~400–670 ms da transição de volume).
-        if streamInfo.appSpatialOff != !wantSpatial {
-            var updated = streamInfo
-            updated.appSpatialOff = !wantSpatial
-            streamInfo = updated
-        }
         // Mudar o formato espacial com a música tocando faz o iOS remontar a cadeia de áudio:
         // o som cortava seco ("travada"). Agora abaixa o volume em ~90 ms, troca, espera a
         // cadeia assentar e volta suave, como uma transição.
@@ -1029,7 +1032,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         }
     }
 
-    /// Volta todos os canais a 100% e sem mudo.
+    /// Volta todos os canais ao volume original e sem mudo.
     func resetMixer() {
         mix.reset()
         muteState.resetGains()

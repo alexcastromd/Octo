@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-26T21:47:26+00:00`
+- **Gerado em:** `2026-12-26T22:33:26+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -87,7 +87,7 @@ Cor personalizada padrão: `—`.
 | `.subheadline.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **60**. SF Symbols únicos encontrados: **126** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **127** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -163,12 +163,13 @@ Total de padrões de fonte distintos: **60**. SF Symbols únicos encontrados: **
 | `ArtworkStack` | View | `Sources/Views/MetadataEditView.swift:883` | Até três capas empilhadas (prévia das faixas escolhidas). |
 | `RestoreButton` | View | `Sources/Views/MetadataEditView.swift:899` | — |
 | `MixerView` | View | `Sources/Views/MixerView.swift:9` | Mixer de canais, aberto como gaveta (sheet) por cima do player: o Palco continua visível |
-| `MixerSheetBackground` | View | `Sources/Views/MixerView.swift:174` | Fundo da gaveta: o mesmo do player, um pouco mais escuro. Com o vidro do sistema a cor pulava |
-| `MixerPresetChips` | View | `Sources/Views/MixerView.swift:191` | Predefinições em botões no topo do Mixer: um toque aplica. O "…" guarda restaurar, salvar e apagar. |
-| `StageResetButton` | View | `Sources/Views/MixerView.swift:302` | Restaura todos os canais, ao lado das Predefinições. Só ícone, e só quando há o que restaurar: |
-| `ChannelPresetButton` | View | `Sources/Views/MixerView.swift:324` | Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição, |
-| `MixerChannelStrip` | View | `Sources/Views/MixerView.swift:428` | Um canal do Mixer: nome, controle em pé com o medidor dentro, porcentagem, M (mudo) e S (solo). |
-| `MixerLevelBar` | View | `Sources/Views/MixerView.swift:585` | O som de um canal subindo dentro do controle. View à parte: só ela é refeita a cada leitura |
+| `MixerBoostPicker` | View | `Sources/Views/MixerView.swift:154` | Reforço de volume em botões lado a lado, com o visual do seletor do sistema. |
+| `MixerSheetBackground` | View | `Sources/Views/MixerView.swift:229` | Fundo da gaveta: o mesmo do player, um pouco mais escuro. Com o vidro do sistema a cor pulava |
+| `MixerPresetChips` | View | `Sources/Views/MixerView.swift:246` | Predefinições em botões no topo do Mixer: um toque aplica. O "…" guarda restaurar, salvar e apagar. |
+| `StageResetButton` | View | `Sources/Views/MixerView.swift:357` | Restaura todos os canais, ao lado das Predefinições. Só ícone, e só quando há o que restaurar: |
+| `ChannelPresetButton` | View | `Sources/Views/MixerView.swift:379` | Botão "Predefinições" no padrão de menu da Apple: mostra o estado atual (predefinição, |
+| `MixerChannelStrip` | View | `Sources/Views/MixerView.swift:483` | Um canal do Mixer: nome, controle em pé com o medidor dentro, volume em dB, M (mudo) e S (solo). |
+| `MixerLevelBar` | View | `Sources/Views/MixerView.swift:665` | O som que sai de um canal, já com volume e reforço, na mesma escala em dB do controle e de |
 | `NowPlayingView` | View | `Sources/Views/NowPlayingView.swift:5` | — |
 | `ListeningModeBadge` | View | `Sources/Views/NowPlayingView.swift:297` | Selo do modo de escuta ("Áudio Espacial 7.1"): vidro discreto, monocromático. |
 | `SleekScrubBar` | View | `Sources/Views/NowPlayingView.swift:308` | — |
