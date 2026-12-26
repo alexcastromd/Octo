@@ -2,7 +2,7 @@ import Accelerate
 import AVFoundation
 import os
 import XCTest
-@testable import Octo
+@preconcurrency @testable import Octo
 
 /// Cronometra a edição do mixer junto com a reprodução nos três motores (principal/tap,
 /// Stems com 24 faixas e 7.1.4 com 12 canais) e o orçamento de tempo real do DSP.
@@ -258,7 +258,8 @@ final class MixerTimingTests: PlaybackTimingTestCase {
                     started.signal()
                 }
             }
-            snapshotsCount.withLock { $0 = localSnapshots }
+            let finalSnapshots = localSnapshots
+            snapshotsCount.withLock { $0 = finalSnapshots }
         }
 
         defer {
@@ -440,7 +441,8 @@ final class MixerTimingTests: PlaybackTimingTestCase {
         )
         // Retém asset e track durante todo o teste: sem eles a AVMutableComposition falha (-11800).
         let sourceAsset = AVURLAsset(url: stemsURL)
-        let sourceTrack = try XCTUnwrap(try await sourceAsset.loadTracks(withMediaType: .audio).first)
+        let loadedTracks = try await sourceAsset.loadTracks(withMediaType: .audio)
+        let sourceTrack = try XCTUnwrap(loadedTracks.first)
 
         let groupNames = ["Voz", "Bateria", "Baixo", "Guitarras", "Teclados", "Efeitos"]
         let track = StemsTrack(item: DriveItem(

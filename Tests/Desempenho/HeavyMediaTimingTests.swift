@@ -179,7 +179,7 @@ final class HeavyMediaTimingTests: PlaybackTimingTestCase {
             seconds: 20
         )
 
-        TimingBench.measure("Pesada 7.1.4 · abrir par 96 kHz (~92 MB)", repetitions: 15) {
+        try TimingBench.measure("Pesada 7.1.4 · abrir par 96 kHz (~92 MB)", repetitions: 15) {
             let reader = try Merged714Reader(base: baseURL, heights: heightsURL, chunk: Surround714Decoder.chunk)
             XCTAssertEqual(reader.sampleRate, 96_000, accuracy: 1)
         }
@@ -189,7 +189,7 @@ final class HeavyMediaTimingTests: PlaybackTimingTestCase {
         let blocksFor5Seconds = Int((96_000.0 * 5.0 / Double(chunk)).rounded(.up))
         var channels = Array(repeating: [Float](repeating: 0, count: chunk), count: 12)
 
-        TimingBench.measure("Pesada 7.1.4 · ler 5 s em blocos de 2048 quadros (96 kHz)", repetitions: 7) {
+        try TimingBench.measure("Pesada 7.1.4 · ler 5 s em blocos de 2048 quadros (96 kHz)", repetitions: 7) {
             reader.seek(to: 0)
             var totalRead = 0
             for _ in 0..<blocksFor5Seconds {
@@ -200,7 +200,7 @@ final class HeavyMediaTimingTests: PlaybackTimingTestCase {
             XCTAssertEqual(totalRead, blocksFor5Seconds * chunk)
         }
 
-        TimingBench.measure("Pesada 7.1.4 · 20 seeks + leitura do 1º bloco (96 kHz)", repetitions: 15) {
+        try TimingBench.measure("Pesada 7.1.4 · 20 seeks + leitura do 1º bloco (96 kHz)", repetitions: 15) {
             for step in 0..<20 {
                 let frame = AVAudioFramePosition(Double(step) * 0.95 * 96_000)
                 reader.seek(to: frame)

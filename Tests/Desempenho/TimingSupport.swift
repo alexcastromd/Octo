@@ -201,6 +201,7 @@ enum SyntheticAudio {
         return (attrs[.size] as? NSNumber)?.int64Value ?? 0
     }
 
+    @MainActor
     static func makeTrack(
         id: String,
         filename: String,

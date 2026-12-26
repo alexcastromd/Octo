@@ -143,6 +143,14 @@ jobs:
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
 
+      - name: Cache DerivedData
+        uses: actions/cache@v5
+        with:
+          path: build-test
+          key: xcode-tests-${{ runner.os }}-${{ runner.arch }}-${{ env.CONFIGURACAO }}-${{ hashFiles('project.yml', 'Sources/**') }}
+          restore-keys: |
+            xcode-tests-${{ runner.os }}-${{ runner.arch }}-${{ env.CONFIGURACAO }}-
+
       # O simulador só liga quando a compilação do código começa: ligando antes, o xcodebuild ficava
       # de 3 a 5 minutos parado na preparação. Daí em diante os dois seguem em paralelo.
       # Destino genérico: apontar para o simulador escolhido também fazia esperar por ele.
@@ -161,7 +169,10 @@ jobs:
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build-test \
             ARCHS="$(uname -m)" \
+            SWIFT_COMPILATION_MODE=incremental \
             COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
