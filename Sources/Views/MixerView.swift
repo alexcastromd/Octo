@@ -3,13 +3,16 @@ import SwiftUI
 import UIKit
 
 /// Mixer de canais, aberto como gaveta (sheet) por cima do player: o Palco continua visível
-/// atrás, então não é repetido aqui. Um controle em pé por canal, com o som subindo dentro dele;
-/// o reforço de volume e as opções aparecem ao puxar a gaveta para cima.
+/// atrás, então não é repetido aqui. Um controle em pé por canal, com o som subindo dentro dele.
+/// Puxar a gaveta para cima só revela o reforço de volume e as opções: os controles não mudam
+/// de tamanho nem de cor.
 struct MixerView: View {
     /// Altura da gaveta recolhida: deixa o Palco inteiro à vista.
     static let compactHeight: CGFloat = 430
-    /// A partir desta altura cabem os controles e as opções juntos.
-    private static let optionsMinHeight: CGFloat = 520
+    /// Aberta: a altura justa para as opções, sem sobrar espaço vazio.
+    static let expandedHeight: CGFloat = 626
+    /// Fixa, para os controles não esticarem enquanto a gaveta é puxada.
+    private static let stripHeight: CGFloat = 284
 
     @Environment(AudioPlayerManager.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -21,15 +24,16 @@ struct MixerView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // Pela altura, e não pelo tamanho escolhido: as opções surgem enquanto o dedo ainda puxa.
-            let showsOptions = geo.size.height > Self.optionsMinHeight
+            // As opções acendem acompanhando o dedo; recolhida, não aparecem pela borda de baixo.
+            let reveal = min(max((geo.size.height - 370) / 110, 0), 1)
             VStack(spacing: 10) {
                 if player.channelLabels.isEmpty {
                     Text("Os canais aparecem quando a faixa começar a tocar.")
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Self.stripHeight)
                 } else {
                     MixerPresetChips(
                         labels: player.channelLabels,
@@ -43,27 +47,18 @@ struct MixerView: View {
                         }
                     )
                     strips(width: geo.size.width)
+                        .frame(height: Self.stripHeight)
                 }
-                if showsOptions {
-                    options
-                        .transition(.opacity)
-                }
+                options
+                    .opacity(reveal)
+                    .allowsHitTesting(reveal > 0.5)
+                    .accessibilityHidden(reveal < 0.5)
             }
             .padding(.top, 4)
-            .padding(.bottom, 8)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-            .animation(.easeOut(duration: 0.2), value: showsOptions)
-            .background {
-                // Cor da capa sobre o vidro do sistema. Aberta até o topo, a gaveta do iOS fica
-                // cinza e opaca: ali a cor cobre quase tudo.
-                (backdrop?.base ?? Color(white: 0.12))
-                    .opacity(showsOptions ? 0.92 : 0.38)
-                    .ignoresSafeArea()
-                    .animation(.easeOut(duration: 0.25), value: showsOptions)
-            }
         }
         // Seis a oito colunas não têm para onde crescer com letras gigantes.
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .task(id: player.currentArtwork.map { ObjectIdentifier($0) }) {
             guard let artwork = player.currentArtwork else {
                 backdrop = nil
@@ -149,7 +144,7 @@ struct MixerView: View {
                 ? "Espacial desligado enquanto houver edição por canal. Restaurar liga de novo."
                 : "O reforço passa do volume máximo do iPhone; acima de +3 dB pode distorcer.")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.75))
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -158,7 +153,7 @@ struct MixerView: View {
 }
 
 extension View {
-    /// Abre o Mixer como gaveta (meia tela, arrastável até a tela toda).
+    /// Abre o Mixer como gaveta (meia tela, arrastável até aparecerem as opções).
     func mixerSheet(isPresented: Binding<Bool>, player: AudioPlayerManager) -> some View {
         sheet(isPresented: isPresented) {
             NavigationStack {
@@ -166,10 +161,29 @@ extension View {
             }
             .environment(player)
             .preferredColorScheme(.dark)
-            .presentationDetents([.height(MixerView.compactHeight), .large])
+            .presentationDetents([.height(MixerView.compactHeight), .height(MixerView.expandedHeight)])
             .presentationDragIndicator(.visible)
-            .presentationBackgroundInteraction(.enabled(upThrough: .height(MixerView.compactHeight)))
+            .presentationBackgroundInteraction(.enabled)
+            .presentationBackground { MixerSheetBackground(artwork: player.currentArtwork) }
         }
+    }
+}
+
+/// Fundo da gaveta: o mesmo do player, um pouco mais escuro. Com o vidro do sistema a cor pulava
+/// ao puxar (vidro, depois preto, depois a cor da capa), porque o iOS troca o material no caminho.
+private struct MixerSheetBackground: View {
+    let artwork: UIImage?
+
+    var body: some View {
+        // Altura fixa: se acompanhasse a gaveta, a imagem mudaria de escala enquanto ela é puxada.
+        Color.clear
+            .overlay(alignment: .top) {
+                ArtworkBlurBackground(artwork: artwork)
+                    .overlay(Color.black.opacity(0.22))
+                    .frame(height: 900)
+            }
+            .clipped()
+            .ignoresSafeArea()
     }
 }
 
@@ -441,7 +455,7 @@ private struct MixerChannelStrip: View {
                     .font(.system(.subheadline, design: .rounded).weight(.bold))
                 Text(ChannelNames.shortName(for: label) ?? " ")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.75))
             }
             .lineLimit(1)
             .minimumScaleFactor(0.7)
@@ -451,7 +465,7 @@ private struct MixerChannelStrip: View {
 
             Text(isMuted ? "mudo" : "\(Int((shownValue * 100).rounded()))%")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.85))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .accessibilityHidden(true)
@@ -472,7 +486,14 @@ private struct MixerChannelStrip: View {
                     Rectangle()
                         .fill(.white.opacity(0.12))
                         .frame(height: Self.thumbHeight / 2 + travel * shownValue)
-                    MixerLevelBar(meter: meter, index: index, accent: accent, height: geo.size.height)
+                    MixerLevelBar(
+                        meter: meter,
+                        index: index,
+                        accent: accent,
+                        gain: isMuted ? 0 : shownValue,
+                        height: geo.size.height,
+                        ceiling: Self.thumbHeight / 2 + travel * shownValue
+                    )
                 }
                 .clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.7))
@@ -565,21 +586,24 @@ private struct MixerLevelBar: View {
     let meter: ChannelMeter
     let index: Int
     let accent: Color
+    let gain: Double
     let height: CGFloat
+    /// Meio do botão branco: o som enche o controle só até ali.
+    let ceiling: CGFloat
     /// Ponto mais alto recente, que desce devagar.
     @State private var peak: CGFloat = 0
 
     var body: some View {
         let levels = meter.levels
-        let level = index < levels.count ? CGFloat(levels[index]) : 0
+        let level = Self.level(index < levels.count ? Double(levels[index]) : 0, before: gain)
         ZStack(alignment: .bottom) {
             // Degradê do tamanho do controle todo: a cor de cada altura não muda com o nível.
             LinearGradient(colors: [accent, accent.mix(with: .white, by: 0.65)], startPoint: .bottom, endPoint: .top)
-                .mask(alignment: .bottom) { Rectangle().frame(height: height * level) }
+                .mask(alignment: .bottom) { Rectangle().frame(height: ceiling * level) }
             Rectangle()
                 .fill(.white.opacity(peak > 0.03 ? 0.9 : 0))
                 .frame(height: 2)
-                .offset(y: -height * peak)
+                .offset(y: -ceiling * peak)
         }
         .animation(.linear(duration: 0.08), value: level)
         .animation(.linear(duration: 0.08), value: peak)
@@ -587,6 +611,13 @@ private struct MixerLevelBar: View {
             peak = new <= 0 ? 0 : max(new, peak - 0.02)
         }
         .accessibilityHidden(true)
+    }
+
+    /// O medidor lê o som já com o volume do canal, numa escala de 60 dB. Aqui o volume é
+    /// descontado, porque a posição do botão já o mostra: sem isso, um canal a 40% passava do botão.
+    private static func level(_ measured: Double, before gain: Double) -> CGFloat {
+        guard measured > 0, gain > 0.005 else { return 0 }
+        return CGFloat(min(max(measured - 20 * log10(gain) / 60, 0), 1))
     }
 }
 
