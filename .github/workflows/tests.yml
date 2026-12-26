@@ -14,12 +14,12 @@ on:
         type: boolean
         default: false
       somente:
-        description: 'Só estes testes dos players, separados por vírgula (ex.: MainPlayerTests/testX, StudioPlayerTests)'
+        description: 'Só estes testes (de players ou desempenho), separados por vírgula (ex.: MixerTimingTests, MainPlayerTests/testX)'
         required: false
         type: string
         default: ''
       desempenho:
-        description: 'Só medir os tempos das capas (ignora as opções acima)'
+        description: 'Só medir tempos de desempenho em Release (ignora players e interface)'
         required: false
         type: boolean
         default: false
@@ -61,19 +61,27 @@ jobs:
       - name: Escolher testes
         id: escolha
         env:
-          SOMENTE: ${{ !inputs.desempenho && inputs.somente || '' }}
+          SOMENTE: ${{ inputs.somente }}
+          DESEMPENHO: ${{ inputs.desempenho }}
         run: |
           FILTRO="$PLAYERS"
           if [ -n "$SOMENTE" ]; then
             FILTRO=""
+            if [ "$DESEMPENHO" = "true" ]; then
+              PASTA="Tests/Desempenho"
+              ALVO="OctoDesempenho"
+            else
+              PASTA="Tests/Player"
+              ALVO="OctoTests"
+            fi
             for teste in $(echo "$SOMENTE" | tr ',' ' '); do
-              ARQUIVO="Tests/Player/${teste%%/*}.swift"
+              ARQUIVO="$PASTA/${teste%%/*}.swift"
               if ! [[ "$teste" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] || [ ! -f "$ARQUIVO" ] \
                 || { [[ "$teste" == */* ]] && ! grep -q "func ${teste#*/}(" "$ARQUIVO"; }; then
                 echo "::error::Teste não encontrado: $teste"
                 exit 1
               fi
-              FILTRO="$FILTRO -only-testing:OctoTests/$teste"
+              FILTRO="$FILTRO -only-testing:$ALVO/$teste"
             done
           fi
           echo "filtro=$FILTRO" >> "$GITHUB_OUTPUT"

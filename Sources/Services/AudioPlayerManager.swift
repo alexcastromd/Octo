@@ -2538,6 +2538,9 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         player?.pause()
     }
 
+    /// Também usada pelo alvo `OctoDesempenho`, compilado em Release, para esperar a preparação gapless sem sleep fixo.
+    var hasGaplessNextForTesting: Bool { gaplessNext != nil }
+
     #if DEBUG
     var reloadStreamOverrideForTesting: (@MainActor (Double, Bool, Int) async -> Bool)?
     var stallWatchdogTimeoutForTesting: Duration?
@@ -2559,7 +2562,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     var hasSpatialSwitchTaskForTesting: Bool { spatialSwitchTask != nil }
     var hasActiveLoadTaskForTesting: Bool { loadTask != nil }
     var pendingResumeTimeForTesting: Double? { pendingResume?.time }
-    var hasGaplessNextForTesting: Bool { gaplessNext != nil }
     var hasGaplessObserversForTesting: Bool { gaplessStatusObservation != nil || gaplessFailObserver != nil }
     var hasActiveStallWatchdogForTesting: Bool { stallWatchdogTask != nil }
     var hasScheduledTokenRefreshForTesting: Bool { tokenRefreshTask != nil }
