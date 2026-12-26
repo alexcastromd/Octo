@@ -132,6 +132,15 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         let trackID: String
         let item: AVPlayerItem
         let asset: AVURLAsset
+        let audioTrack: AVAssetTrack?
+    }
+    private struct CachedRouteSnapshot {
+        let outputChannels: Int
+        let maxOutputChannels: Int
+        let supportsMultichannel: Bool
+        let outputPortName: String
+        let outputPortType: String
+        let isSpatialAudioEnabled: Bool
     }
     private var gaplessNext: GaplessNext?
     private var gaplessPreparing = false
@@ -150,6 +159,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     private var meteringClients = 0
     private var meterTimer: Timer?
     @ObservationIgnored private let lifecycle: PlaybackLifecycleCoordinator
+    @ObservationIgnored private var cachedRoute: CachedRouteSnapshot?
     /// Cache em memória da leitura da caixa `dec3` por faixa (evita repetir Range requests
     /// no Drive toda vez que a mesma faixa Atmos/E-AC-3 toca).
     private var dec3Cache: [String: (isJOC: Bool, complexity: Int)] = [:]
@@ -299,7 +309,10 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     /// iOS desativa a sessão e o play da tela bloqueada acabava caindo no Apple Music.
     func ensureAudioSessionActive() {
         do {
-            try sessionCoordinator.activateForPlayback()
+            let reconfigured = try sessionCoordinator.activateForPlayback()
+            if reconfigured {
+                refreshRouteInfo()
+            }
         } catch {
             // Não polui a mensagem de erro do player principal quando Stems/7.1.4 está tocando.
             if remoteOverride == nil {
@@ -404,7 +417,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         guard player.canInsert(item, after: current) else { return }
         player.insert(item, after: current)
         player.actionAtItemEnd = .advance
-        gaplessNext = GaplessNext(trackID: track.id, item: item, asset: asset)
+        gaplessNext = GaplessNext(trackID: track.id, item: item, asset: asset, audioTrack: audioTrack)
         attachGaplessObservers(to: item, trackID: track.id, generation: generation)
     }
 
@@ -551,26 +564,39 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         playAfterMixApplied = false
         var info = AudioStreamInfo()
         info.isOffline = true
+        applyCachedRouteInfo(to: &info)
         streamInfo = info
         currentAudioTrack = nil
         attachItemObservers(to: next.item, generation: generation)
-        refreshRouteInfo()
         updateNowPlayingInfo()
         saveSession()
         // Lê canais/formato da nova (e no fim prepara a seguinte) sem travar a troca.
         loadTask?.cancel()
         loadTask = nil
         cancelInspectionTasks()
-        let startup = await prepareAudioTrackAndStartPlayback(asset: next.asset, trackID: track.id, generation: generation)
-        if let startup {
+        if let audioTrack = next.audioTrack {
+            currentAudioTrack = audioTrack
             inspectTask = Task { @MainActor [weak self] in
                 await self?.inspectMetadataInBackground(
                     asset: next.asset,
-                    audioTrack: startup.audioTrack,
+                    audioTrack: audioTrack,
                     trackID: track.id,
                     generation: generation,
-                    formatAlreadyInspected: startup.formatAlreadyInspected
+                    formatAlreadyInspected: false
                 )
+            }
+        } else {
+            let startup = await prepareAudioTrackAndStartPlayback(asset: next.asset, trackID: track.id, generation: generation)
+            if let startup {
+                inspectTask = Task { @MainActor [weak self] in
+                    await self?.inspectMetadataInBackground(
+                        asset: next.asset,
+                        audioTrack: startup.audioTrack,
+                        trackID: track.id,
+                        generation: generation,
+                        formatAlreadyInspected: startup.formatAlreadyInspected
+                    )
+                }
             }
         }
     }
@@ -1078,7 +1104,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     /// e devolve a ação assíncrona pendente, quando houver.
     private func beginTogglePlayPause() -> TogglePlayPauseAction {
         restoreSessionIfNeeded()
-        guard let player else {
+        guard let player, player.currentItem != nil else {
             // Sem player (sessão restaurada ou faixa falhou antes): ativa a sessão de áudio
             // na hora (para o comando da tela bloqueada não cair no Apple Music) e sinaliza o carregamento.
             if !isPlaying, currentTrack != nil, queue.indices.contains(currentIndex) {
@@ -1110,7 +1136,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             player.play()
             isPlaying = true
         }
-        refreshRouteInfo()
         updateNowPlayingInfo()
         return .none
     }
@@ -1302,7 +1327,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         // Mixer editado: a próxima preparada dividiria o mesmo estado de mudo/volume
         // (por número de canal, não por nome). Sem pausa só com o mixer neutro.
         scheduleGaplessRevalidation()
-        guard let item = player?.currentItem else { return }
+        let currentItem = player?.currentItem
         // Mudo e ganho por canal só funcionam sobre PCM: em E-AC-3 o Spatial/Atmos do iOS
         // passa por fora do tap, então desligamos o Spatial enquanto houver edição.
         // O reforço de volume geral não conta: guardado entre sessões, ele desligava o
@@ -1311,14 +1336,19 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         if editsChannels, streamInfo.isEAC3, spatialAllowed {
             spatialAllowed = false
             spatialSuspendedForMixer = true
-            applySpatialSetting(to: item)
-            refreshRouteInfo()
+            if let currentItem {
+                applySpatialSetting(to: currentItem)
+                refreshRouteInfo()
+            }
         } else if !editsChannels, spatialSuspendedForMixer {
             spatialSuspendedForMixer = false
             spatialAllowed = true
-            applySpatialSetting(to: item)
-            refreshRouteInfo()
+            if let currentItem {
+                applySpatialSetting(to: currentItem)
+                refreshRouteInfo()
+            }
         }
+        guard let item = currentItem else { return }
         // O tap fica instalado a faixa inteira (instalado antes de o som começar). Antes ele
         // entrava ao abrir o Palco e saía ao fechar: cada troca de audioMix faz o iOS remontar
         // a cadeia de áudio, e a música dava um soluço a cada troca de painel. Sem nada a fazer
@@ -1357,7 +1387,9 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         muteState.setSoloMakeup(1)
         // Zera o `streamInfo` antes de restaurar `spatialAllowed`: evita que o HUD de
         // "Dolby Atmos / Áudio Espacial" dispare com o formato da faixa anterior.
-        streamInfo = AudioStreamInfo()
+        var resetInfo = AudioStreamInfo()
+        applyCachedRouteInfo(to: &resetInfo)
+        streamInfo = resetInfo
         // "Estéreo" vale só para a faixa em que foi escolhido (como diz o aviso): a próxima
         // começa com o Espacial de novo.
         spatialSuspendedForMixer = false
@@ -1369,6 +1401,49 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         currentTwinLabel = offlineManager?.twinLabel(for: track)
         currentTime = 0
         duration = track.durationSeconds ?? 0
+    }
+
+    /// Limpa itens e observadores da faixa anterior mantendo o `AVQueuePlayer` vivo entre trocas.
+    private func resetPlayerItemsForNewTrack() {
+        cancelInspectionTasks()
+        cancelSpatialSwitchTask()
+        cancelStallWatchdog()
+        cancelUnexpectedPauseReconciliation()
+        cancelProactiveTokenRefresh()
+        removeGaplessObservers()
+        removeItemObservers()
+        player?.pause()
+        player?.removeAllItems()
+        gaplessNext = nil
+    }
+
+    /// Reaproveita o `AVQueuePlayer` existente para evitar recriar a cadeia de áudio a cada troca.
+    private func ensureQueuePlayer(forStreaming: Bool) -> AVQueuePlayer {
+        if let existing = player {
+            existing.actionAtItemEnd = .pause
+            existing.automaticallyWaitsToMinimizeStalling = forStreaming
+            attachTimeObserver()
+            return existing
+        }
+        let avPlayer = AVQueuePlayer()
+        avPlayer.actionAtItemEnd = .pause
+        avPlayer.automaticallyWaitsToMinimizeStalling = forStreaming
+        self.player = avPlayer
+
+        timeControlObservation = avPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.handlePlayerTimeControlChange(for: p)
+            }
+        }
+        waitingReasonObservation = avPlayer.observe(\.reasonForWaitingToPlay, options: [.new]) { [weak self] p, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.handlePlayerTimeControlChange(for: p)
+            }
+        }
+        attachTimeObserver()
+        return avPlayer
     }
 
     /// - Parameter autoplay: false = deixa a faixa pronta e pausada (fim do timer "no fim desta faixa").
@@ -1397,25 +1472,81 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         }
         guard !Task.isCancelled, generation == loadGeneration else { return }
 
-        cleanupPlayerObservers()
-        // Solta o player da faixa anterior já aqui: se esta não carregar, o play não pode
-        // voltar a tocar a música antiga com a tela mostrando a nova.
-        player = nil
-        gaplessNext = nil
+        resetPlayerItemsForNewTrack()
         resetStateForNewTrack(track)
         setLoading(true)
 
         let localURL = offlineManager?.localURL(for: track)
         var info = AudioStreamInfo()
         info.isOffline = (localURL != nil)
+        applyCachedRouteInfo(to: &info)
         streamInfo = info
-        refreshRouteInfo()
 
         do {
-            let asset: AVURLAsset
             if let localURL {
-                asset = AVURLAsset(url: localURL)
-            } else if track.isLocalImport {
+                let asset = AVURLAsset(url: localURL)
+                let needsSavedMix = keepMixerBetweenTracks && (!mix.remembered.isEmpty || activePreset != nil)
+                let loadedAudioTrack = (try? await asset.loadTracks(withMediaType: .audio))?.first
+                guard !Task.isCancelled, generation == loadGeneration else { return }
+
+                var formatAlreadyInspected = false
+                if let audioTrack = loadedAudioTrack {
+                    currentAudioTrack = audioTrack
+                    if needsSavedMix,
+                       let desc = (try? await audioTrack.load(.formatDescriptions))?.first {
+                        guard !Task.isCancelled, generation == loadGeneration else { return }
+                        applyFormatDescription(desc)
+                        formatAlreadyInspected = true
+                    } else {
+                        guard !Task.isCancelled, generation == loadGeneration else { return }
+                    }
+                }
+
+                let playerItem = AVPlayerItem(asset: asset)
+                playerItem.preferredForwardBufferDuration = 12
+                // Depois de `applyFormatDescription`: reflete eventual suspensão do Espacial em E-AC-3.
+                applySpatialSetting(to: playerItem)
+                // Instala o tap antes de entregar o item ao AVQueuePlayer para não montar a cadeia duas vezes.
+                if let audioTrack = loadedAudioTrack {
+                    playerItem.audioMix = ChannelMixerTap.makeAudioMix(
+                        for: audioTrack, state: muteState, primeOnPrepare: needsSavedMix
+                    )
+                }
+
+                let avPlayer = ensureQueuePlayer(forStreaming: false)
+                avPlayer.replaceCurrentItem(with: playerItem)
+                attachItemObservers(to: playerItem, generation: generation)
+
+                takeOverPlayback()
+                ensureAudioSessionActive()
+                waitsForSavedMix = false
+                playAfterMixApplied = false
+                isPlaying = autoplay
+                if autoplay {
+                    avPlayer.play()
+                }
+                updateNowPlayingInfo()
+                saveSession()
+
+                if let audioTrack = loadedAudioTrack {
+                    cancelInspectionTasks()
+                    inspectTask = Task { @MainActor [weak self] in
+                        await self?.inspectMetadataInBackground(
+                            asset: asset,
+                            audioTrack: audioTrack,
+                            trackID: track.id,
+                            generation: generation,
+                            formatAlreadyInspected: formatAlreadyInspected
+                        )
+                    }
+                } else {
+                    streamInfo.isInspected = true
+                }
+                return
+            }
+
+            let asset: AVURLAsset
+            if track.isLocalImport {
                 // Só existia no iPhone e foi apagada: não há o que buscar no Drive.
                 throw NSError(domain: "Octo", code: 404, userInfo: [
                     NSLocalizedDescriptionKey: "O arquivo \(track.name) não está mais no iPhone."
@@ -1446,29 +1577,10 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             playerItem.preferredForwardBufferDuration = 12
             applySpatialSetting(to: playerItem)
 
-            let avPlayer = AVQueuePlayer(items: [playerItem])
-            avPlayer.actionAtItemEnd = .pause
-            avPlayer.automaticallyWaitsToMinimizeStalling = true
-            cleanupPlayerObservers()
-            self.player = avPlayer
+            let avPlayer = ensureQueuePlayer(forStreaming: true)
+            avPlayer.replaceCurrentItem(with: playerItem)
 
             attachItemObservers(to: playerItem, generation: generation)
-
-            timeControlObservation = avPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.handlePlayerTimeControlChange(for: p)
-                }
-            }
-
-            waitingReasonObservation = avPlayer.observe(\.reasonForWaitingToPlay, options: [.new]) { [weak self] p, _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.handlePlayerTimeControlChange(for: p)
-                }
-            }
-
-            attachTimeObserver()
 
             takeOverPlayback()
             ensureAudioSessionActive()
@@ -1480,7 +1592,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             if autoplay {
                 scheduleProactiveTokenRefreshIfNeeded()
             }
-            refreshRouteInfo()
             updateNowPlayingInfo()
             saveSession()
 
@@ -1528,7 +1639,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
                         self.resumeAt = nil
                         if t > 1, self.duration <= 0 || t < self.duration - 2 { self.seek(to: t) }
                     }
-                    self.refreshRouteInfo()
                     self.updateNowPlayingInfo()
                 case .failed:
                     await self.handlePlaybackFailure(item.error?.localizedDescription, generation: generation)
@@ -2162,7 +2272,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             if secs.isFinite && secs > 0 {
                 duration = secs
             }
-            refreshRouteInfo()
             updateNowPlayingInfo()
             guard isCurrent() else { return }
             await prepareGaplessNext()
@@ -2270,26 +2379,34 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         updateAudioMix()
     }
 
-    func refreshRouteInfo() {
-        let session = AVAudioSession.sharedInstance()
-        // Monta numa cópia e publica uma vez, só se algo mudou (antes eram 6 publicações
-        // por chamada, e esta função roda a cada play/pause, troca de rota etc.).
-        var info = streamInfo
-        info.outputChannels = session.outputNumberOfChannels
-        info.maxOutputChannels = session.maximumOutputNumberOfChannels
-        info.supportsMultichannel = session.supportsMultichannelContent
-
-        let route = session.currentRoute
-        if let output = route.outputs.first {
-            info.outputPortName = output.portName
-            info.outputPortType = output.portType.rawValue
-            info.isSpatialAudioEnabled = output.isSpatialAudioEnabled
-        } else {
-            info.outputPortName = "Alto-falante"
-            info.outputPortType = ""
-            info.isSpatialAudioEnabled = false
+    private func applyCachedRouteInfo(to info: inout AudioStreamInfo) {
+        if let route = cachedRoute {
+            info.outputChannels = route.outputChannels
+            info.maxOutputChannels = route.maxOutputChannels
+            info.supportsMultichannel = route.supportsMultichannel
+            info.outputPortName = route.outputPortName
+            info.outputPortType = route.outputPortType
+            info.isSpatialAudioEnabled = route.isSpatialAudioEnabled
         }
         info.appSpatialOff = !spatialAllowed
+    }
+
+    func refreshRouteInfo() {
+        let session = AVAudioSession.sharedInstance()
+        let output = session.currentRoute.outputs.first
+        let snapshot = CachedRouteSnapshot(
+            outputChannels: session.outputNumberOfChannels,
+            maxOutputChannels: session.maximumOutputNumberOfChannels,
+            supportsMultichannel: session.supportsMultichannelContent,
+            outputPortName: output?.portName ?? "Alto-falante",
+            outputPortType: output?.portType.rawValue ?? "",
+            isSpatialAudioEnabled: output?.isSpatialAudioEnabled ?? false
+        )
+        cachedRoute = snapshot
+        // Monta numa cópia e publica uma vez, só se algo mudou (antes eram 6 publicações
+        // por chamada, e esta função roda a cada troca de rota, ajuste espacial etc.).
+        var info = streamInfo
+        applyCachedRouteInfo(to: &info)
         if info != streamInfo { streamInfo = info }
     }
 
@@ -2549,6 +2666,9 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         player?.pause()
     }
 
+    /// Também usada pelo alvo `OctoDesempenho`, compilado em Release, para esperar a preparação gapless sem sleep fixo.
+    var hasGaplessNextForTesting: Bool { gaplessNext != nil }
+
     #if DEBUG
     var reloadStreamOverrideForTesting: (@MainActor (Double, Bool, Int) async -> Bool)?
     var stallWatchdogTimeoutForTesting: Duration?
@@ -2570,7 +2690,6 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
     var hasSpatialSwitchTaskForTesting: Bool { spatialSwitchTask != nil }
     var hasActiveLoadTaskForTesting: Bool { loadTask != nil }
     var pendingResumeTimeForTesting: Double? { pendingResume?.time }
-    var hasGaplessNextForTesting: Bool { gaplessNext != nil }
     var hasGaplessObserversForTesting: Bool { gaplessStatusObservation != nil || gaplessFailObserver != nil }
     var hasActiveStallWatchdogForTesting: Bool { stallWatchdogTask != nil }
     var hasScheduledTokenRefreshForTesting: Bool { tokenRefreshTask != nil }
@@ -2674,7 +2793,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             player.insert(item, after: current)
             player.actionAtItemEnd = .advance
         }
-        gaplessNext = GaplessNext(trackID: trackID, item: item, asset: asset)
+        gaplessNext = GaplessNext(trackID: trackID, item: item, asset: asset, audioTrack: nil)
         attachGaplessObservers(to: item, trackID: trackID, generation: loadGeneration)
     }
 

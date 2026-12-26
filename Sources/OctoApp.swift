@@ -114,6 +114,8 @@ struct OctoApp: App {
                     if phase == .background {
                         playerManager.saveSession()
                         playerManager.flushSession()
+                        // As misturas do Estúdio também são gravadas em segundo plano.
+                        StemsMixStore.flush()
                         // O índice é gravado em segundo plano: garante a última gravação
                         // antes de o iOS poder encerrar o app.
                         offlineManager.flushIndex()

@@ -95,6 +95,71 @@ final class PlaybackQueueTests: XCTestCase {
         q.currentIndex = 10
         XCTAssertFalse(q.sessionWindowStillFits(window))
     }
+
+    func testOptimizedEditsKeepSemanticsAcrossSharedShuffledAndDuplicateOrders() {
+        // Sem aleatório: items e original dividem buffer e seguem iguais após edições.
+        var shared = PlaybackQueue()
+        let list = ["a", "b", "c", "d", "e"].map(track)
+        shared.start(list[1], in: list)
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        shared.insertNext(track("e"), currentID: "b")
+        XCTAssertEqual(ids(shared.items), ["a", "b", "e", "c", "d"])
+        XCTAssertEqual(ids(shared.original), ["a", "b", "e", "c", "d"])
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        shared.append(track("c"), currentID: "b")
+        XCTAssertEqual(ids(shared.items), ["a", "b", "e", "d", "c"])
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        shared.moveUpNext(fromOffsets: IndexSet([2]), toOffset: 0)
+        XCTAssertEqual(ids(shared.items), ["a", "b", "c", "e", "d"])
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        shared.removeUpNext(atOffsets: IndexSet([1]), currentID: "b")
+        XCTAssertEqual(ids(shared.items), ["a", "b", "c", "d"])
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        var edited = track("d")
+        edited.metaTitle = "Atualizada"
+        shared.replaceTracks(["d": edited])
+        XCTAssertEqual(shared.items.last?.metaTitle, "Atualizada")
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        shared.removeDeleted(localImportIDs: ["a", "b"], currentID: "b")
+        XCTAssertEqual(ids(shared.items), ["b", "c", "d"])
+        XCTAssertEqual(shared.currentIndex, 0)
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        XCTAssertFalse(shared.filter { $0.id != "inexistente" })
+        XCTAssertTrue(shared.filter { $0.id != "c" })
+        XCTAssertEqual(ids(shared.items), ["b", "d"])
+        XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
+
+        // Com aleatório: items e original ficam independentes e ambos são atualizados.
+        var shuffled = PlaybackQueue()
+        shuffled.restore(
+            items: ["a", "b", "c", "d"].map(track),
+            original: ["d", "c", "b", "a"].map(track),
+            index: 1,
+            isShuffled: true
+        )
+        shuffled.insertNext(track("d"), currentID: "b")
+        XCTAssertEqual(ids(shuffled.items), ["a", "b", "d", "c"])
+        XCTAssertEqual(ids(shuffled.original), ["d", "c", "b", "d", "a"])
+        shuffled.moveUpNext(fromOffsets: IndexSet([1]), toOffset: 0)
+        XCTAssertEqual(ids(shuffled.items), ["a", "b", "c", "d"])
+        XCTAssertEqual(ids(shuffled.original), ["d", "c", "b", "d", "a"], "reordenar no aleatório não muda a ordem original")
+        shuffled.removeDeleted(localImportIDs: ["c"], currentID: "b")
+        XCTAssertEqual(ids(shuffled.items), ["a", "b", "d"])
+        XCTAssertEqual(ids(shuffled.original), ["d", "b", "d", "a"])
+
+        // ID duplicado antes da atual e em "A seguir" (incluindo cópia da atual): mantém a atual em original.
+        var dup = queue(["x", "b", "c", "b", "x"], at: 1)
+        dup.removeUpNext(atOffsets: IndexSet([1, 2]), currentID: "b")
+        XCTAssertEqual(ids(dup.items), ["x", "b", "c"])
+        XCTAssertEqual(ids(dup.original), ["b", "c", "b"], "remove x de original mas preserva b (faixa atual)")
+    }
 }
 
 /// Sessão salva: posição no `UserDefaults`, fila num arquivo.

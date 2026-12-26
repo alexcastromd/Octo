@@ -129,19 +129,25 @@ final class AudioSessionCoordinator {
 
     /// Garante categoria `.playback`, política `.longFormAudio`, suporte multicanal e sessão ativa.
     /// Após um reset de serviços de mídia do iOS, força reaplicação completa antes de `setActive(true)`.
-    func activateForPlayback() throws {
+    /// Retorna `true` quando precisou reconfigurar categoria ou suporte multicanal.
+    @discardableResult
+    func activateForPlayback() throws -> Bool {
         let forceConfigure = needsReconfiguration
+        var didReconfigure = false
         if forceConfigure
             || session.category != .playback
             || session.mode != .default
             || session.routeSharingPolicy != .longFormAudio {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            didReconfigure = true
         }
         if forceConfigure || !session.supportsMultichannelContent {
             try session.setSupportsMultichannelContent(true)
+            didReconfigure = true
         }
         try session.setActive(true)
         needsReconfiguration = false
+        return didReconfigure
     }
 
     // MARK: - Observadores do sistema

@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -27,7 +28,6 @@ final class Surround714Decoder: @unchecked Sendable {
     // Apenas tocados em `queue`
     private var reader: Merged714Reader?
     private var format: AVAudioFormat?
-    private var scratch: [[Float]] = Array(repeating: [], count: 12)
     private var scheduledAhead = 0
     private var reachedEnd = false
     /// A leitura falhou: o fim não é real, então não reporta término da faixa.
@@ -67,7 +67,6 @@ final class Surround714Decoder: @unchecked Sendable {
         invalidateSynchronously(startFrame: 0)
         queue.async { [self] in
             reader = newReader
-            scratch = Array(repeating: [Float](repeating: 0, count: Int(Self.chunk)), count: 12)
             scheduledAhead = 0
             reachedEnd = false
             readFailed = false
@@ -278,13 +277,79 @@ final class Surround714Decoder: @unchecked Sendable {
 
     // MARK: - Exclusivo da fila serial (`queue`)
 
+    /// Reordena, aplica ganho por canal, limitador suave (quando `gain > 1`) e RMS vetorizado com vDSP.
+    static func mixBlock(
+        base: UnsafePointer<UnsafeMutablePointer<Float>>,
+        heights: UnsafePointer<UnsafeMutablePointer<Float>>,
+        into out: UnsafePointer<UnsafeMutablePointer<Float>>,
+        frames: Int,
+        gains: [Float],
+        meterActive: Bool,
+        rmsOut: inout [Float]?
+    ) {
+        let count = vDSP_Length(frames)
+        for outChannel in 0..<12 {
+            let source = Self.outputMap[outChannel]
+            let src = source < 8 ? base[source] : heights[source - 8]
+            let dst = out[outChannel]
+            let gain = gains[source]
+            if gain == 0 {
+                vDSP_vclr(dst, 1, count)
+                if meterActive { rmsOut?[source] = 0 }
+                continue
+            }
+            if gain == 1 {
+                dst.update(from: src, count: frames)
+            } else {
+                var g = gain
+                vDSP_vsmul(src, 1, &g, dst, 1, count)
+            }
+            // Reforço de volume (ganho acima de 1): limitador suave, sem corte seco.
+            if gain > 1 {
+                ChannelMuteState.softLimit(dst, stride: 1, frames: frames)
+            }
+            if meterActive {
+                var chRMS: Float = 0
+                vDSP_rmsqv(dst, 1, &chRMS, count)
+                rmsOut?[source] = chRMS
+            }
+        }
+    }
+
     private func scheduleMore(for gen: Int) {
         guard let reader, let format else { return }
         while scheduledAhead < Self.buffersAhead && !reachedEnd {
             guard isCurrent(gen) else { return }
+            var bufferToSchedule: AVAudioPCMBuffer?
+            var capturedRMS: [Float]?
             let frames: Int
             do {
-                frames = try reader.read(into: &scratch)
+                frames = try reader.readDirect { base, heights, readFrames in
+                    guard self.isCurrent(gen) else { return }
+                    self.gainLock.lock()
+                    let g = self.gains
+                    self.gainLock.unlock()
+
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(readFrames)),
+                          let out = buffer.floatChannelData else { return }
+                    buffer.frameLength = AVAudioFrameCount(readFrames)
+                    let meterActive = self.isMeteringEnabled
+                    var rms: [Float]? = meterActive ? [Float](repeating: 0, count: 12) : nil
+                    Self.mixBlock(
+                        base: base,
+                        heights: heights,
+                        into: out,
+                        frames: readFrames,
+                        gains: g,
+                        meterActive: meterActive,
+                        rmsOut: &rms
+                    )
+                    if meterActive {
+                        self.onRMSComputed?()
+                    }
+                    bufferToSchedule = buffer
+                    capturedRMS = rms
+                }
             } catch {
                 guard isCurrent(gen) else { return }
                 let message = "Erro ao ler o arquivo: \(error.localizedDescription)"
@@ -296,44 +361,7 @@ final class Surround714Decoder: @unchecked Sendable {
             }
             guard isCurrent(gen) else { return }
             guard frames > 0 else { reachedEnd = true; break }
-
-            gainLock.lock()
-            let g = gains
-            gainLock.unlock()
-
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-                  let out = buffer.floatChannelData else { break }
-            buffer.frameLength = AVAudioFrameCount(frames)
-            let meterActive = isMeteringEnabled
-            var rms: [Float]? = meterActive ? [Float](repeating: 0, count: 12) : nil
-            for outChannel in 0..<12 {
-                let source = Self.outputMap[outChannel]
-                let gain = g[source]
-                let dst = out[outChannel]
-                if meterActive {
-                    var sum: Float = 0
-                    scratch[source].withUnsafeBufferPointer { src in
-                        for i in 0..<frames {
-                            let v = src[i] * gain
-                            dst[i] = v
-                            sum += v * v
-                        }
-                    }
-                    rms?[source] = sqrt(sum / Float(frames))
-                } else {
-                    scratch[source].withUnsafeBufferPointer { src in
-                        for i in 0..<frames {
-                            dst[i] = src[i] * gain
-                        }
-                    }
-                }
-                // Reforço de volume (ganho acima de 1): limitador suave, sem corte seco.
-                if gain > 1 { ChannelMuteState.softLimit(dst, stride: 1, frames: frames) }
-            }
-            if meterActive {
-                onRMSComputed?()
-            }
-            let capturedRMS = rms
+            guard let buffer = bufferToSchedule else { break }
 
             nodeLock.lock()
             guard isCurrent(gen) else {

@@ -148,6 +148,19 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
     @ObservationIgnored nonisolated(unsafe) private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored nonisolated(unsafe) private var endObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var failObserver: NSObjectProtocol?
+    /// Cache do mapeamento grupo → faixas da composição e faixas não mapeadas, montado uma vez por música.
+    private struct CachedMixLayout {
+        struct GroupEntry {
+            let group: StemsManifest.Group
+            let stems: [(stem: StemsManifest.Stem, track: AVMutableCompositionTrack)]
+        }
+
+        let groups: [GroupEntry]
+        let unmappedTracks: [AVAssetTrack]
+        let totalTrackCount: Int
+    }
+
+    @ObservationIgnored private var cachedMixLayout: CachedMixLayout?
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var reloadingAfterReset = false
     @ObservationIgnored private var pendingAutoplayAfterReset = false
@@ -162,9 +175,9 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         self.sessionCoordinator = sessionCoordinator
         self.lifecycle = lifecycle
         self.customAssetLoader = assetLoader
-        // Com ~20–30 faixas AAC tocando juntas na AVMutableComposition, deixar o AVPlayer
-        // aguardar o buffer dos decodificadores evita engasgos no início e logo após arrastar.
-        player.automaticallyWaitsToMinimizeStalling = true
+        // Stems são sempre arquivos locais no iPhone: manter `automaticallyWaitsToMinimizeStalling = true`
+        // fazia o AVPlayer pausar ~1,5 s esperando buffer de streaming a cada seek em 24 faixas.
+        player.automaticallyWaitsToMinimizeStalling = false
         sessionCoordinator.register(self)
         lifecycle.register(self)
         observeTimeControlStatus()
@@ -567,36 +580,67 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         StemsMixStore.save(mix, for: loaded.track.id)
     }
 
-    private func applyMix(_ mix: StemsMix, to loaded: LoadedStems) {
-        let audioMix = AVMutableAudioMix()
-        var params: [AVMutableAudioMixInputParameters] = []
+    /// Resolve uma única vez o mapeamento de grupos → faixas e eventuais faixas não mapeadas.
+    private func buildMixLayout(for loaded: LoadedStems) -> CachedMixLayout {
         var assignedTrackIDs = Set<CMPersistentTrackID>()
-        params.reserveCapacity(loaded.compositionTracks.count)
         assignedTrackIDs.reserveCapacity(loaded.compositionTracks.count)
 
+        var groups: [CachedMixLayout.GroupEntry] = []
+        groups.reserveCapacity(loaded.manifest.grupos.count)
+        var totalTrackCount = 0
+
         for group in loaded.manifest.grupos {
+            var stems: [(stem: StemsManifest.Stem, track: AVMutableCompositionTrack)] = []
+            stems.reserveCapacity(group.stems.count)
             for stem in group.stems {
                 guard let track = loaded.compositionTracks[stem.faixa],
                       assignedTrackIDs.insert(track.trackID).inserted else { continue }
-                let p = AVMutableAudioMixInputParameters(track: track)
-                p.setVolume(mix.volume(of: stem, in: group), at: .zero)
-                params.append(p)
+                stems.append((stem: stem, track: track))
+                totalTrackCount += 1
+            }
+            if !stems.isEmpty {
+                groups.append(CachedMixLayout.GroupEntry(group: group, stems: stems))
             }
         }
 
         // Qualquer faixa de áudio da composição não mapeada pelo manifesto recebe volume 0
         // para não vazar áudio em volume cheio.
+        var unmapped: [AVAssetTrack] = []
         for track in loaded.compositionTracks.values where assignedTrackIDs.insert(track.trackID).inserted {
-            let p = AVMutableAudioMixInputParameters(track: track)
-            p.setVolume(0, at: .zero)
-            params.append(p)
+            unmapped.append(track)
+            totalTrackCount += 1
         }
         if let composition = loaded.item.asset as? AVComposition {
             for track in composition.tracks where track.mediaType == .audio && assignedTrackIDs.insert(track.trackID).inserted {
+                unmapped.append(track)
+                totalTrackCount += 1
+            }
+        }
+
+        return CachedMixLayout(groups: groups, unmappedTracks: unmapped, totalTrackCount: totalTrackCount)
+    }
+
+    /// Volume final de cada faixa. Recebe a mistura para a prévia do arrasto poder tocar sem gravar.
+    private func applyMix(_ mix: StemsMix, to loaded: LoadedStems) {
+        let layout = cachedMixLayout ?? buildMixLayout(for: loaded)
+        if cachedMixLayout == nil {
+            cachedMixLayout = layout
+        }
+        let audioMix = AVMutableAudioMix()
+        var params: [AVMutableAudioMixInputParameters] = []
+        params.reserveCapacity(layout.totalTrackCount)
+
+        for entry in layout.groups {
+            for (stem, track) in entry.stems {
                 let p = AVMutableAudioMixInputParameters(track: track)
-                p.setVolume(0, at: .zero)
+                p.setVolume(mix.volume(of: stem, in: entry.group), at: .zero)
                 params.append(p)
             }
+        }
+        for track in layout.unmappedTracks {
+            let p = AVMutableAudioMixInputParameters(track: track)
+            p.setVolume(0, at: .zero)
+            params.append(p)
         }
 
         audioMix.inputParameters = params
@@ -646,6 +690,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         isPlaying = false
         removeItemObservers()
         player.replaceCurrentItem(with: nil)
+        cachedMixLayout = nil
         mix = StemsMix()
         if resetClock {
             clock.update(0)
@@ -791,10 +836,12 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         pendingAutoplayAfterReset = false
         loadGeneration += 1
         mix = StemsMixStore.load(for: loaded.track.id).sanitized(for: loaded.manifest)
+        cachedMixLayout = buildMixLayout(for: loaded)
         loadState = .ready(loaded)
+        // Instala o audioMix antes de entregar o item ao AVPlayer para evitar montar o grafo de 24 faixas duas vezes.
+        applyMix(mix, to: loaded)
         player.replaceCurrentItem(with: loaded.item)
         observeEnd(of: loaded.item)
-        applyMix(mix, to: loaded)
         attachTimeObserver()
         loadTask = nil
 
@@ -966,7 +1013,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         player.pause()
         player.replaceCurrentItem(with: nil)
         let replacement = AVPlayer()
-        replacement.automaticallyWaitsToMinimizeStalling = true
+        replacement.automaticallyWaitsToMinimizeStalling = false
         player = replacement
         observeTimeControlStatus()
         attachTimeObserver()
@@ -1073,7 +1120,14 @@ extension StemsPlayer: PlayerQueue {
 enum StemsMixStore {
     nonisolated static let key = "stems.mixes.v1"
     /// Permite isolar testes sem alterar as preferências reais do app.
-    static var storage: UserDefaults = .standard
+    static var storage: UserDefaults = .standard {
+        didSet {
+            if storage !== oldValue {
+                cache = nil
+            }
+        }
+    }
+    private nonisolated static let writer = DispatchQueue(label: "octo.stems-mix-store", qos: .utility)
     private static var cache: [String: StemsMix]?
 
     static func load(for trackID: String) -> StemsMix {
@@ -1086,9 +1140,18 @@ enum StemsMixStore {
         guard mixes[trackID] != next else { return }
         mixes[trackID] = next
         cache = mixes
-        if let data = try? JSONEncoder().encode(mixes) {
-            storage.set(data, forKey: key)
+        let snapshot = mixes
+        let defaults = storage
+        writer.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                defaults.set(data, forKey: key)
+            }
         }
+    }
+
+    /// Espera as gravações pendentes chegarem ao `UserDefaults` (ex.: ao ir para segundo plano).
+    static func flush() {
+        writer.sync {}
     }
 
     private static func loadedCache() -> [String: StemsMix] {

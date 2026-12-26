@@ -103,6 +103,26 @@ final class Merged714Reader: @unchecked Sendable {
         }
         return frames
     }
+
+    /// Lê o próximo bloco sem copiar para arrays intermediários, entregando os ponteiros
+    /// internos dos buffers (válidos apenas durante `body`). Retorna a quantidade de quadros, 0 no fim.
+    func readDirect(
+        _ body: (
+            _ base: UnsafePointer<UnsafeMutablePointer<Float>>,
+            _ heights: UnsafePointer<UnsafeMutablePointer<Float>>,
+            _ frames: Int
+        ) -> Void
+    ) throws -> Int {
+        let remaining = length - base.framePosition
+        guard remaining > 0 else { return 0 }
+        let n = AVAudioFrameCount(min(Int64(baseBuf.frameCapacity), remaining))
+        try base.read(into: baseBuf, frameCount: n)
+        try heights.read(into: altBuf, frameCount: n)
+        let frames = Int(min(baseBuf.frameLength, altBuf.frameLength))
+        guard frames > 0, let b = baseBuf.floatChannelData, let a = altBuf.floatChannelData else { return 0 }
+        body(b, a, frames)
+        return frames
+    }
 }
 
 enum Surround714Error: LocalizedError {

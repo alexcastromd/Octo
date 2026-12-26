@@ -14,15 +14,24 @@ on:
         type: boolean
         default: false
       somente:
-        description: 'Só estes testes dos players, separados por vírgula (ex.: MainPlayerTests/testX, StudioPlayerTests)'
+        description: 'Só estes testes (de players ou desempenho), separados por vírgula (ex.: MixerTimingTests, MainPlayerTests/testX)'
         required: false
         type: string
         default: ''
       desempenho:
-        description: 'Só medir os tempos das capas (ignora as opções acima)'
+        description: 'Só medir tempos de desempenho em Release (ignora players e interface)'
         required: false
         type: boolean
         default: false
+      runner:
+        description: 'Máquina do GitHub Actions (macos-26 e macos-26-intel costumam ter menos fila que xcode-27)'
+        required: false
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
+          - xcode-27
 
 concurrency:
   group: xcode-tests-${{ github.ref }}
@@ -32,7 +41,7 @@ jobs:
   # Fila, mixer, biblioteca e formatos: roda direto no Mac, sem ligar o simulador.
   logica:
     if: ${{ !inputs.desempenho && inputs.somente == '' }}
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -43,7 +52,7 @@ jobs:
 
   simulador:
     if: inputs.players || inputs.run_ui_tests || inputs.desempenho || inputs.somente != ''
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 25
     env:
       # Vazio = alvo fora desta execução.
@@ -61,59 +70,86 @@ jobs:
       - name: Escolher testes
         id: escolha
         env:
-          SOMENTE: ${{ !inputs.desempenho && inputs.somente || '' }}
+          SOMENTE: ${{ inputs.somente }}
+          DESEMPENHO: ${{ inputs.desempenho }}
         run: |
           FILTRO="$PLAYERS"
           if [ -n "$SOMENTE" ]; then
             FILTRO=""
+            if [ "$DESEMPENHO" = "true" ]; then
+              PASTA="Tests/Desempenho"
+              ALVO="OctoDesempenho"
+            else
+              PASTA="Tests/Player"
+              ALVO="OctoTests"
+            fi
             for teste in $(echo "$SOMENTE" | tr ',' ' '); do
-              ARQUIVO="Tests/Player/${teste%%/*}.swift"
+              ARQUIVO="$PASTA/${teste%%/*}.swift"
               if ! [[ "$teste" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] || [ ! -f "$ARQUIVO" ] \
                 || { [[ "$teste" == */* ]] && ! grep -q "func ${teste#*/}(" "$ARQUIVO"; }; then
                 echo "::error::Teste não encontrado: $teste"
                 exit 1
               fi
-              FILTRO="$FILTRO -only-testing:OctoTests/$teste"
+              FILTRO="$FILTRO -only-testing:$ALVO/$teste"
             done
           fi
           echo "filtro=$FILTRO" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen (fast)
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+            unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen-pkg
+            mkdir -p "$HOME/.local"
+            /tmp/xcodegen-pkg/xcodegen/install.sh "$HOME/.local"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           fi
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Pick iPhone 18 Pro Simulator
+      - name: Pick iPhone Pro Simulator
         id: sim
         run: |
           SIM_UDID=$(python3 - <<'PY'
           import json, re, subprocess, sys
-          # Nome exato e sem substituto: pegar "o primeiro iPhone" caía no Duo, que tem um iOS só dele.
-          MODELO = "iPhone 18 Pro"
+          # Preferência exata sem cair no Duo (que tem um iOS próprio) e compatível com Xcode 26 e 27.
+          PREFERIDOS = ["iPhone 18 Pro", "iPhone 17 Pro", "iPhone 16 Pro"]
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
           achados = []
           for rt, aparelhos in data["devices"].items():
               versao = re.search(r"iOS-(\d+)-(\d+)", rt)
               if versao:
-                  achados += [((int(versao[1]), int(versao[2])), rt, d) for d in aparelhos if "iPhone" in d["name"]]
-          certos = [a for a in achados if a[2]["name"] == MODELO]
-          if not certos:
-              nomes = sorted({a[2]["name"] for a in achados})
-              raise SystemExit(f"::error::Simulador {MODELO} não encontrado. Disponíveis: {', '.join(nomes)}")
-          _, rt, chosen = max(certos, key=lambda a: a[0])
+                  achados += [
+                      ((int(versao[1]), int(versao[2])), rt, d)
+                      for d in aparelhos
+                      if d.get("isAvailable", True) and "iPhone" in d["name"] and "Duo" not in d["name"]
+                  ]
+          if not achados:
+              raise SystemExit("::error::Nenhum simulador iPhone disponível encontrado.")
+          chosen_tuple = None
+          for modelo in PREFERIDOS:
+              certos = [a for a in achados if a[2]["name"] == modelo]
+              if certos:
+                  chosen_tuple = max(certos, key=lambda a: a[0])
+                  break
+          if chosen_tuple is None:
+              pros = [a for a in achados if "Pro" in a[2]["name"] and "Max" not in a[2]["name"]]
+              chosen_tuple = max(pros or achados, key=lambda a: a[0])
+          _, rt, chosen = chosen_tuple
           print(f"Selected simulator: {chosen['name']} ({chosen['udid']}) on {rt}", file=sys.stderr)
           print(chosen["udid"])
           PY
           )
           echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Cache DerivedData
+        uses: actions/cache@v5
+        with:
+          path: build-test
+          key: xcode-tests-${{ runner.os }}-${{ runner.arch }}-${{ env.CONFIGURACAO }}-${{ hashFiles('project.yml', 'Sources/**') }}
+          restore-keys: |
+            xcode-tests-${{ runner.os }}-${{ runner.arch }}-${{ env.CONFIGURACAO }}-
 
       # O simulador só liga depois de compilar: a primeira partida ocupa o runner inteiro por uns
       # 6 minutos, e um erro de compilação só aparecia no fim deles em vez de em 1 ou 2 minutos.
@@ -126,8 +162,11 @@ jobs:
             -configuration "$CONFIGURACAO" \
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build-test \
-            ARCHS=arm64 \
+            ARCHS="$(uname -m)" \
+            SWIFT_COMPILATION_MODE=incremental \
             COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
@@ -158,7 +197,7 @@ jobs:
             -collect-test-diagnostics never \
             -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 60 \
-            ARCHS=arm64 \
+            ARCHS="$(uname -m)" \
             $FILTRO $INTERFACE \
             test-without-building | tee testes.log
 
@@ -168,7 +207,7 @@ jobs:
           {
             echo "| Medida | Mediana (ms) | Pior (ms) |"
             echo "|---|---:|---:|"
-            grep -o 'TEMPO|.*' testes.log | sed 's/^TEMPO//'
+            grep -oE 'TEMPO\|[^|]+\|[0-9.]+\|[0-9.]+\|' testes.log | sed 's/^TEMPO//'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           # Sem nenhuma medida, a tabela vazia não pode passar por sucesso.
           grep -q 'TEMPO|' testes.log
