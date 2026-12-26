@@ -84,17 +84,33 @@ struct DriveLibraryIndex {
     }
 
     /// Faixas cujo MD5 precisa ser calculado para comparar com o que veio do Drive.
-    static func needingMD5(tracks: [DriveItem], driveItems: [DriveItem]) -> [DriveItem] {
+    /// - Parameter includingCopies: confere também contra arquivos que já têm dono na biblioteca
+    ///   (uma segunda cópia da mesma música no iPhone também está guardada no Drive).
+    static func needingMD5(tracks: [DriveItem], driveItems: [DriveItem], includingCopies: Bool = false) -> [DriveItem] {
         let known = Set(tracks.flatMap { [$0.id] + ($0.linkedDriveIDs ?? []) })
         let checkable = driveItems.filter { $0.contentMD5 != nil && ($0.size ?? 0) > 0 }
-        let newSizes = Set(checkable.filter { !known.contains($0.id) }.compactMap(\.size))
+        let newSizes = Set(checkable.filter { includingCopies || !known.contains($0.id) }.compactMap(\.size))
         let sizeByID = Dictionary(checkable.map { ($0.id, $0.size) }, uniquingKeysWith: { a, _ in a })
         // Sem compressão, uma mixagem nova da mesma duração tem o mesmo tamanho da antiga.
         let uncompressed: Set<String> = ["wav", "aif", "aiff", "caf"]
         return tracks.filter { track in
             guard track.contentMD5 == nil, let size = track.size, size > 0 else { return false }
-            if newSizes.contains(size) { return true }
+            // Já reconhecida pelo arquivo do Drive: não precisa ser lida de novo.
+            let isMatched = ([track.id] + (track.linkedDriveIDs ?? [])).contains { sizeByID[$0] == size }
+            if newSizes.contains(size), !(includingCopies && isMatched) { return true }
             return uncompressed.contains(track.fileExtension) && sizeByID[track.id] == size
+        }
+    }
+
+    /// Faixas do iPhone sem cópia no Drive. `driveItems` é a lista do Drive inteiro.
+    static func notInDrive(tracks: [DriveItem], driveItems: [DriveItem]) -> [DriveItem] {
+        let byID = Dictionary(driveItems.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let contents = Set(driveItems.compactMap(\.contentMD5))
+        return tracks.filter { track in
+            if let md5 = track.contentMD5, contents.contains(md5) { return false }
+            return !([track.id] + (track.linkedDriveIDs ?? [])).contains { id in
+                byID[id].map { !contentDiffers(track, $0) } ?? false
+            }
         }
     }
 

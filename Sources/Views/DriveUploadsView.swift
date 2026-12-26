@@ -34,11 +34,21 @@ struct DriveUploadsView: View {
                 }
             }
 
+            Section {
+                NavigationLink {
+                    DriveBackupView()
+                } label: {
+                    Label("Escolher álbuns para enviar", systemImage: "square.stack")
+                }
+            } footer: {
+                Text("Mostra o que está no iPhone e ainda não tem cópia no seu Drive.")
+            }
+
             if uploads.entries.isEmpty {
                 ContentUnavailableView(
                     "Nenhum envio",
                     systemImage: "icloud.and.arrow.up",
-                    description: Text("Na Biblioteca ou no Estúdio, segure uma música e toque em Enviar para o Drive. Para um álbum inteiro, use o menu do álbum.")
+                    description: Text("Toque em Escolher álbuns para enviar. Também dá para segurar uma música na Biblioteca ou no Estúdio.")
                 )
                 .listRowBackground(Color.clear)
             } else {
@@ -118,7 +128,14 @@ private struct DriveUploadRow: View {
         case .saved:
             Label("Salva no Drive", systemImage: "checkmark.icloud").font(.caption).foregroundStyle(.green)
         case .alreadyThere:
-            Label("Já estava no Drive", systemImage: "checkmark.icloud").font(.caption).foregroundStyle(.green)
+            // Com a data dá para ver de onde veio a cópia (ex.: um envio anterior).
+            Label(
+                entry.foundAt.map { "Já tinha cópia no Drive, de \($0.formatted(date: .numeric, time: .shortened))" }
+                    ?? "Já estava no Drive",
+                systemImage: "checkmark.icloud"
+            )
+            .font(.caption)
+            .foregroundStyle(.green)
         case .failed(let message):
             Text(message).font(.caption).foregroundStyle(.red)
         }

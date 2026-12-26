@@ -667,9 +667,12 @@ final class OfflineManager {
 
     /// Reconhece, pelo conteúdo, músicas do Drive que já estão no iPhone por outro caminho.
     /// Só lê os arquivos com o mesmo tamanho de algum do Drive, e cada um uma vez só.
-    func linkDriveCopies(_ driveItems: [DriveItem]) async {
+    func linkDriveCopies(_ driveItems: [DriveItem], includingCopies: Bool = false) async {
         var found: [String: (md5: String, path: String, size: Int64?)] = [:]
-        for track in DriveLibraryIndex.needingMD5(tracks: downloadedTracks, driveItems: driveItems) {
+        let unread = DriveLibraryIndex.needingMD5(
+            tracks: downloadedTracks, driveItems: driveItems, includingCopies: includingCopies
+        )
+        for track in unread {
             guard !Task.isCancelled else { break }
             guard let path = track.localRelativePath, let url = localURL(for: track) else { continue }
             let md5 = await Task.detached(priority: .utility) { DriveLibraryIndex.md5(of: url) }.value

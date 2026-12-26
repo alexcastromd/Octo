@@ -54,6 +54,16 @@ struct GoogleDriveService {
         return result
     }
 
+    /// Todos os áudios que são seus no Drive inteiro, para saber o que do iPhone ainda não tem cópia.
+    /// Sem filtro de tipo no pedido: há áudio que o Drive guarda como "arquivo genérico".
+    func myAudioFiles() async throws -> [DriveItem] {
+        let token = try await auth.validAccessToken()
+        let query = "'me' in owners and mimeType != 'application/vnd.google-apps.folder' and trashed = false"
+        return try await files(matching: query, token: token)
+            .map { $0.item(folderName: nil) }
+            .filter(\.isSupportedAudio)
+    }
+
     func details(of id: String) async throws -> DriveFileDetails {
         let token = try await auth.validAccessToken()
         return try await get(DriveFileDetails.self, id: id, fields: DriveFileDetails.fields, token: token)

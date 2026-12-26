@@ -24,7 +24,7 @@ actor DriveUploadClient: DriveUploadAPI {
     func file(id: String) async throws -> DriveRemoteFile? {
         do {
             let file: FileDTO = try await json(makeRequest("\(Self.filesURL)/\(id)", [
-                "fields": "id,md5Checksum,ownedByMe,trashed", "supportsAllDrives": "true"
+                "fields": "id,md5Checksum,ownedByMe,trashed,createdTime", "supportsAllDrives": "true"
             ]))
             return file.trashed == true ? nil : file.remote
         } catch DriveUploadError.http(404) {
@@ -141,8 +141,14 @@ actor DriveUploadClient: DriveUploadAPI {
         let md5Checksum: String?
         let ownedByMe: Bool?
         let trashed: Bool?
+        let createdTime: String?
 
-        var remote: DriveRemoteFile { DriveRemoteFile(id: id, md5: md5Checksum, isMine: ownedByMe ?? false) }
+        var remote: DriveRemoteFile {
+            DriveRemoteFile(
+                id: id, md5: md5Checksum, isMine: ownedByMe ?? false,
+                createdAt: DriveFileDetails.date(createdTime)
+            )
+        }
     }
 
     private static func escaped(_ text: String) -> String {
@@ -152,7 +158,7 @@ actor DriveUploadClient: DriveUploadAPI {
     private func list(_ query: String) async throws -> [FileDTO] {
         struct Page: Decodable { let files: [FileDTO] }
         let page: Page = try await json(makeRequest(Self.filesURL, [
-            "q": query, "fields": "files(id,md5Checksum,ownedByMe,trashed)", "pageSize": "100"
+            "q": query, "fields": "files(id,md5Checksum,ownedByMe,trashed,createdTime)", "pageSize": "100"
         ]))
         return page.files
     }

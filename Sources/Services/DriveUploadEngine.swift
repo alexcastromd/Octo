@@ -31,6 +31,8 @@ struct DriveUploadEntry: Codable, Identifiable, Equatable {
     var sessionURL: URL?
     /// Login em que a sessão de envio foi aberta: ela não vale para outra conta.
     var accountID: String?
+    /// Quando a cópia que já existia entrou no Drive.
+    var foundAt: Date?
 
     mutating func forgetSession() {
         driveID = nil
@@ -44,6 +46,7 @@ struct DriveRemoteFile: Equatable {
     let id: String
     var md5: String?
     var isMine = true
+    var createdAt: Date?
 }
 
 enum DriveSessionStatus: Equatable {
@@ -123,7 +126,8 @@ struct DriveUploadEngine {
         var offset: Int64?
         if entry.sessionURL == nil {
             if let copy = try await existingCopy(of: entry, md5: md5, knownIDs: knownIDs) {
-                entry.driveID = copy
+                entry.driveID = copy.id
+                entry.foundAt = copy.createdAt
                 entry.state = .alreadyThere
                 await save(entry)
                 return entry
@@ -192,11 +196,11 @@ struct DriveUploadEngine {
     }
 
     /// Só vale cópia da própria conta: a de outra pessoa pode sumir a qualquer hora.
-    private func existingCopy(of entry: DriveUploadEntry, md5: String, knownIDs: [String]) async throws -> String? {
+    private func existingCopy(of entry: DriveUploadEntry, md5: String, knownIDs: [String]) async throws -> DriveRemoteFile? {
         for id in knownIDs {
-            if let remote = try await api.file(id: id), remote.isMine, remote.md5 == md5 { return id }
+            if let remote = try await api.file(id: id), remote.isMine, remote.md5 == md5 { return remote }
         }
-        return try await api.find(name: entry.fileName, md5: md5).first { $0.isMine && $0.md5 == md5 }?.id
+        return try await api.find(name: entry.fileName, md5: md5).first { $0.isMine && $0.md5 == md5 }
     }
 
     /// O arquivo pode levar uns instantes para aparecer depois do último byte.
