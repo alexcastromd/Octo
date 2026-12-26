@@ -569,40 +569,32 @@ final class MixerTimingTests: PlaybackTimingTestCase {
             surround.resetMixer()
         }
 
-        // Replica o laço interno de `Surround714Decoder.scheduleMore` (reordenação + ganho + RMS + softLimit).
-        let outputMap = [0, 1, 2, 3, 6, 7, 4, 5, 8, 9, 10, 11]
+        // Mede diretamente o caminho real de `Surround714Decoder` (`readDirect` + `mixBlock`).
         let chunk = Int(Surround714Decoder.chunk)
         let blocksPerSecond = Int((96_000.0 / Double(chunk)).rounded(.up))
-        var scratch = Array(repeating: [Float](repeating: 0, count: chunk), count: 12)
-        var outBuffers = Array(repeating: [Float](repeating: 0, count: chunk), count: 12)
+        let outLayout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 12))
+        let outFormat = AVAudioFormat(standardFormatWithSampleRate: 96_000, channelLayout: outLayout)
+        let outBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: AVAudioFrameCount(chunk)))
+        let outPtr = try XCTUnwrap(outBuffer.floatChannelData)
         let gains = [Float](repeating: 1.5, count: 12)
-        var rms = [Float](repeating: 0, count: 12)
+        var rms: [Float]? = [Float](repeating: 0, count: 12)
 
         func runOneSecond(timed: Bool) -> Double {
             reader.seek(to: 0)
             let start = timed ? DispatchTime.now().uptimeNanoseconds : 0
             for _ in 0..<blocksPerSecond {
-                let frames = (try? reader.read(into: &scratch)) ?? 0
+                let frames = (try? reader.readDirect { base, heights, count in
+                    Surround714Decoder.mixBlock(
+                        base: base,
+                        heights: heights,
+                        into: outPtr,
+                        frames: count,
+                        gains: gains,
+                        meterActive: true,
+                        rmsOut: &rms
+                    )
+                }) ?? 0
                 if frames <= 0 { break }
-                for outChannel in 0..<12 {
-                    let source = outputMap[outChannel]
-                    let gain = gains[source]
-                    outBuffers[outChannel].withUnsafeMutableBufferPointer { dst in
-                        guard let dstBase = dst.baseAddress else { return }
-                        var sum: Float = 0
-                        scratch[source].withUnsafeBufferPointer { src in
-                            for i in 0..<frames {
-                                let v = src[i] * gain
-                                dstBase[i] = v
-                                sum += v * v
-                            }
-                        }
-                        rms[source] = sqrt(sum / Float(frames))
-                        if gain > 1 {
-                            ChannelMuteState.softLimit(dstBase, stride: 1, frames: frames)
-                        }
-                    }
-                }
             }
             return timed ? TimingBench.milliseconds(since: start) : 0
         }
@@ -614,6 +606,6 @@ final class MixerTimingTests: PlaybackTimingTestCase {
             times.append(autoreleasepool { runOneSecond(timed: true) })
         }
         TimingBench.report("7.1.4 · ler e mixar 1 s a 96 kHz (12 canais + RMS + softLimit)", times)
-        XCTAssertGreaterThan(rms[0], 0)
+        XCTAssertGreaterThan(rms?[0] ?? 0, 0)
     }
 }

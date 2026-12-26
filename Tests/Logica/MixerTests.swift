@@ -130,6 +130,49 @@ final class MixerTests: XCTestCase {
         XCTAssertLessThanOrEqual(limited.map(abs).max() ?? 2, 1)
     }
 
+    func testSoftLimitMatchesTanhCurveAndBoundsAcrossStrides() {
+        let values: [Float] = [0, 0.5, -0.5, 0.8, -0.8, 0.85, -0.85, 1.0, -1.0, 1.2, -1.2, 1.5, -1.5, 2.0, -2.0, 4.0, -4.0, 10.0, -10.0]
+        // Comprimentos não múltiplos de 4 exercitam tanto o laço SIMD4 quanto a cauda escalar.
+        for length in [13, 515] {
+            var samples = (0..<length).map { values[$0 % values.count] }
+            let original = samples
+            samples.withUnsafeMutableBufferPointer { buf in
+                ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: length)
+            }
+            for i in 0..<length {
+                let x = original[i]
+                let a = abs(x)
+                let expected: Float = a <= 0.8 ? x : (x < 0 ? -1 : 1) * (0.8 + 0.2 * tanh((a - 0.8) / 0.2))
+                XCTAssertEqual(samples[i], expected, accuracy: 0.0001, "divergência em i=\(i), x=\(x)")
+                XCTAssertLessThanOrEqual(abs(samples[i]), 1.0)
+            }
+        }
+
+        // Monotonicidade em rampa crescente de 0 até 4.
+        var ramp = (0...400).map { Float($0) * 0.01 }
+        ramp.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: ramp.count)
+        }
+        for i in 1..<ramp.count {
+            XCTAssertGreaterThanOrEqual(ramp[i], ramp[i - 1])
+            XCTAssertLessThanOrEqual(ramp[i], 1.0)
+        }
+
+        // Intercalado (stride = 4): só altera o canal selecionado.
+        let frames = 9
+        var interleaved = [Float](repeating: 1.5, count: frames * 4)
+        interleaved.withUnsafeMutableBufferPointer { buf in
+            ChannelMuteState.softLimit(buf.baseAddress! + 1, stride: 4, frames: frames)
+        }
+        let expectedLimited: Float = 0.8 + 0.2 * tanh((1.5 - 0.8) / 0.2)
+        for f in 0..<frames {
+            XCTAssertEqual(interleaved[f * 4 + 0], 1.5)
+            XCTAssertEqual(interleaved[f * 4 + 1], expectedLimited, accuracy: 0.0001)
+            XCTAssertEqual(interleaved[f * 4 + 2], 1.5)
+            XCTAssertEqual(interleaved[f * 4 + 3], 1.5)
+        }
+    }
+
     // MARK: - Stems
 
     func testStemsManifestWithRepeatedTrackFallsBack() throws {

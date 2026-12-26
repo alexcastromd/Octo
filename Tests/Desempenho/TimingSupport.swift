@@ -16,7 +16,8 @@ enum TimingBench {
         precondition(!times.isEmpty, "É preciso ao menos uma medição para \(name)")
         precondition(!name.contains("|"), "O nome da medida não pode conter '|': \(name)")
         let sorted = times.sorted()
-        print(String(format: "\nTEMPO|%@|%.2f|%.2f|", name, sorted[sorted.count / 2], sorted[sorted.count - 1]))
+        print(String(format: "\nTEMPO|%@|%.2f|%.2f|\n", name, sorted[sorted.count / 2], sorted[sorted.count - 1]))
+        fflush(stdout)
     }
 
     static func measure(

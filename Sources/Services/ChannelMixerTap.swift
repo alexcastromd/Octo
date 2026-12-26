@@ -216,20 +216,81 @@ final class ChannelMuteState {
         applied > 1.001 || target > 1.001
     }
 
+    @inline(__always)
+    private static func softLimitSample(_ x: Float) -> Float {
+        let knee: Float = 0.8
+        let room: Float = 0.2
+        let invRoom: Float = 5.0
+        let a = abs(x)
+        guard a > knee else { return x }
+        let u = min((a - knee) * invRoom, 4.97)
+        let u2 = u * u
+        let num = u * (135_135 + u2 * (17_325 + u2 * (378 + u2)))
+        let den = 135_135 + u2 * (62_370 + u2 * (3_150 + 28 * u2))
+        let t = min(num / den, 1)
+        let y = knee + room * t
+        return x < 0 ? -y : y
+    }
+
     /// Thread de áudio: limitador suave. Abaixo de 0,8 não mexe; acima, curva até no máximo 1,0
     /// em vez de cortar seco (o corte seco do reforço soava como estalo/distorção).
+    /// Usa aproximação Padé [7/6] de `tanh` (erro máx. ~1,9e-5 na saída, monótona e sem libm).
     static func softLimit(_ samples: UnsafeMutablePointer<Float>, stride: Int, frames: Int) {
-        let knee: Float = 0.8
-        let room: Float = 1 - knee
+        guard frames > 0, stride > 0 else { return }
+        if stride == 1 {
+            var peak: Float = 0
+            vDSP_maxmgv(samples, 1, &peak, vDSP_Length(frames))
+            if peak <= 0.8 { return }
+
+            let zeroV = SIMD4<Float>(repeating: 0)
+            let kneeV = SIMD4<Float>(repeating: 0.8)
+            let roomV = SIMD4<Float>(repeating: 0.2)
+            let invRoomV = SIMD4<Float>(repeating: 5.0)
+            let maxUV = SIMD4<Float>(repeating: 4.97)
+            let oneV = SIMD4<Float>(repeating: 1.0)
+            let c135135 = SIMD4<Float>(repeating: 135_135)
+            let c17325 = SIMD4<Float>(repeating: 17_325)
+            let c378 = SIMD4<Float>(repeating: 378)
+            let c62370 = SIMD4<Float>(repeating: 62_370)
+            let c3150 = SIMD4<Float>(repeating: 3_150)
+            let c28 = SIMD4<Float>(repeating: 28)
+
+            let simdEnd = frames & ~3
+            var i = 0
+            while i < simdEnd {
+                let x = SIMD4<Float>(samples[i], samples[i + 1], samples[i + 2], samples[i + 3])
+                let neg = x .< zeroV
+                let a = x.replacing(with: -x, where: neg)
+                let over = a .> kneeV
+                if any(over) {
+                    let rawU = (a - kneeV) * invRoomV
+                    let u = rawU.replacing(with: maxUV, where: rawU .> maxUV)
+                    let u2 = u * u
+                    let num = u * (c135135 + u2 * (c17325 + u2 * (c378 + u2)))
+                    let den = c135135 + u2 * (c62370 + u2 * (c3150 + c28 * u2))
+                    let ratio = num / den
+                    let t = ratio.replacing(with: oneV, where: ratio .> oneV)
+                    let y = kneeV + roomV * t
+                    let signed = y.replacing(with: -y, where: neg)
+                    let out = x.replacing(with: signed, where: over)
+                    samples[i] = out[0]
+                    samples[i + 1] = out[1]
+                    samples[i + 2] = out[2]
+                    samples[i + 3] = out[3]
+                }
+                i += 4
+            }
+            while i < frames {
+                samples[i] = softLimitSample(samples[i])
+                i += 1
+            }
+            return
+        }
+
         var i = 0
         let end = frames * stride
         while i < end {
-            let x = samples[i]
-            let a = abs(x)
-            if a > knee {
-                let y = knee + room * tanh((a - knee) / room)
-                samples[i] = x < 0 ? -y : y
-            }
+            samples[i] = softLimitSample(samples[i])
             i += stride
         }
     }

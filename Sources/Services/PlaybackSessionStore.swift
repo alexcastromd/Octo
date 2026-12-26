@@ -46,18 +46,31 @@ final class PlaybackSessionStore {
         let queue: [Int]
         let original: [Int]
 
-        init(id: String, queue: [DriveItem], original: [DriveItem]) {
+        init(id: String, queue: [DriveItem], original: [DriveItem]?) {
             var tracks: [DriveItem] = []
-            var positions: [DriveItem: Int] = [:]
+            var byID: [String: Int] = [:]
+            var overflow: [DriveItem: Int]?
+            tracks.reserveCapacity(queue.count)
+            byID.reserveCapacity(queue.count)
             func position(_ item: DriveItem) -> Int {
-                if let known = positions[item] { return known }
-                positions[item] = tracks.count
+                if let known = byID[item.id] {
+                    if tracks[known] == item { return known }
+                    if let existing = overflow?[item] { return existing }
+                    let idx = tracks.count
+                    tracks.append(item)
+                    if overflow == nil { overflow = [:] }
+                    overflow?[item] = idx
+                    return idx
+                }
+                let idx = tracks.count
+                byID[item.id] = idx
                 tracks.append(item)
-                return tracks.count - 1
+                return idx
             }
             self.id = id
-            self.queue = queue.map(position)
-            self.original = original.map(position)
+            let mappedQueue = queue.map(position)
+            self.queue = mappedQueue
+            self.original = original.map { $0.map(position) } ?? mappedQueue
             self.tracks = tracks
         }
 
@@ -81,6 +94,8 @@ final class PlaybackSessionStore {
 
     private let defaults: UserDefaults
     private let fileURL: URL
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
     private var saved: SavedQueue?
 
     init(defaults: UserDefaults = .standard, directory: URL? = nil) {
@@ -100,7 +115,7 @@ final class PlaybackSessionStore {
             shuffled: playback.isShuffled
         )
         do {
-            defaults.set(try JSONEncoder().encode(position), forKey: Self.key)
+            defaults.set(try encoder.encode(position), forKey: Self.key)
         } catch {
             Logger.storage.error("Falha ao gravar a posição do player: \(error.localizedDescription, privacy: .public)")
         }
@@ -115,13 +130,14 @@ final class PlaybackSessionStore {
     func load() -> PlaybackSession? {
         flush()
         guard let data = defaults.data(forKey: Self.key),
-              let position = try? JSONDecoder().decode(Position.self, from: data) else { return loadLegacy() }
+              let position = try? decoder.decode(Position.self, from: data) else { return loadLegacy() }
 
         let track = position.track
         guard let fileData = try? Data(contentsOf: fileURL),
-              let file = try? JSONDecoder().decode(QueueFile.self, from: fileData),
+              let file = try? decoder.decode(QueueFile.self, from: fileData),
               file.id == position.queueID,
-              let items = file.items(file.queue), let original = file.items(file.original),
+              let items = file.items(file.queue),
+              let original = file.queue == file.original ? items : file.items(file.original),
               let index = Self.index(of: track, in: items, expected: position.index) else {
             return PlaybackSession(
                 queue: [track], originalQueue: [track], index: 0, time: position.time, shuffled: position.shuffled
@@ -154,7 +170,9 @@ final class PlaybackSessionStore {
 
     private func write(_ queue: SavedQueue) {
         let slice = Array(queue.items[queue.window])
-        let original = queue.original.count <= PlaybackQueue.sessionLimit ? queue.original : slice
+        let originalIsSame = queue.original.count > PlaybackQueue.sessionLimit
+            || PlaybackQueue.hasSameStorage(queue.items, queue.original)
+        let original: [DriveItem]? = originalIsSame ? nil : queue.original
         let id = queue.id, url = fileURL, defaults = defaults
         Self.writer.async { [weak self] in
             do {
@@ -184,7 +202,7 @@ final class PlaybackSessionStore {
 
     private func loadLegacy() -> PlaybackSession? {
         guard let data = defaults.data(forKey: Self.legacyKey),
-              let session = try? JSONDecoder().decode(PlaybackSession.self, from: data),
+              let session = try? decoder.decode(PlaybackSession.self, from: data),
               session.currentTrack != nil else { return nil }
         return session
     }

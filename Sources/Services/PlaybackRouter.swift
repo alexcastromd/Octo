@@ -47,12 +47,24 @@ final class PlaybackRouter {
         weak var value: (any PlaybackEngine)?
     }
 
+    private struct CommandAvailability: Equatable {
+        let overrideActive: Bool
+        let nextEnabled: Bool
+        let prevEnabled: Bool
+        let shuffleEnabled: Bool
+        let repeatEnabled: Bool
+        let shuffleType: MPShuffleType
+        let repeatType: MPRepeatType
+    }
+
     /// Player principal: tem a vez quando nenhum outro está tocando.
     private(set) weak var main: AudioPlayerManager?
     /// Outro player com a vez (7.1.4, Stems, Comparar). nil = o principal.
     private(set) weak var override: (any PlaybackEngine)?
     private var engines: [WeakEngine] = []
     private var commandsConfigured = false
+    private var lastCommandAvailability: CommandAvailability?
+    private weak var lastCommandCenter: MPRemoteCommandCenter?
 
     /// Quem recebe os comandos agora.
     var active: (any PlaybackEngine)? { override ?? main }
@@ -167,25 +179,52 @@ final class PlaybackRouter {
     /// o botão fica cinza; aleatório e repetir só existem no player principal.
     func refreshCommandAvailability(center: MPRemoteCommandCenter = .shared()) {
         guard commandsConfigured else { return }
+        let next: CommandAvailability
         if override != nil {
+            next = CommandAvailability(
+                overrideActive: true,
+                nextEnabled: true,
+                prevEnabled: true,
+                shuffleEnabled: false,
+                repeatEnabled: false,
+                shuffleType: .off,
+                repeatType: .off
+            )
+        } else {
+            let hasQueue = !(main?.queue.isEmpty ?? true)
+            let shuffleType: MPShuffleType = (main?.isShuffled ?? false) ? .items : .off
+            let repeatType: MPRepeatType = switch main?.repeatMode ?? .off {
+            case .off: .off
+            case .all: .all
+            case .one: .one
+            }
+            next = CommandAvailability(
+                overrideActive: false,
+                nextEnabled: main?.playback.nextIndex != nil,
+                prevEnabled: hasQueue,
+                shuffleEnabled: hasQueue,
+                repeatEnabled: hasQueue,
+                shuffleType: shuffleType,
+                repeatType: repeatType
+            )
+        }
+        if lastCommandCenter === center && lastCommandAvailability == next { return }
+        lastCommandCenter = center
+        lastCommandAvailability = next
+        if next.overrideActive {
             center.nextTrackCommand.isEnabled = true
             center.previousTrackCommand.isEnabled = true
             center.changeShuffleModeCommand.isEnabled = false
             center.changeRepeatModeCommand.isEnabled = false
             return
         }
-        let hasQueue = !(main?.queue.isEmpty ?? true)
-        center.nextTrackCommand.isEnabled = main?.playback.nextIndex != nil
+        center.nextTrackCommand.isEnabled = next.nextEnabled
         // "Anterior" sempre faz algo com fila: volta faixa ou reinicia a atual.
-        center.previousTrackCommand.isEnabled = hasQueue
-        center.changeShuffleModeCommand.isEnabled = hasQueue
-        center.changeRepeatModeCommand.isEnabled = hasQueue
-        center.changeShuffleModeCommand.currentShuffleType = (main?.isShuffled ?? false) ? .items : .off
-        center.changeRepeatModeCommand.currentRepeatType = switch main?.repeatMode ?? .off {
-        case .off: .off
-        case .all: .all
-        case .one: .one
-        }
+        center.previousTrackCommand.isEnabled = next.prevEnabled
+        center.changeShuffleModeCommand.isEnabled = next.shuffleEnabled
+        center.changeRepeatModeCommand.isEnabled = next.repeatEnabled
+        center.changeShuffleModeCommand.currentShuffleType = next.shuffleType
+        center.changeRepeatModeCommand.currentRepeatType = next.repeatType
     }
 
     private func route(_ command: RemoteCommand, _ action: (any PlaybackEngine) -> Void) -> MPRemoteCommandHandlerStatus {

@@ -212,7 +212,7 @@ jobs:
           {
             echo "| Medida | Mediana (ms) | Pior (ms) |"
             echo "|---|---:|---:|"
-            grep -o 'TEMPO|.*' testes.log | sed 's/^TEMPO//'
+            grep -oE 'TEMPO\|[^|]+\|[0-9.]+\|[0-9.]+\|' testes.log | sed 's/^TEMPO//'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           # Sem nenhuma medida, a tabela vazia não pode passar por sucesso.
           grep -q 'TEMPO|' testes.log
