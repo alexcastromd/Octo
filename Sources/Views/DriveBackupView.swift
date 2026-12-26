@@ -6,70 +6,54 @@ struct DriveBackupView: View {
     @Environment(OfflineManager.self) private var offline
     @Environment(DriveUploadManager.self) private var uploads
 
-    /// Áudios do Drive inteiro. nil = ainda não comparado.
-    @State private var driveItems: [DriveItem]?
-    /// Ainda não conferidas: ficam fora da lista até se saber se têm cópia.
-    @State private var unread = Set<String>()
-    @State private var toRead = 0
-    @State private var listed = 0
+    private let loader = DriveBackupLoader.shared
+
     @State private var albums: [BackupAlbum] = []
     @State private var selected = Set<String>()
     @State private var expanded = Set<String>()
     @State private var toSend: [DriveItem]?
-    @State private var errorMessage: String?
 
     var body: some View {
         List {
             if !auth.isSignedIn {
-                Text("Entre no Google Drive para comparar.").foregroundStyle(.secondary)
-            } else if let errorMessage {
-                DriveErrorSection(message: errorMessage) { await load() }
-            } else if driveItems == nil {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(listed == 0 ? "Lendo o Drive…" : "Lendo o Drive… \(Plural.count(listed, "arquivo", "arquivos"))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                ContentUnavailableView(
+                    "Entre no Google Drive",
+                    systemImage: "icloud.slash",
+                    description: Text("Em Fontes, para comparar suas músicas com o Drive.")
+                )
                 .listRowBackground(Color.clear)
-            }
-
-            if auth.isSignedIn, errorMessage == nil, driveItems != nil, !unread.isEmpty {
-                Section {
-                    ProgressView(value: Double(toRead - unread.count), total: Double(max(toRead, 1))) {
-                        Text("Conferindo \(toRead - unread.count) de \(toRead) músicas").font(.footnote)
-                    }
-                } footer: {
-                    Text("Só na primeira vez. Deixe o app aberto; a lista vai aparecendo.")
-                }
-            }
-
-            if !auth.isSignedIn || errorMessage != nil || driveItems == nil {
-                EmptyView()
-            } else if albums.isEmpty {
-                if unread.isEmpty {
-                    ContentUnavailableView(
-                        "Tudo guardado",
-                        systemImage: "checkmark.icloud",
-                        description: Text("Todas as músicas do iPhone têm cópia no seu Drive.")
-                    )
-                    .listRowBackground(Color.clear)
+            } else if loader.items == nil {
+                if let message = loader.errorMessage {
+                    DriveErrorSection(message: message) { await refresh() }
+                } else {
+                    firstRead
                 }
             } else {
                 Section {
-                    ForEach(albums) { album in
-                        albumRow(album)
-                        if expanded.contains(album.id) {
-                            ForEach(album.tracks) { trackRow($0) }
+                    summary
+                } footer: {
+                    if let date = loader.date {
+                        Text("Lista do Drive de \(date.formatted(date: .abbreviated, time: .shortened)). Puxe para atualizar.")
+                    }
+                }
+
+                if let message = loader.errorMessage {
+                    DriveErrorSection(message: message) { await refresh() }
+                }
+
+                if !albums.isEmpty {
+                    Section("Álbuns") {
+                        ForEach(albums) { album in
+                            albumRow(album)
+                            if expanded.contains(album.id) {
+                                ForEach(album.tracks) { trackRow($0) }
+                            }
                         }
                     }
-                } header: {
-                    let tracks = albums.flatMap(\.tracks)
-                    Text("\(Plural.count(tracks.count, "música fora", "músicas fora")) do Drive · \(Self.size(tracks))")
-                        .textCase(nil)
                 }
             }
         }
+        .listStyle(.insetGrouped)
         .navigationTitle("Fora do Drive")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -97,13 +81,76 @@ struct DriveBackupView: View {
             }
         }
         .driveUploadPrompt($toSend)
-        .refreshable { await load() }
-        .task(id: auth.isSignedIn) {
-            if auth.isSignedIn { await load() }
+        .refreshable { await refresh() }
+        .onAppear {
+            if auth.isSignedIn { loader.open(auth: auth, offline: offline) }
+            rebuild()
         }
+        .onChange(of: loader.revision) { rebuild() }
         // Música apagada ou enviada: a lista se ajusta sem perguntar ao Google de novo.
         .onChange(of: offline.libraryRevision) { rebuild() }
         .onChange(of: finishedIDs) { rebuild() }
+    }
+
+    /// Primeira leitura: ainda não há nada guardado para mostrar.
+    private var firstRead: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "icloud.and.arrow.down")
+                .font(.system(size: 52, weight: .light))
+                .foregroundStyle(Color.accentColor)
+                .symbolEffect(.pulse)
+            Text("Lendo seu Drive")
+                .font(.title2.weight(.bold))
+            Text(loader.listed == 0 ? "Começando…" : "\(loader.listed.formatted()) arquivos vistos")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+            Text("Só demora na primeira vez: a lista fica guardada. Pode sair desta tela, a leitura continua.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+        .listRowBackground(Color.clear)
+    }
+
+    /// Cartão do topo: quanto falta guardar, e o andamento da conferência.
+    private var summary: some View {
+        let tracks = albums.flatMap(\.tracks)
+        let isChecking = !loader.unread.isEmpty
+        let isSafe = tracks.isEmpty && !isChecking
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: isSafe ? "checkmark.icloud.fill" : "icloud.and.arrow.up.fill")
+                    .font(.title2)
+                    .foregroundStyle(isSafe ? Color.green : Color.accentColor)
+                    .frame(width: 52, height: 52)
+                    .background((isSafe ? Color.green : Color.accentColor).opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isSafe ? "Tudo guardado" : Plural.count(tracks.count, "música fora", "músicas fora"))
+                        .font(.title2.weight(.bold))
+                    Text(isSafe
+                        ? "Todas as músicas do iPhone têm cópia no Drive."
+                        : "\(Plural.count(albums.count, "álbum", "álbuns")) · \(Self.size(tracks))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if isChecking {
+                let done = loader.toRead - loader.unread.count
+                ProgressView(value: Double(done), total: Double(max(loader.toRead, 1)))
+                Text("Conferindo \(done) de \(loader.toRead) músicas. A lista vai aparecendo.")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else if loader.isListing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Atualizando a lista do Drive…").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 6)
     }
 
     private func albumRow(_ album: BackupAlbum) -> some View {
@@ -124,9 +171,9 @@ struct DriveBackupView: View {
             } label: {
                 HStack(spacing: 12) {
                     ArtworkView(filename: album.artworkFilename, size: .thumb, cornerRadius: 8, symbolName: "square.stack.fill")
-                        .frame(width: 44, height: 44)
+                        .frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(album.title).lineLimit(2)
+                        Text(album.title).font(.body.weight(.medium)).lineLimit(2)
                         Text(subtitle(of: album))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -172,6 +219,7 @@ struct DriveBackupView: View {
     private func subtitle(of album: BackupAlbum) -> String {
         var parts = album.artist.isEmpty ? [] : [album.artist]
         parts.append(Plural.count(album.tracks.count, "música", "músicas"))
+        parts.append(Self.size(album.tracks))
         let queued = album.tracks.count - sendable(album).count
         if queued > 0 { parts.append("\(queued) na fila") }
         return parts.joined(separator: " · ")
@@ -189,30 +237,16 @@ struct DriveBackupView: View {
         return album.tracks.filter { !queued.contains($0.id) }
     }
 
-    private func load() async {
-        errorMessage = nil
-        do {
-            let items = try await GoogleDriveService(auth: auth).myAudioFiles { listed = $0 }
-            guard !Task.isCancelled else { return }
-            await offline.linkDriveCopies(items, includingCopies: true) { left, total in
-                let isFirst = driveItems == nil
-                unread = left
-                toRead = total
-                driveItems = items
-                // Refazer a cada música pesaria: a lista anda de dez em dez.
-                if isFirst || left.count % 10 == 0 { rebuild() }
-            }
-        } catch {
-            // Saiu da tela no meio: não é um erro para mostrar.
-            if !Task.isCancelled { errorMessage = error.localizedDescription }
-        }
+    private func refresh() async {
+        guard auth.isSignedIn else { return }
+        await loader.refresh(auth: auth, offline: offline)
     }
 
     private func rebuild() {
-        guard let driveItems else { return }
+        guard let driveItems = loader.items else { return }
         let done = finishedIDs
         let missing = DriveLibraryIndex.notInDrive(tracks: offline.downloadedTracks, driveItems: driveItems)
-            .filter { !done.contains($0.id) && !unread.contains($0.id) }
+            .filter { !done.contains($0.id) && !loader.unread.contains($0.id) }
         // Mesmo agrupamento das pastas criadas no Drive.
         let groups = Dictionary(grouping: missing) { track in
             DriveUploadEngine.folderName(album: track.displayAlbum, artist: offline.albumArtist(for: track)) ?? ""

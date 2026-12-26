@@ -166,6 +166,11 @@ final class DriveUploadManager {
             case .success(let done):
                 if let driveID = done.driveID, let md5 = done.md5, let size = done.size {
                     offline.recordDriveCopy(of: done.trackID, driveID: driveID, md5: md5, size: size)
+                    let copy = DriveItem(
+                        id: driveID, name: done.fileName, mimeType: done.mimeType, size: size,
+                        folderName: nil, contentMD5: md5
+                    )
+                    DriveBackupLoader.shared.add(copy, loginID: auth.loginID)
                 }
             case .failure(let error):
                 if isRestarting {
