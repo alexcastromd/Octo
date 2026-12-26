@@ -151,7 +151,7 @@ final class MixerTests: XCTestCase {
         // Monotonicidade em rampa crescente de 0 até 4.
         var ramp = (0...400).map { Float($0) * 0.01 }
         ramp.withUnsafeMutableBufferPointer { buf in
-            ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: ramp.count)
+            ChannelMuteState.softLimit(buf.baseAddress!, stride: 1, frames: buf.count)
         }
         for i in 1..<ramp.count {
             XCTAssertGreaterThanOrEqual(ramp[i], ramp[i - 1])

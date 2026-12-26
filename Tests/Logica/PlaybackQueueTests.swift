@@ -137,8 +137,13 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertTrue(PlaybackQueue.hasSameStorage(shared.items, shared.original))
 
         // Com aleatório: items e original ficam independentes e ambos são atualizados.
-        var shuffled = queue(["a", "b", "c", "d"], original: ["d", "c", "b", "a"], at: 1)
-        shuffled.isShuffled = true
+        var shuffled = PlaybackQueue()
+        shuffled.restore(
+            items: ["a", "b", "c", "d"].map(track),
+            original: ["d", "c", "b", "a"].map(track),
+            index: 1,
+            isShuffled: true
+        )
         shuffled.insertNext(track("d"), currentID: "b")
         XCTAssertEqual(ids(shuffled.items), ["a", "b", "d", "c"])
         XCTAssertEqual(ids(shuffled.original), ["d", "c", "b", "d", "a"])
