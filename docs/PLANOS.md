@@ -90,6 +90,9 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   música, na ordem; as colunas são as mesmas de "Exportar informações", e o ID é o que identifica a música. Antes de importar, uma tela mostra o que não
   foi encontrado e deixa escolher entre atualizar a playlist de mesmo nome ou criar outra.
 
+- **Tela do carro e tela bloqueada**: o artista leva o formato ("Jão · Atmos") e, tocando uma playlist, o álbum dá
+  lugar a "Playlist: Treino" (`NowPlayingText`). Ideia: widget com as playlists, que o CarPlay mostra no iOS 26.
+
 ## 2. Pendências conhecidas
 
 - **Erro do Google Drive `invalid_client`**: Client ID do OAuth apagado no Google Cloud ou que não

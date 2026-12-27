@@ -994,7 +994,7 @@ final class StemsPlayer: PlaybackEngine, AudioSessionLifecycleParticipant, Playb
         let isEffectivelyPlaying = isPlaying && player.timeControlStatus == .playing
         NowPlayingCenterHelper.publish(
             title: track.title,
-            artist: track.artist,
+            artist: NowPlayingText.artist(track.artist, format: "Stems"),
             album: track.album.isEmpty ? "Stems" : track.album,
             elapsed: elapsed ?? position,
             duration: duration,

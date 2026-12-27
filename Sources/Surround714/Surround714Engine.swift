@@ -741,7 +741,7 @@ final class Surround714Player: PlaybackEngine, PlaybackLifecycleClient {
         guard let pair = current, mainPlayer?.remoteOverride === self else { return }
         NowPlayingCenterHelper.publish(
             title: pair.title,
-            artist: pair.artist,
+            artist: NowPlayingText.artist(pair.artist, format: "7.1.4"),
             album: pair.album.isEmpty ? "7.1.4" : pair.album,
             elapsed: livePosition(),
             duration: duration,

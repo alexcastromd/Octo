@@ -330,7 +330,8 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         }
     }
 
-    func play(track: DriveItem, in list: [DriveItem]) async {
+    /// `playlist`: nome da playlist de onde a lista veio, para a tela do carro e a tela bloqueada.
+    func play(track: DriveItem, in list: [DriveItem], playlist: String? = nil) async {
         // Stems que já estão no iPhone (também quando tocados pela lista do Drive): vão para o player do
         // Estúdio. Aqui só soaria a primeira faixa do arquivo, em geral a voz.
         if let local = offlineManager?.stemsTrack(for: track), let stemsPlayer {
@@ -345,19 +346,20 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             return
         }
         consecutiveLoadFailures = 0
+        setPlayingPlaylist(playlist, tracks: list)
         playback.start(track, in: list)
         await loadAndPlayCurrent()
     }
 
     /// "Reproduzir" do álbum: sempre em ordem (como no app Música), mesmo com o aleatório
     /// ligado antes.
-    func playInOrder(list: [DriveItem]) async {
+    func playInOrder(list: [DriveItem], playlist: String? = nil) async {
         guard let first = list.first(where: { !$0.isFolder }) else { return }
         playback.isShuffled = false
-        await play(track: first, in: list)
+        await play(track: first, in: list, playlist: playlist)
     }
 
-    func playShuffled(list: [DriveItem]) async {
+    func playShuffled(list: [DriveItem], playlist: String? = nil) async {
         let audioItems = list.filter { !$0.isFolder }
         guard !audioItems.isEmpty else { return }
         let shuffled = audioItems.shuffled()
@@ -367,8 +369,17 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
             return
         }
         consecutiveLoadFailures = 0
+        setPlayingPlaylist(playlist, tracks: audioItems)
         playback.startShuffled(original: audioItems, order: shuffled)
         await loadAndPlayCurrent()
+    }
+
+    @ObservationIgnored private var playingPlaylist: PlayingPlaylist?
+
+    /// Toda lista nova passa por aqui: tocar um álbum depois da playlist apaga o nome dela.
+    private func setPlayingPlaylist(_ name: String?, tracks: [DriveItem]) {
+        playingPlaylist = name.map { PlayingPlaylist(name: $0, trackIDs: Set(tracks.map(\.id))) }
+        PlayingPlaylist.save(playingPlaylist)
     }
 
     // MARK: - Sem pausa entre faixas
@@ -636,6 +647,7 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
               let track = saved.currentTrack else { return }
 
         playback.restore(items: saved.queue, original: saved.originalQueue, index: saved.index, isShuffled: saved.shuffled)
+        playingPlaylist = PlayingPlaylist.load()
         currentTrack = track
         applyRestoredArtwork(for: track)
         currentTwinLabel = offlineManager?.twinLabel(for: track)
@@ -2559,8 +2571,8 @@ final class AudioPlayerManager: PlaybackEngine, AudioSessionLifecycleParticipant
         let elapsed = livePlaybackTime()
         NowPlayingCenterHelper.publish(
             title: track.displayTitle,
-            artist: track.displayArtist,
-            album: track.displayAlbum,
+            artist: NowPlayingText.artist(of: track),
+            album: NowPlayingText.album(of: track, playlist: playingPlaylist),
             elapsed: elapsed,
             duration: duration > 0 ? duration : nil,
             isPlaying: isPlaying,

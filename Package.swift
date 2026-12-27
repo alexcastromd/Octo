@@ -32,6 +32,7 @@ let package = Package(
                 "Services/LinkedFolders.swift",
                 "Services/MP4Dec3Reader.swift",
                 "Services/OctoLog.swift",
+                "Services/NowPlayingText.swift",
                 "Services/PlaybackQueue.swift",
                 "Services/PlaybackSessionStore.swift",
                 "Services/PlaylistCSV.swift",

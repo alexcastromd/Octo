@@ -468,9 +468,9 @@ struct PlaylistDetailView: View {
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.primary)
                     AlbumHeaderActions(isEmpty: false) {
-                        Task { await player.playInOrder(list: tracks) }
+                        Task { await player.playInOrder(list: tracks, playlist: playlist.name) }
                     } onShuffle: {
-                        Task { await player.playShuffled(list: tracks) }
+                        Task { await player.playShuffled(list: tracks, playlist: playlist.name) }
                     } menuItems: {
                         menuItems(playlist, rows)
                     }
@@ -486,7 +486,7 @@ struct PlaylistDetailView: View {
 
             Section {
                 ForEach(rows) { row in
-                    songRow(row, queue: tracks)
+                    songRow(row, queue: tracks, playlistName: playlist.name)
                 }
                 .onMove { source, destination in
                     store.move(in: playlistID, visible: rows.map(\.id), fromOffsets: source, toOffset: destination)
@@ -525,10 +525,10 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func songRow(_ row: PlaylistResolver.Row, queue: [DriveItem]) -> some View {
+    private func songRow(_ row: PlaylistResolver.Row, queue: [DriveItem], playlistName: String) -> some View {
         Button {
             guard !isReordering else { return }
-            Task { await player.play(track: row.track, in: queue) }
+            Task { await player.play(track: row.track, in: queue, playlist: playlistName) }
         } label: {
             LibraryTrackRow(track: row.track, title: showFileNames ? row.track.name : nil)
         }
