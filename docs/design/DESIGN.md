@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-27T11:59:57+00:00`
+- **Gerado em:** `2026-12-27T12:37:29+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -61,11 +61,11 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 70 |
+| `.caption` | 72 |
 | `.title3` | 29 |
 | `.footnote` | 26 |
-| `.subheadline` | 19 |
-| `.subheadline.weight(.semibold)` | 15 |
+| `.subheadline` | 20 |
+| `.subheadline.weight(.semibold)` | 16 |
 | `.caption.weight(.semibold)` | 14 |
 | `.headline` | 13 |
 | `.body.weight(.medium)` | 11 |
@@ -87,7 +87,7 @@ Cor personalizada padrão: `—`.
 | `.subheadline.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **132** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **135** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -201,15 +201,22 @@ Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **
 | `PlayerLayerFade` | ViewModifier | `Sources/Views/PlayerMorph.swift:41` | Aplica a opacidade de uma camada. É um modificador à parte para que só ele seja recalculado |
 | `PlayerMorphEffect` | ViewModifier | `Sources/Views/PlayerMorph.swift:51` | Animável: a mola mexe só em três números, e todo o resto deriva deles a cada quadro. |
 | `ExpandingPlayerOverlay` | View | `Sources/Views/PlayerPresentation.swift:43` | Camada do player aberto. `progress` vai de 0 (exatamente sobre o mini player) a 1 (tela cheia). |
+| `PlaylistSongPicker` | View | `Sources/Views/PlaylistSongPicker.swift:4` | Escolhe o que entra na playlist: por álbum, por artista ou música por música. |
+| `PickerAlbumPage` | View | `Sources/Views/PlaylistSongPicker.swift:256` | Músicas de um álbum, na ordem do disco. |
+| `PickerArtistPage` | View | `Sources/Views/PlaylistSongPicker.swift:282` | Tudo de um artista, separado por álbum. |
+| `PickerCheck` | View | `Sources/Views/PlaylistSongPicker.swift:326` | — |
+| `PickerSongRow` | View | `Sources/Views/PlaylistSongPicker.swift:344` | — |
+| `PickerAlbumRow` | View | `Sources/Views/PlaylistSongPicker.swift:366` | O círculo marca o álbum inteiro; o resto da linha abre as músicas dele. |
+| `PickerSectionHeader` | View | `Sources/Views/PlaylistSongPicker.swift:413` | — |
 | `AddToPlaylistButton` | View | `Sources/Views/PlaylistViews.swift:12` | "Adicionar à playlist…" dos menus de música e de álbum. |
-| `PlaylistCover` | View | `Sources/Views/PlaylistViews.swift:28` | Capa da playlist: quatro capas diferentes em mosaico ou, com menos que isso, a primeira. |
-| `PlaylistRow` | View | `Sources/Views/PlaylistViews.swift:67` | — |
-| `PlaylistShareLink` | View | `Sources/Views/PlaylistViews.swift:114` | — |
-| `PlaylistsView` | View | `Sources/Views/PlaylistViews.swift:127` | — |
-| `PlaylistImportView` | View | `Sources/Views/PlaylistViews.swift:307` | Conferência antes de importar: o que entra, o que não foi achado e o que já existe. |
-| `PlaylistDetailView` | View | `Sources/Views/PlaylistViews.swift:390` | — |
-| `PlaylistSongPicker` | View | `Sources/Views/PlaylistViews.swift:599` | Marca várias músicas da Biblioteca para pôr na playlist. |
-| `AddToPlaylistView` | View | `Sources/Views/PlaylistViews.swift:678` | Escolher em qual playlist pôr as músicas, ou criar uma na hora. |
+| `WidgetToggle` | View | `Sources/Views/PlaylistViews.swift:28` | Escolhe quais playlists viram botão no widget (tela de início e CarPlay). |
+| `PlaylistCover` | View | `Sources/Views/PlaylistViews.swift:43` | Capa da playlist: quatro capas diferentes em mosaico ou, com menos que isso, a primeira. |
+| `PlaylistRow` | View | `Sources/Views/PlaylistViews.swift:82` | — |
+| `PlaylistShareLink` | View | `Sources/Views/PlaylistViews.swift:129` | — |
+| `PlaylistsView` | View | `Sources/Views/PlaylistViews.swift:142` | — |
+| `PlaylistImportView` | View | `Sources/Views/PlaylistViews.swift:372` | Conferência antes de importar: o que entra, o que não foi achado e o que já existe. |
+| `PlaylistDetailView` | View | `Sources/Views/PlaylistViews.swift:456` | — |
+| `AddToPlaylistView` | View | `Sources/Views/PlaylistViews.swift:701` | Escolher em qual playlist pôr as músicas, ou criar uma na hora. |
 | `QueueView` | View | `Sources/Views/QueueView.swift:5` | Fila de reprodução: faixa atual, "A seguir" com arrastar para reordenar, |
 | `QueueRow` | View | `Sources/Views/QueueView.swift:133` | — |
 | `QueueContextMenu` | View | `Sources/Views/QueueView.swift:181` | Itens "Tocar a seguir" / "Adicionar à fila" para menus de contexto. |

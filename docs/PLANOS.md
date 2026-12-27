@@ -86,6 +86,8 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Playlists** na Biblioteca (`PlaylistStore`, `PlaylistViews`): criar, renomear, apagar, reordenar e tocar. Guardam
   só os ids das músicas, em `playlists.json`, com cópia de segurança. Música apagada ou oculta some da lista, mas
   volta ao mesmo lugar se voltar à Biblioteca. Stems ficam de fora: tocam no player do Estúdio.
+- **Adicionar músicas** (`PlaylistSongPicker`): por álbum, artista ou música, com ordenação, "Só espaciais" e busca;
+  marca o álbum inteiro de uma vez. "Ordenar por" no menu da playlist muda a ordem dela.
 - **Planilha (CSV)**: exportar uma ou todas, mexer no Numbers ou no Excel e importar (`PlaylistCSV`). Uma linha por
   música, na ordem; as colunas são as mesmas de "Exportar informações", e o ID é o que identifica a música. Antes de importar, uma tela mostra o que não
   foi encontrado e deixa escolher entre atualizar a playlist de mesmo nome ou criar outra.

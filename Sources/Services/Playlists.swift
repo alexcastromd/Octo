@@ -98,7 +98,11 @@ struct Playlist: Identifiable, Codable, Hashable {
         var order = visible.enumerated().filter { !source.contains($0.offset) }.map(\.element)
         let target = destination - source.filter { $0 < destination }.count
         order.insert(contentsOf: moving, at: min(max(target, 0), order.count))
+        reorder(visible: order, now: now)
+    }
 
+    /// Põe as linhas visíveis nesta ordem ("Ordenar por" e arrastar).
+    mutating func reorder(visible order: [String], now: Date = Date()) {
         let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // Playlist mudou depois de a tela ser desenhada: não arrisca perder uma música.
         guard Set(order).count == order.count, order.allSatisfy({ byID[$0] != nil }) else { return }
@@ -109,6 +113,49 @@ struct Playlist: Identifiable, Codable, Hashable {
             return moved
         }
         updatedAt = now
+    }
+}
+
+/// O que está marcado na tela de adicionar músicas.
+struct PlaylistSelection {
+    enum Mark {
+        case none, some, all
+    }
+
+    /// Já estão na playlist: aparecem marcadas e não entram de novo.
+    let known: Set<String>
+    /// Na ordem em que foram marcadas: é a ordem em que entram.
+    private(set) var chosen: [DriveItem] = []
+    private var chosenIDs: Set<String> = []
+
+    init(known: Set<String> = []) {
+        self.known = known
+    }
+
+    func isKnown(_ track: DriveItem) -> Bool { known.contains(track.id) }
+    func isMarked(_ track: DriveItem) -> Bool { isKnown(track) || chosenIDs.contains(track.id) }
+
+    func mark(of tracks: [DriveItem]) -> Mark {
+        let count = tracks.filter(isMarked).count
+        if count == 0 { return .none }
+        return count == tracks.count ? .all : .some
+    }
+
+    mutating func toggle(_ track: DriveItem) {
+        toggle([track])
+    }
+
+    /// Álbum inteiro: marca o que falta ou, se já está tudo marcado, desmarca.
+    mutating func toggle(_ tracks: [DriveItem]) {
+        let free = tracks.filter { !isKnown($0) }
+        let missing = free.filter { !chosenIDs.contains($0.id) }
+        if missing.isEmpty {
+            let removed = Set(free.map(\.id))
+            chosen.removeAll { removed.contains($0.id) }
+            chosenIDs.subtract(removed)
+        } else {
+            chosen += missing.filter { chosenIDs.insert($0.id).inserted }
+        }
     }
 }
 
