@@ -1,7 +1,7 @@
 # Octo — implementações e ideias
 
 Arquivo vivo com o que já foi feito, o que está esperando e as ideias para depois.
-Última atualização: 22/12/2026.
+Última atualização: 27/12/2026.
 
 ---
 
@@ -80,6 +80,15 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
 - **Exportar informações da biblioteca** (Ajustes › Biblioteca): JSON para agentes de IA ou planilha CSV, com o
   que veio do Drive, o que foi importado e o que está só no Drive (última lista de Músicas do Drive).
   Montado em `LibraryExport`.
+
+## 1.2 Playlists (27/12/2026, ainda sem teste no iPhone)
+
+- **Playlists** na Biblioteca (`PlaylistStore`, `PlaylistViews`): criar, renomear, apagar, reordenar e tocar. Guardam
+  só os ids das músicas, em `playlists.json`, com cópia de segurança. Música apagada ou oculta some da lista, mas
+  volta ao mesmo lugar se voltar à Biblioteca. Stems ficam de fora: tocam no player do Estúdio.
+- **Planilha (CSV)**: exportar uma ou todas, mexer no Numbers ou no Excel e importar (`PlaylistCSV`). Uma linha por
+  música, na ordem; as colunas são as mesmas de "Exportar informações". Antes de importar, uma tela mostra o que não
+  foi encontrado e deixa escolher entre atualizar a playlist de mesmo nome ou criar outra.
 
 ## 2. Pendências conhecidas
 

@@ -12,6 +12,7 @@ struct OctoApp: App {
     @State private var stems: StemsPlayer
     @State private var presetStore: ChannelPresetStore
     @State private var driveUploads: DriveUploadManager
+    @State private var playlists: PlaylistStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
 
@@ -37,8 +38,11 @@ struct OctoApp: App {
         #endif
         let uploads = DriveUploadManager(auth: auth, offline: offline)
         #if DEBUG
+        // A biblioteca de demonstração não mexe nas playlists de verdade.
+        let playlistStore = PlaylistStore(url: isDemoLibrary ? nil : offline.playlistsURL)
         if !isDemoLibrary { uploads.resume() }
         #else
+        let playlistStore = PlaylistStore(url: offline.playlistsURL)
         uploads.resume()
         #endif
         let player = AudioPlayerManager()
@@ -72,6 +76,7 @@ struct OctoApp: App {
         _stems = State(initialValue: stemsPlayer)
         _presetStore = State(initialValue: presets)
         _driveUploads = State(initialValue: uploads)
+        _playlists = State(initialValue: playlistStore)
 
         // O que as ações (App Intents) recebem por @Dependency.
         AppDependencyManager.shared.add { player }
@@ -93,6 +98,7 @@ struct OctoApp: App {
                 .environment(stems)
                 .environment(presetStore)
                 .environment(driveUploads)
+                .environment(playlists)
                 .preferredColorScheme(selectedTheme.colorScheme)
                 .onAppear {
                     // Atualiza os álbuns que a Siri reconhece em "Tocar <álbum> no Octo"

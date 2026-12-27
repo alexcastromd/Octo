@@ -213,7 +213,10 @@ struct LibrarySearchView: View {
                                     LibraryTrackRow(track: track)
                                 }
                                 .buttonStyle(.plain)
-                                .contextMenu { QueueContextMenu(track: track) }
+                                .contextMenu {
+                                    QueueContextMenu(track: track)
+                                    AddToPlaylistButton(tracks: [track], actions: $trackActions)
+                                }
                             }
                         }
                     }

@@ -183,6 +183,8 @@ private struct AlbumPageBackground: View {
 struct AlbumHeaderCover: View {
     let backdrop: AlbumPageBackdrop
     let filename: String?
+    /// Playlist: quatro capas diferentes viram um mosaico no visual padrão.
+    var mosaic: [String] = []
     /// "Editar" aberto: a barra de cima volta a ter botões, e a capa desce para eles.
     var isSelecting = false
     @AppStorage(AlbumPageBackdrop.edgeCoverKey) private var edgeCover = false
@@ -192,7 +194,13 @@ struct AlbumHeaderCover: View {
             AlbumEdgeCoverSpace(pageWidth: backdrop.pageWidth)
         } else {
             let side = AlbumPageBackdrop.coverSide(pageWidth: backdrop.pageWidth)
-            ArtworkView(filename: filename, size: .full, cornerRadius: 12, symbolName: "square.stack.fill")
+            Group {
+                if mosaic.count >= 4 {
+                    PlaylistCover(filenames: mosaic, size: .medium, cornerRadius: 12)
+                } else {
+                    ArtworkView(filename: filename, size: .full, cornerRadius: 12, symbolName: "square.stack.fill")
+                }
+            }
                 .frame(width: side, height: side)
                 .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
                 .padding(.top, AlbumPageBackdrop.coverTop + (isSelecting ? 48 : 0))

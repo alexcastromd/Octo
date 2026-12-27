@@ -174,7 +174,8 @@ struct LibraryExport: Sendable {
         return fields.filter(\.1).map(\.0).joined(separator: ", ")
     }
 
-    private static func escape(_ field: String) -> String {
+    /// Usado também na planilha das playlists.
+    static func escape(_ field: String) -> String {
         guard field.contains(where: { $0 == ";" || $0 == "\"" || $0.isNewline }) else { return field }
         return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }

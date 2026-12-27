@@ -4,7 +4,7 @@
 
 - **Alvo mínimo:** iOS 26.0 (APIs nativas como Liquid Glass sem checagem de versão)
 - **Versão:** 1.4.0 (build 7)
-- **Gerado em:** `2026-12-26T22:33:26+00:00`
+- **Gerado em:** `2026-12-27T11:59:57+00:00`
 
 ## 1. Identidade visual e temas
 
@@ -61,10 +61,10 @@ Cor personalizada padrão: `—`.
 
 | Estilo | Ocorrências |
 |---|---|
-| `.caption` | 67 |
-| `.title3` | 27 |
-| `.footnote` | 24 |
-| `.subheadline` | 17 |
+| `.caption` | 70 |
+| `.title3` | 29 |
+| `.footnote` | 26 |
+| `.subheadline` | 19 |
 | `.subheadline.weight(.semibold)` | 15 |
 | `.caption.weight(.semibold)` | 14 |
 | `.headline` | 13 |
@@ -72,9 +72,9 @@ Cor personalizada padrão: `—`.
 | `.caption2.weight(.bold)` | 8 |
 | `.caption2` | 7 |
 | `.body.weight(isCurrent ? .semibold : .regular)` | 7 |
+| `.title2.weight(.bold)` | 6 |
 | `.caption.weight(.medium)` | 6 |
 | `.body.weight(.semibold)` | 5 |
-| `.title2.weight(.bold)` | 5 |
 | `.caption2.weight(.semibold)` | 5 |
 | `.caption.monospacedDigit()` | 4 |
 | `.title2` | 4 |
@@ -87,7 +87,7 @@ Cor personalizada padrão: `—`.
 | `.subheadline.weight(.bold)` | 2 |
 | `.footnote.monospaced()` | 2 |
 
-Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **127** (lista completa em `tokens.json`).
+Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **132** (lista completa em `tokens.json`).
 
 ## 6. Componentes e telas SwiftUI
 
@@ -95,8 +95,8 @@ Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **
 |---|---|---|---|
 | `AlbumPageBackground` | View | `Sources/Views/AlbumPageBackdrop.swift:93` | View à parte para só ela ser refeita ao rolar. |
 | `AlbumHeaderCover` | View | `Sources/Views/AlbumPageBackdrop.swift:183` | Capa no cabeçalho do álbum. Com a capa até a borda, ela é desenhada no fundo e aqui fica só o lugar. |
-| `AlbumEdgeCoverSpace` | View | `Sources/Views/AlbumPageBackdrop.swift:203` | — |
-| `AlbumPageBackgroundModifier` | ViewModifier | `Sources/Views/AlbumPageBackdrop.swift:218` | — |
+| `AlbumEdgeCoverSpace` | View | `Sources/Views/AlbumPageBackdrop.swift:211` | — |
+| `AlbumPageBackgroundModifier` | ViewModifier | `Sources/Views/AlbumPageBackdrop.swift:226` | — |
 | `AlbumHeaderActions` | View | `Sources/Views/AlbumSharedComponents.swift:7` | Botões do cabeçalho do álbum (Biblioteca e Estúdio): voltar, tocar, aleatório e, se houver, "Mais". |
 | `BatchBarLabel` | View | `Sources/Views/AlbumSharedComponents.swift:54` | Conteúdo dos botões da barra de seleção (ícone e nome embaixo), na Biblioteca e no Estúdio. |
 | `ArtworkFormatBadge` | View | `Sources/Views/AlbumSharedComponents.swift:128` | Selo de formato sobre a capa nas grades da Biblioteca e do Estúdio. |
@@ -183,14 +183,14 @@ Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **
 | `LiveChannelStageNodesView` | View | `Sources/Views/OctoStyle.swift:326` | Subview isolada que observa `meter.levels` (15x/s), mantendo o fundo estático e o |
 | `LiveChannelStage` | View | `Sources/Views/OctoStyle.swift:352` | Palco ligado ao medidor. Só a subview de nós observa os níveis (15x/s); |
 | `OfflineLibraryView` | View | `Sources/Views/OfflineLibraryView.swift:4` | — |
-| `TwinLabelText` | View | `Sources/Views/OfflineLibraryView.swift:956` | O que diferencia esta faixa de outra com as mesmas tags. Ícone junto do texto: o `Label` dentro de |
-| `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:979` | — |
-| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1387` | — |
-| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1478` | — |
-| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1593` | — |
-| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1657` | — |
-| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1689` | Menu de contexto compartilhado pelas faixas da biblioteca. |
-| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1734` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
+| `TwinLabelText` | View | `Sources/Views/OfflineLibraryView.swift:964` | O que diferencia esta faixa de outra com as mesmas tags. Ícone junto do texto: o `Label` dentro de |
+| `AlbumDetailView` | View | `Sources/Views/OfflineLibraryView.swift:987` | — |
+| `ArtistDetailView` | View | `Sources/Views/OfflineLibraryView.swift:1401` | — |
+| `WiFiUploadSheet` | View | `Sources/Views/OfflineLibraryView.swift:1492` | — |
+| `ConfirmDeleteTrack` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1607` | — |
+| `TrackActionSheets` | ViewModifier | `Sources/Views/OfflineLibraryView.swift:1673` | — |
+| `TrackContextMenu` | View | `Sources/Views/OfflineLibraryView.swift:1708` | Menu de contexto compartilhado pelas faixas da biblioteca. |
+| `HiddenTracksView` | View | `Sources/Views/OfflineLibraryView.swift:1761` | Músicas ocultas: continuam no iPhone, só não aparecem na Biblioteca. |
 | `PlayerProgressSection` | View | `Sources/Views/PlayerChrome.swift:5` | Barra de progresso compartilhada pelos players em tela cheia. |
 | `PlayerTransportControls` | View | `Sources/Views/PlayerChrome.swift:45` | Linha de transporte compartilhada pelos players em tela cheia (anterior, play/pausa, próxima). |
 | `StudioPanelBar` | View | `Sources/Views/PlayerChrome.swift:123` | Barra de vidro de baixo dos players em tela cheia: saída (AirPlay) à esquerda e o seletor |
@@ -201,6 +201,15 @@ Total de padrões de fonte distintos: **62**. SF Symbols únicos encontrados: **
 | `PlayerLayerFade` | ViewModifier | `Sources/Views/PlayerMorph.swift:41` | Aplica a opacidade de uma camada. É um modificador à parte para que só ele seja recalculado |
 | `PlayerMorphEffect` | ViewModifier | `Sources/Views/PlayerMorph.swift:51` | Animável: a mola mexe só em três números, e todo o resto deriva deles a cada quadro. |
 | `ExpandingPlayerOverlay` | View | `Sources/Views/PlayerPresentation.swift:43` | Camada do player aberto. `progress` vai de 0 (exatamente sobre o mini player) a 1 (tela cheia). |
+| `AddToPlaylistButton` | View | `Sources/Views/PlaylistViews.swift:12` | "Adicionar à playlist…" dos menus de música e de álbum. |
+| `PlaylistCover` | View | `Sources/Views/PlaylistViews.swift:28` | Capa da playlist: quatro capas diferentes em mosaico ou, com menos que isso, a primeira. |
+| `PlaylistRow` | View | `Sources/Views/PlaylistViews.swift:67` | — |
+| `PlaylistShareLink` | View | `Sources/Views/PlaylistViews.swift:114` | — |
+| `PlaylistsView` | View | `Sources/Views/PlaylistViews.swift:127` | — |
+| `PlaylistImportView` | View | `Sources/Views/PlaylistViews.swift:307` | Conferência antes de importar: o que entra, o que não foi achado e o que já existe. |
+| `PlaylistDetailView` | View | `Sources/Views/PlaylistViews.swift:390` | — |
+| `PlaylistSongPicker` | View | `Sources/Views/PlaylistViews.swift:599` | Marca várias músicas da Biblioteca para pôr na playlist. |
+| `AddToPlaylistView` | View | `Sources/Views/PlaylistViews.swift:678` | Escolher em qual playlist pôr as músicas, ou criar uma na hora. |
 | `QueueView` | View | `Sources/Views/QueueView.swift:5` | Fila de reprodução: faixa atual, "A seguir" com arrastar para reordenar, |
 | `QueueRow` | View | `Sources/Views/QueueView.swift:133` | — |
 | `QueueContextMenu` | View | `Sources/Views/QueueView.swift:181` | Itens "Tocar a seguir" / "Adicionar à fila" para menus de contexto. |

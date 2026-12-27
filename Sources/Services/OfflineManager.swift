@@ -362,6 +362,11 @@ final class OfflineManager {
         appSupportDir.appendingPathComponent("library_index.json")
     }
 
+    /// As playlists ficam ao lado do índice da biblioteca (ver `PlaylistStore`).
+    var playlistsURL: URL {
+        appSupportDir.appendingPathComponent("playlists.json")
+    }
+
     init(
         sessionConfiguration: URLSessionConfiguration? = nil,
         documentsDir: URL? = nil,

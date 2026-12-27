@@ -416,6 +416,12 @@ struct OfflineLibraryView: View {
                     categoryRow(.albums, icon: "square.stack", count: filteredAlbums.count)
                     categoryRow(.artists, icon: "music.mic", count: filteredArtists.count)
                     categoryRow(.songs, icon: "music.note", count: filteredSongs.count)
+                    NavigationLink {
+                        PlaylistsView()
+                    } label: {
+                        categoryLabel("Playlists", icon: "music.note.list")
+                    }
+                    .buttonStyle(.plain)
                     if !offline.versionGroups.isEmpty {
                         categoryRow(.versions, icon: "square.on.square", count: offline.versionGroups.count)
                     }
@@ -527,30 +533,32 @@ struct OfflineLibraryView: View {
 
     /// Linha de categoria monocromática, sem contagem (como a Biblioteca do app Música).
     private func categoryRow(_ m: LibraryMode, icon: String, count: Int) -> some View {
-        NavigationLink(value: m) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundStyle(.primary)
-                    .frame(width: 30)
-                Text(m.rawValue)
-                    .font(.title3)
-                    .foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(height: 52)
-            .contentShape(Rectangle())
-            // Divider num VStack: solto no overlay de um HStack ele herdava o eixo da linha
-            // e virava um traço vertical no meio da lista.
-            .overlay(alignment: .bottom) {
-                VStack(spacing: 0) { Divider() }
-                    .padding(.leading, 44)
-            }
+        NavigationLink(value: m) { categoryLabel(m.rawValue, icon: icon) }
+            .buttonStyle(.plain)
+    }
+
+    private func categoryLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(.primary)
+                .frame(width: 30)
+            Text(title)
+                .font(.title3)
+                .foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
-        .buttonStyle(.plain)
+        .frame(height: 52)
+        .contentShape(Rectangle())
+        // Divider num VStack: solto no overlay de um HStack ele herdava o eixo da linha
+        // e virava um traço vertical no meio da lista.
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 0) { Divider() }
+                .padding(.leading, 44)
+        }
     }
 
     /// Sem a fileira de chips: as categorias são abertas da tela inicial. Fica só o
@@ -1236,6 +1244,7 @@ struct AlbumDetailView: View {
             Label("Nome e capa do álbum…", systemImage: "square.and.pencil")
         }
         let album = liveAlbum
+        AddToPlaylistButton(tracks: album.tracks, actions: $trackActions, title: "Adicionar álbum à playlist…")
         Button {
             trackActions.upload = album.tracks
         } label: {
@@ -1298,8 +1307,13 @@ struct AlbumDetailView: View {
             batchButton("Extrair", icon: "square.stack.3d.up", disabled: empty || album.title == DriveItem.noAlbumTitle) {
                 batchAction = .extract
             }
-            // Mudar e tirar num botão só: com o Extrair, sete não cabiam na barra.
+            // Playlist, mudar e tirar num botão só: com o Extrair, sete não cabiam na barra.
             Menu {
+                AddToPlaylistButton(
+                    tracks: album.tracks.filter { selection.contains($0.id) },
+                    actions: $trackActions,
+                    onAdded: { endSelection() }
+                )
                 Button { batchAction = .move } label: {
                     Label("Mudar para outro álbum…", systemImage: "rectangle.stack.badge.plus")
                 }
@@ -1308,7 +1322,7 @@ struct AlbumDetailView: View {
                 }
                 .disabled(album.title == DriveItem.noAlbumTitle)
             } label: {
-                BatchBarLabel(title: "Álbum", icon: "rectangle.stack")
+                BatchBarLabel(title: "Organizar", icon: "rectangle.stack")
             }
             .buttonStyle(.plain)
             .disabled(empty)
@@ -1652,6 +1666,8 @@ struct TrackActionState {
     var versions: VersionGroupRef?
     /// Músicas para enviar ao Drive, à espera da confirmação.
     var upload: [DriveItem]?
+    /// Músicas para pôr numa playlist: abre a escolha de qual.
+    var playlist: PlaylistRequest?
 }
 
 fileprivate struct TrackActionSheets: ViewModifier {
@@ -1674,6 +1690,9 @@ fileprivate struct TrackActionSheets: ViewModifier {
             .sheet(item: $actions.versions) { ref in
                 VersionsSheet(groupID: ref.id)
             }
+            .sheet(item: $actions.playlist) { request in
+                AddToPlaylistView(tracks: request.tracks, onAdded: request.onAdded)
+            }
             .driveUploadPrompt($actions.upload)
     }
 }
@@ -1686,16 +1705,24 @@ extension View {
 }
 
 /// Menu de contexto compartilhado pelas faixas da biblioteca.
-fileprivate struct TrackContextMenu: View {
+struct TrackContextMenu: View {
     @Environment(OfflineManager.self) private var offline
     let track: DriveItem
     @Binding var actions: TrackActionState
     var onHide: (() -> Void)? = nil
     /// Pede a confirmação na linha. nil = a lista não apaga.
     var onDelete: (() -> Void)? = nil
+    /// Só na tela de uma playlist: tira dela, sem apagar o arquivo.
+    var onRemoveFromPlaylist: (() -> Void)? = nil
 
     var body: some View {
         QueueContextMenu(track: track)
+        AddToPlaylistButton(tracks: [track], actions: $actions)
+        if let onRemoveFromPlaylist {
+            Button(action: onRemoveFromPlaylist) {
+                Label("Tirar da playlist", systemImage: "text.badge.minus")
+            }
+        }
         Button {
             actions.details = track
         } label: {

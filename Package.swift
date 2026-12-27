@@ -34,6 +34,8 @@ let package = Package(
                 "Services/OctoLog.swift",
                 "Services/PlaybackQueue.swift",
                 "Services/PlaybackSessionStore.swift",
+                "Services/PlaylistCSV.swift",
+                "Services/Playlists.swift",
                 "Services/SavedChannelMix.swift",
                 "Stems/StemsLibrary.swift",
                 "Stems/StemsManifest.swift",
