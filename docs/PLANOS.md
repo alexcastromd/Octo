@@ -91,7 +91,10 @@ Arquivo vivo com o que já foi feito, o que está esperando e as ideias para dep
   foi encontrado e deixa escolher entre atualizar a playlist de mesmo nome ou criar outra.
 
 - **Tela do carro e tela bloqueada**: o artista leva o formato ("Jão · Atmos") e, tocando uma playlist, o álbum dá
-  lugar a "Playlist: Treino" (`NowPlayingText`). Ideia: widget com as playlists, que o CarPlay mostra no iOS 26.
+  lugar a "Playlist: Treino" (`NowPlayingText`).
+- **Widget pequeno** (`Widget/`, `Sources/Shared`): última música e dois botões de playlist, na tela de início e no
+  CarPlay do iOS 26. "Mostrar no widget" no menu da playlist escolhe quais. O app passa os dados pela pasta do App
+  Group (`WidgetBridge`); se a instalação não a liberar, sobram Aleatório e Tocar/pausar.
 
 ## 2. Pendências conhecidas
 

@@ -72,6 +72,7 @@ enum NowPlayingCenterHelper {
             queueCount: queueCount
         )
         center.playbackState = isPlaying ? .playing : .paused
+        WidgetBridge.shared.update(title: title, artist: artist, artwork: artwork)
     }
 
     /// Limpa o `MPNowPlayingInfoCenter` e devolve `remoteOverride` quando `owner` ainda comanda a tela bloqueada.

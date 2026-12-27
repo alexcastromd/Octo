@@ -81,6 +81,39 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
+    dependencies:
+      - target: OctoWidget
+
+  # Widget das playlists (tela de início e CarPlay). `Sources/Shared` entra nos dois alvos.
+  OctoWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Widget
+        excludes: ["*.entitlements"]
+      - path: Sources/Shared
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Octo
+        CFBundleDevelopmentRegion: pt-BR
+        CFBundleLocalizations:
+          - pt-BR
+        CFBundleShortVersionString: "1.4.0"
+        CFBundleVersion: "7"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mixandmaster.drive71player.widget
+        PRODUCT_NAME: OctoWidget
+        MARKETING_VERSION: "1.4.0"
+        CURRENT_PROJECT_VERSION: "7"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) OCTO_WIDGET"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
 
   OctoTests:
     type: bundle.unit-test

@@ -81,6 +81,7 @@ struct OctoApp: App {
         // O que as ações (App Intents) recebem por @Dependency.
         AppDependencyManager.shared.add { player }
         AppDependencyManager.shared.add { offline }
+        AppDependencyManager.shared.add { playlistStore }
     }
 
     private var selectedTheme: AppTheme {

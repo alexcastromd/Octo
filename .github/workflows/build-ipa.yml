@@ -71,6 +71,12 @@ jobs:
           rm -rf Payload "${IPA_NAME}"
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Octo.app Payload/
+          # Assinatura provisória, só para levar junto o pedido do App Group (a pasta que o app divide com o
+          # widget): o SideStore lê esse pedido do IPA ao assinar com a conta da pessoa.
+          for item in Payload/Octo.app/PlugIns/OctoWidget.appex Payload/Octo.app; do
+            codesign --force --sign - --entitlements Widget/AppGroup.entitlements "$item"
+            codesign --display --entitlements - "$item"
+          done
           zip -1 -q -r "${IPA_NAME}" Payload
           ls -lh "${IPA_NAME}"
           echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"

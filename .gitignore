@@ -9,3 +9,5 @@ __pycache__/
 .claude/
 dist/
 docs/*Stitch_Pack.*
+# Gerados pelo XcodeGen a partir do project.yml
+Widget/Info.plist

@@ -24,6 +24,21 @@ struct AddToPlaylistButton: View {
     }
 }
 
+/// Escolhe quais playlists viram botão no widget (tela de início e CarPlay).
+private struct WidgetToggle: View {
+    @Environment(PlaylistStore.self) private var store
+    let playlist: Playlist
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { playlist.widgetPinnedAt != nil },
+            set: { store.setInWidget($0, playlist.id) }
+        )) {
+            Label("Mostrar no widget", systemImage: "widget.small")
+        }
+    }
+}
+
 /// Capa da playlist: quatro capas diferentes em mosaico ou, com menos que isso, a primeira.
 struct PlaylistCover: View {
     let filenames: [String]
@@ -220,6 +235,7 @@ struct PlaylistsView: View {
         }
         .contextMenu {
             renameButton(playlist)
+            WidgetToggle(playlist: playlist)
             PlaylistShareLink(title: "Exportar planilha (CSV)", file: file(for: [playlist], named: playlist.name))
             Button(role: .destructive) {
                 pendingDelete = playlist
@@ -573,6 +589,7 @@ struct PlaylistDetailView: View {
         } label: {
             Label("Renomear", systemImage: "pencil")
         }
+        WidgetToggle(playlist: playlist)
         PlaylistShareLink(
             title: "Exportar planilha (CSV)",
             file: PlaylistFileToShare(

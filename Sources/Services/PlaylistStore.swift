@@ -16,7 +16,10 @@ final class PlaylistStore {
 
     init(url: URL?) {
         self.url = url
-        if let url { playlists = PlaylistFile.load(from: url) }
+        if let url {
+            playlists = PlaylistFile.load(from: url)
+            updateWidget()
+        }
     }
 
     var byName: [Playlist] {
@@ -60,6 +63,22 @@ final class PlaylistStore {
             $0.name = unique
             $0.updatedAt = Date()
         }
+    }
+
+    /// Escolher uma terceira tira a escolhida há mais tempo: o widget só tem dois botões.
+    func setInWidget(_ shows: Bool, _ id: String) {
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[index].widgetPinnedAt = shows ? Date() : nil
+        let pinned = playlists.filter { $0.widgetPinnedAt != nil }
+            .sorted { ($0.widgetPinnedAt ?? .distantPast) > ($1.widgetPinnedAt ?? .distantPast) }
+        for extra in pinned.dropFirst(WidgetSnapshot.buttonLimit) {
+            if let index = playlists.firstIndex(where: { $0.id == extra.id }) { playlists[index].widgetPinnedAt = nil }
+        }
+        save()
+    }
+
+    private func updateWidget() {
+        WidgetBridge.shared.update(playlists: Playlist.forWidget(playlists, limit: WidgetSnapshot.buttonLimit))
     }
 
     func delete(_ id: String) {
@@ -115,6 +134,7 @@ final class PlaylistStore {
 
     private func save() {
         guard let url else { return }
+        updateWidget()
         do {
             try PlaylistFile.save(playlists, to: url)
             errorMessage = nil

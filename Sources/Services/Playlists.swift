@@ -16,6 +16,8 @@ struct Playlist: Identifiable, Codable, Hashable {
     var createdAt: Date
     /// Última mudança nas músicas ou no nome: a folha "Adicionar à playlist" mostra as mais usadas antes.
     var updatedAt: Date
+    /// Quando foi escolhida para o widget. nil = não foi.
+    var widgetPinnedAt: Date?
 
     init(id: String = UUID().uuidString, name: String, entries: [Entry] = [], now: Date = Date()) {
         self.id = id
@@ -47,6 +49,16 @@ struct Playlist: Identifiable, Codable, Hashable {
             n += 1
         }
         return candidate
+    }
+
+    /// As que viram botão no widget: as escolhidas, na ordem da escolha, e as mexidas por último
+    /// completam o que faltar. Playlist vazia não vira botão.
+    static func forWidget(_ all: [Playlist], limit: Int) -> [Playlist] {
+        let playable = all.filter { !$0.entries.isEmpty }
+        let pinned = playable.filter { $0.widgetPinnedAt != nil }
+            .sorted { ($0.widgetPinnedAt ?? .distantPast) < ($1.widgetPinnedAt ?? .distantPast) }
+        let others = playable.filter { $0.widgetPinnedAt == nil }.sorted { $0.updatedAt > $1.updatedAt }
+        return Array((pinned.suffix(limit) + others).prefix(limit))
     }
 
     // MARK: - Mudanças

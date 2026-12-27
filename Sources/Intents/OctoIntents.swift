@@ -4,6 +4,7 @@ import Foundation
 // Ações do Octo para a Siri, o app Atalhos, o Spotlight, o Botão de Ação e a Central de
 // Controle (pelo controle "Atalho" do sistema). Rodam dentro do próprio app: as de tocar
 // são `AudioPlaybackIntent`, que o iOS deixa abrir o app em segundo plano para tocar.
+// As que o widget também usa ficam em `Shared/PlaybackIntents.swift`.
 // O player e a biblioteca chegam por `@Dependency`, registrados no início do app.
 
 // MARK: - Álbum como parâmetro ("Tocar Superturnê no Octo")
@@ -86,35 +87,6 @@ struct PlayAlbumIntent: AudioPlaybackIntent {
     }
 }
 
-struct ShuffleLibraryIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Tocar a biblioteca no aleatório"
-    static let description = IntentDescription("Mistura todas as músicas da biblioteca do Octo.")
-
-    @Dependency private var player: AudioPlayerManager
-    @Dependency private var offline: OfflineManager
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        let all = offline.albums.flatMap(\.tracks)
-        guard !all.isEmpty else { throw OctoIntentError.emptyLibrary }
-        await player.playShuffled(list: all)
-        return .result()
-    }
-}
-
-struct PlayPauseIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Tocar ou pausar"
-    static let description = IntentDescription("Toca ou pausa a música do Octo; sem nada carregado, volta à última faixa.")
-
-    @Dependency private var player: AudioPlayerManager
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        await player.handleExternalTogglePlayPause()
-        return .result()
-    }
-}
-
 struct NextTrackIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Próxima música"
     static let description = IntentDescription("Pula para a próxima música no Octo.")
@@ -164,12 +136,14 @@ struct OpenStudioIntent: AppIntent {
 // MARK: - Erros
 
 enum OctoIntentError: Error, CustomLocalizedStringResourceConvertible {
-    case albumNotFound, emptyLibrary
+    case albumNotFound, emptyLibrary, playlistNotFound, emptyPlaylist
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .albumNotFound: return "Esse álbum não está mais na biblioteca do Octo."
         case .emptyLibrary: return "A biblioteca do Octo está vazia."
+        case .playlistNotFound: return "Essa playlist não existe mais no Octo."
+        case .emptyPlaylist: return "Essa playlist não tem músicas no iPhone."
         }
     }
 }
