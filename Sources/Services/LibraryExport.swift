@@ -22,7 +22,7 @@ struct LibraryExport: Sendable {
         "Onde está", "Origem", "Tipo", "Título", "Artista", "Álbum", "Artista do álbum", "Disco", "Faixa",
         "Duração", "Duração (s)", "Formato", "Canais", "Layout", "Atmos", "Tamanho (bytes)", "Arquivo",
         "Pasta", "Caminho no app", "Adicionada em", "Oculta", "Editada no app", "Minhas versões",
-        "Tem capa", "ID do Drive"
+        "Tem capa", "ID do Drive", "ID"
     ]
 
     /// Pasta e faixa do que está no Drive e ainda não foi baixado, sem repetir.
@@ -151,7 +151,9 @@ struct LibraryExport: Sendable {
             Self.editedFields(t.userEdits),
             versionNames[t.id] ?? "",
             isLocal ? Self.yesNo(t.artworkFilename != nil) : "",
-            ((t.id.hasPrefix("local-") ? [] : [t.id]) + (t.linkedDriveIDs ?? [])).joined(separator: ", ")
+            ((t.id.hasPrefix("local-") ? [] : [t.id]) + (t.linkedDriveIDs ?? [])).joined(separator: ", "),
+            // O mesmo da planilha das playlists: identifica a música ao importar.
+            t.id
         ]
     }
 

@@ -4,7 +4,7 @@ import Foundation
 /// música, na ordem em que tocam. As colunas têm os mesmos nomes de "Exportar informações": dá para
 /// copiar linhas de lá.
 enum PlaylistCSV {
-    static let header = ["Playlist", "Título", "Artista", "Álbum", "Arquivo", "Caminho no app"]
+    static let header = ["Playlist", "Título", "Artista", "Álbum", "Arquivo", "Caminho no app", "ID"]
 
     struct Exported: Sendable {
         let name: String
@@ -17,12 +17,12 @@ enum PlaylistCSV {
         var rows = [header]
         for playlist in playlists {
             // Playlist vazia também vai: uma linha só com o nome.
-            if playlist.tracks.isEmpty { rows.append([playlist.name, "", "", "", "", ""]) }
+            if playlist.tracks.isEmpty { rows.append([playlist.name, "", "", "", "", "", ""]) }
             rows += playlist.tracks.map { t in
                 [
                     playlist.name, t.displayTitle, t.metaArtist ?? "",
                     t.displayAlbum == DriveItem.noAlbumTitle ? "" : t.displayAlbum,
-                    t.name, t.localRelativePath ?? ""
+                    t.name, t.localRelativePath ?? "", t.id
                 ]
             }
         }
@@ -48,7 +48,7 @@ enum PlaylistCSV {
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Não consegui ler este arquivo. Salve a planilha como CSV e tente de novo."
-            case .noColumns: return "A primeira linha precisa ter os nomes das colunas, com pelo menos Título ou Arquivo. Exporte uma playlist para ver o modelo."
+            case .noColumns: return "A primeira linha precisa ter os nomes das colunas, com pelo menos Título, Arquivo ou ID. Exporte uma playlist para ver o modelo."
             case .empty: return "Esta planilha não tem nenhuma música."
             }
         }
@@ -63,13 +63,14 @@ enum PlaylistCSV {
         var album = ""
         var file = ""
         var path = ""
+        var trackID = ""
 
         var label: String {
-            let name = title.isEmpty ? (file.isEmpty ? path : file) : title
+            let name = [title, file, path, trackID].first { !$0.isEmpty } ?? ""
             return artist.isEmpty ? name : "\(name) · \(artist)"
         }
 
-        var hasTrack: Bool { !(title.isEmpty && file.isEmpty && path.isEmpty) }
+        var hasTrack: Bool { !(title.isEmpty && file.isEmpty && path.isEmpty && trackID.isEmpty) }
     }
 
     /// Uma linha que merece atenção na conferência.
@@ -86,6 +87,8 @@ enum PlaylistCSV {
         var missing: [Issue] = []
         /// Mais de uma música servia: entrou a primeira.
         var ambiguous: [Issue] = []
+        /// O ID é de uma música e o título é de outra: entrou a do ID.
+        var conflicting: [Issue] = []
         var id: String { name }
 
         /// Só com linhas não encontradas não há o que importar.
@@ -115,6 +118,9 @@ enum PlaylistCSV {
             case .many(let track):
                 byName[key]?.tracks.append(track)
                 byName[key]?.ambiguous.append(issue)
+            case .conflict(let track):
+                byName[key]?.tracks.append(track)
+                byName[key]?.conflicting.append(issue)
             }
         }
         return order.compactMap { key in
@@ -136,6 +142,7 @@ enum PlaylistCSV {
         guard let headerIndex = table.firstIndex(where: { cells in
             let columns = cells.map(column)
             return columns.contains(\Row.title) || columns.contains(\Row.file) || columns.contains(\Row.path)
+                || columns.contains(\Row.trackID)
         }) else { throw ReadError.noColumns }
         let columns = table[headerIndex].map(column)
 
@@ -161,6 +168,7 @@ enum PlaylistCSV {
         case "artista", "artist": return \.artist
         case "album": return \.album
         case "arquivo", "file": return \.file
+        case "id": return \.trackID
         case "caminho no app", "caminho", "path": return \.path
         default: return nil
         }
@@ -237,14 +245,21 @@ enum PlaylistCSV {
         case none
         case one(DriveItem)
         case many(DriveItem)
+        case conflict(DriveItem)
     }
 
     struct Matcher {
+        private let byID: [String: DriveItem]
         private let byPath: [String: DriveItem]
         private let byFile: [String: [DriveItem]]
         private let byTitle: [String: [DriveItem]]
 
         init(_ library: [DriveItem]) {
+            // A mesma música pode ter também o ID da cópia no Drive; o próprio vem antes.
+            byID = Dictionary(
+                library.map { ($0.id, $0) } + library.flatMap { t in (t.linkedDriveIDs ?? []).map { ($0, t) } },
+                uniquingKeysWith: { a, _ in a }
+            )
             byPath = Dictionary(
                 library.compactMap { t in t.localRelativePath.map { (Self.key($0), t) } },
                 uniquingKeysWith: { a, _ in a }
@@ -255,10 +270,17 @@ enum PlaylistCSV {
 
         private static func key(_ text: String) -> String { LibraryGrouping.normalize(text) }
 
-        /// O arquivo é o mais certeiro (distingue versões com o mesmo nome). Mas se o título foi trocado
+        /// O ID decide sozinho: o título ao lado pode ter sido abreviado ou reescrito. Só avisa quando
+        /// esse título é o nome exato de outra música (trocou o nome e esqueceu o ID).
+        ///
+        /// Sem ID, o arquivo é o mais certeiro (distingue versões com o mesmo nome). Mas se o título foi trocado
         /// na planilha e o arquivo ficou o antigo, vale o título.
         func find(_ row: Row) -> Match {
             let title = Self.key(row.title)
+            if let track = byID[row.trackID] {
+                let isOther = Self.key(track.displayTitle) != title && byTitle[title] != nil
+                return isOther ? .conflict(track) : .one(track)
+            }
             let sameFile = byPath[Self.key(row.path)].map { [$0] } ?? byFile[Self.key(row.file)] ?? []
             let agreeing = title.isEmpty ? sameFile : sameFile.filter { Self.key($0.displayTitle) == title }
             if !agreeing.isEmpty { return pick(agreeing, row) }

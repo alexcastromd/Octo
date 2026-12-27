@@ -335,6 +335,7 @@ private struct PlaylistImportView: View {
                         PlaylistRow(name: playlist.name, tracks: playlist.tracks)
                         issues("Não encontradas na Biblioteca", playlist.missing, icon: "exclamationmark.triangle")
                         issues("Mais de uma versão: entrou a primeira", playlist.ambiguous, icon: "square.on.square")
+                        issues("ID e título de músicas diferentes: valeu o ID", playlist.conflicting, icon: "number")
                     } footer: {
                         Text(status(of: playlist))
                     }

@@ -121,9 +121,9 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(lines[1].hasPrefix("No iPhone;Google Drive;Música;a;\"A; \"\"B\"\"\";Disco;"))
         XCTAssertTrue(lines[1].contains(";título, álbum;"))
         XCTAssertTrue(lines[2].hasPrefix("No iPhone;Importada;Stems;"))
-        XCTAssertTrue(lines[2].hasSuffix(";drive3"))
+        XCTAssertTrue(lines[2].hasSuffix(";drive3;local-1"))
         XCTAssertTrue(lines[3].hasPrefix("Só no Drive;Google Drive;Música;c;"))
-        XCTAssertTrue(lines[3].hasSuffix(";drive2"))
+        XCTAssertTrue(lines[3].hasSuffix(";drive2;drive2"))
         // Mesmo número de colunas em todas as linhas sem campo entre aspas.
         let columns = lines[0].components(separatedBy: ";").count
         XCTAssertEqual(lines[2].components(separatedBy: ";").count, columns)
