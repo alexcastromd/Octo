@@ -125,9 +125,18 @@ private struct PlaylistShareLink: View {
 // MARK: - Lista
 
 struct PlaylistsView: View {
+    enum Sort: String, CaseIterable, Identifiable {
+        case name, recent
+        var id: String { rawValue }
+        var label: String { self == .name ? "Nome" : "Mexidas recentemente" }
+    }
+
     @Environment(PlaylistStore.self) private var store
     @Environment(OfflineManager.self) private var offline
+    @AppStorage("playlists.sort") private var sort: Sort = .name
     @State private var searchText = ""
+    /// Playlist recém-criada: já abre a escolha das músicas.
+    @State private var filling: Playlist?
     @State private var creating = false
     @State private var newName = ""
     @State private var renaming: Playlist?
@@ -137,7 +146,7 @@ struct PlaylistsView: View {
     @State private var importError: String?
 
     private var shown: [Playlist] {
-        let all = store.byName
+        let all = sort == .name ? store.byName : store.byRecentUse
         return searchText.isEmpty ? all : all.filter { $0.name.localizedStandardContains(searchText) }
     }
 
@@ -147,6 +156,9 @@ struct PlaylistsView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(.orange)
+            }
+            if !store.playlists.isEmpty, searchText.isEmpty {
+                topActions
             }
             ForEach(shown) { playlist in
                 link(playlist)
@@ -161,9 +173,13 @@ struct PlaylistsView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
-                    Button { choosingFile = true } label: {
-                        Label("Importar planilha (CSV)…", systemImage: "square.and.arrow.down")
+                    if store.playlists.count > 1 {
+                        Picker("Ordenar por", selection: $sort) {
+                            ForEach(Sort.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.menu)
                     }
+                    importButton
                     if !store.playlists.isEmpty {
                         PlaylistShareLink(title: "Exportar todas (CSV)", file: file(for: store.byName, named: "Playlists do Octo"))
                     }
@@ -176,8 +192,9 @@ struct PlaylistsView: View {
             }
         }
         .playlistNameAlert("Nova playlist", isPresented: $creating, name: $newName, confirm: "Criar") {
-            store.create(named: newName)
+            filling = store.create(named: newName)
         }
+        .sheet(item: $filling) { PlaylistSongPicker(playlistID: $0.id) }
         .playlistNameAlert(
             "Renomear playlist",
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
@@ -203,6 +220,36 @@ struct PlaylistsView: View {
         } message: {
             Text(importError ?? "")
         }
+    }
+
+    private var importButton: some View {
+        Button { choosingFile = true } label: {
+            Label("Importar planilha (CSV)…", systemImage: "square.and.arrow.down")
+        }
+    }
+
+    /// Criar e importar à vista, sem depender do menu ⋯.
+    private var topActions: some View {
+        HStack(spacing: 12) {
+            topAction("Nova playlist", icon: "plus") { askName() }
+            topAction("Importar", icon: "square.and.arrow.down") { choosingFile = true }
+                .accessibilityHint("Lê uma planilha CSV com uma ou mais playlists")
+        }
+        .padding(.vertical, 4)
+        .listRowSeparator(.hidden)
+    }
+
+    private func topAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+        }
+        // Dois botões na mesma linha da lista: sem um estilo próprio, um toque acionaria os dois.
+        .buttonStyle(.bordered)
+        .controlSize(.large)
     }
 
     private func link(_ playlist: Playlist) -> some View {
@@ -246,12 +293,14 @@ struct PlaylistsView: View {
             ContentUnavailableView {
                 Label("Nenhuma playlist", systemImage: "music.note.list")
             } description: {
-                Text("Crie uma aqui, ou segure uma música e toque em Adicionar à playlist.")
+                Text("Crie uma aqui, importe de uma planilha (CSV) ou segure uma música e toque em Adicionar à playlist.")
             } actions: {
                 Button { askName() } label: {
                     Text("Nova playlist").foregroundStyle(Color(.systemBackground))
                 }
                 .buttonStyle(.borderedProminent)
+                importButton
+                    .buttonStyle(.bordered)
             }
         } else if shown.isEmpty {
             ContentUnavailableView.search(text: searchText)
@@ -402,6 +451,8 @@ struct PlaylistDetailView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
+    /// Ordem de antes do "Ordenar por", para poder voltar atrás enquanto a tela está aberta.
+    @State private var orderBeforeSort: [String]?
 
     private var isReordering: Bool { editMode.isEditing }
 
@@ -489,6 +540,7 @@ struct PlaylistDetailView: View {
                     songRow(row, queue: tracks, playlistName: playlist.name)
                 }
                 .onMove { source, destination in
+                    orderBeforeSort = nil
                     store.move(in: playlistID, visible: rows.map(\.id), fromOffsets: source, toOffset: destination)
                 }
             }
@@ -550,6 +602,22 @@ struct PlaylistDetailView: View {
         withAnimation { store.remove([row.id], from: playlistID) }
     }
 
+    private func apply(_ sort: OfflineLibraryView.SongSort, to rows: [PlaylistResolver.Row]) {
+        // O id guardado na playlist pode ser diferente do id atual da faixa.
+        let rowIDs = Dictionary(rows.map { ($0.track.id, $0.id) }, uniquingKeysWith: { a, _ in a })
+        let sorted = LibrarySorting.songs(rows.map(\.track), by: sort).compactMap { rowIDs[$0.id] }
+        // Ordenar de novo mantém a primeira: é a que a pessoa montou à mão.
+        if orderBeforeSort == nil { orderBeforeSort = rows.map(\.id) }
+        withAnimation { store.reorder(playlistID, visible: sorted) }
+    }
+
+    /// A ordem antiga, sem as que saíram e com as que entraram depois no fim.
+    private func restored(_ old: [String], _ rows: [PlaylistResolver.Row]) -> [String] {
+        let current = rows.map(\.id)
+        let known = Set(old), present = Set(current)
+        return old.filter { present.contains($0) } + current.filter { !known.contains($0) }
+    }
+
     /// Apagadas ou ocultas continuam guardadas na playlist: voltam ao lugar se a música voltar.
     private func missingNote(_ playlist: Playlist, shown: Int) -> String? {
         let missing = playlist.entries.count - shown
@@ -564,7 +632,23 @@ struct PlaylistDetailView: View {
         }
         if rows.count > 1 {
             Button { withAnimation { editMode = .active } } label: {
-                Label("Reordenar", systemImage: "arrow.up.arrow.down")
+                Label("Reordenar arrastando", systemImage: "line.3.horizontal")
+            }
+            Menu {
+                ForEach(OfflineLibraryView.SongSort.allCases) { sort in
+                    Button(sort.label) { apply(sort, to: rows) }
+                }
+                if let orderBeforeSort {
+                    Divider()
+                    Button {
+                        withAnimation { store.reorder(playlistID, visible: restored(orderBeforeSort, rows)) }
+                        self.orderBeforeSort = nil
+                    } label: {
+                        Label("Voltar à ordem anterior", systemImage: "arrow.uturn.backward")
+                    }
+                }
+            } label: {
+                Label("Ordenar por", systemImage: "arrow.up.arrow.down")
             }
         }
         Button {
@@ -594,86 +678,7 @@ struct PlaylistDetailView: View {
     }
 }
 
-// MARK: - Escolher músicas
-
-/// Marca várias músicas da Biblioteca para pôr na playlist.
-private struct PlaylistSongPicker: View {
-    @Environment(PlaylistStore.self) private var store
-    @Environment(OfflineManager.self) private var offline
-    @Environment(\.dismiss) private var dismiss
-    let playlistID: String
-    @State private var query = ""
-    /// Na ordem em que foram marcadas: é a ordem em que entram.
-    @State private var chosen: [DriveItem] = []
-    @State private var songs: [DriveItem] = []
-
-    private struct ListKey: Hashable {
-        let revision: Int
-        let query: String
-    }
-
-    var body: some View {
-        let known = Set(store.playlist(playlistID).map { store.rows(of: $0, in: offline).map(\.track.id) } ?? [])
-        let marked = Set(chosen.map(\.id))
-        NavigationStack {
-            List(songs) { track in
-                let isInside = known.contains(track.id)
-                let isMarked = isInside || marked.contains(track.id)
-                Button {
-                    if marked.contains(track.id) {
-                        chosen.removeAll { $0.id == track.id }
-                    } else {
-                        chosen.append(track)
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: isMarked ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(isMarked ? Color.accentColor : Color.secondary)
-                        LibraryTrackRow(track: track)
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(isInside)
-                .opacity(isInside ? 0.45 : 1)
-                .accessibilityAddTraits(isMarked ? .isSelected : [])
-            }
-            .listStyle(.plain)
-            .overlay {
-                if songs.isEmpty, !query.isEmpty { ContentUnavailableView.search(text: query) }
-            }
-            .navigationTitle(chosen.isEmpty ? "Adicionar músicas" : Plural.count(chosen.count, "música", "músicas"))
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Buscar músicas")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Adicionar") {
-                        store.add(chosen, to: playlistID)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(chosen.isEmpty)
-                }
-            }
-            .onChange(of: ListKey(revision: offline.libraryRevision, query: query), initial: true) { _, _ in
-                refresh()
-            }
-        }
-    }
-
-    private func refresh() {
-        let found = query.isEmpty ? offline.libraryTracks : offline.libraryTracks.filter {
-            $0.displayTitle.localizedStandardContains(query)
-                || $0.displayArtist.localizedStandardContains(query)
-                || $0.displayAlbum.localizedStandardContains(query)
-                || $0.name.localizedStandardContains(query)
-        }
-        songs = LibrarySorting.songs(found, by: .title)
-    }
-}
+// MARK: - Adicionar à playlist
 
 /// Escolher em qual playlist pôr as músicas, ou criar uma na hora.
 struct AddToPlaylistView: View {

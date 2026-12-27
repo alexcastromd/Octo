@@ -79,6 +79,11 @@ final class PlaylistStore {
         update(id) { $0.move(visible: visible, fromOffsets: source, toOffset: destination) }
     }
 
+    /// `visible` = ids das linhas da tela, na ordem nova.
+    func reorder(_ id: String, visible: [String]) {
+        update(id) { $0.reorder(visible: visible) }
+    }
+
     /// Playlist que a planilha vai atualizar, se já existir uma com esse nome.
     func existing(named name: String) -> Playlist? {
         playlists.first { Playlist.isSameName($0.name, name) }
